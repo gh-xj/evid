@@ -66,7 +66,7 @@ use std::path::PathBuf;
 
 pub use disk::Doubt;
 pub use hash::{Hash, NotAHash, Prefix, hash_stream};
-pub use names::{Leftover, is_temporary, leftovers};
+pub use names::{Differs, Leftover, Namesake, is_temporary, leftovers, namesakes};
 pub use read::{Checked, Found, ReadError, Unseen, open};
 pub use write::{
     NotPlaced, NotStaged, Placed, Staged, StagedFolder, make_folder, stage, stage_folder,

@@ -1,4 +1,5 @@
-//! Names: which of them are evid's own temporary ones, and which of those are still there.
+//! Names: which of them are evid's own temporary ones, and which differ from another only in
+//! a way that some disks do not tell apart.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -6,6 +7,8 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
+
+use unicode_normalization::UnicodeNormalization;
 
 use super::{Doing, Failed, disk};
 
@@ -63,6 +66,74 @@ pub fn leftovers(folder: &Path) -> Result<Vec<Leftover>, Failed> {
     Ok(found)
 }
 
+/// How a name in a folder differs from the name that was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Differs {
+    /// Not at all: it is the same, byte for byte.
+    InNothing,
+    /// Only in capital and small letters, as `Notes.txt` and `notes.TXT`.
+    InCase,
+    /// Only in the Unicode form of its letters, as `é` in one character and `e` with an accent.
+    InForm,
+    /// In both of these and in nothing else.
+    InCaseAndForm,
+}
+
+/// A name in a folder that is the name asked for, or would be on a disk that folds names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Namesake {
+    pub name: OsString,
+    pub differs: Differs,
+}
+
+/// Finds every name in a folder that is the given name once case and Unicode form are set
+/// aside, and says how each differs. It reads the list of the folder and compares by itself.
+/// So the answer is the same on a disk that folds names, where the name asked for answers
+/// under another spelling, and on one that does not, where both can stand side by side.
+///
+/// Case is what Unicode's own tables say, as on APFS (measured: `straße` and `STRASSE` are
+/// one name there). Other disks fold less, and APFS tells `ı` from `i`: evid would rather
+/// name a namesake that a disk tells apart than miss one. A name that is not UTF-8 has no
+/// namesake but itself.
+pub fn namesakes(folder: &Path, name: &OsStr) -> Result<Vec<Namesake>, Failed> {
+    let mut found = Vec::new();
+    for other in list(folder)? {
+        if let Some(differs) = compare(name, &other) {
+            found.push(Namesake { name: other, differs });
+        }
+    }
+    Ok(found)
+}
+
+/// How two names differ, if in nothing but case and form.
+fn compare(asked: &OsStr, other: &OsStr) -> Option<Differs> {
+    if asked == other {
+        return Some(Differs::InNothing);
+    }
+    let (asked, other) = (asked.to_str()?, other.to_str()?);
+    let same = |fold: fn(&str) -> String| fold(asked) == fold(other);
+    if same(form) {
+        Some(Differs::InForm)
+    } else if same(case) {
+        Some(Differs::InCase)
+    } else if same(|name| form(&case(&name.nfd().collect::<String>()))) {
+        Some(Differs::InCaseAndForm)
+    } else {
+        None
+    }
+}
+
+/// A name with every letter in one Unicode form.
+fn form(name: &str) -> String {
+    name.nfc().collect()
+}
+
+/// A name with the difference between capital and small letters taken out: made capital and
+/// then small again, which also turns `ß` into `ss` and the two small sigmas into one.
+fn case(name: &str) -> String {
+    name.chars().flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect()
+}
+
 /// The names in a folder, in the order of their bytes. A folder of which only a placeholder
 /// is on this computer is not listed: that would fetch it.
 fn list(folder: &Path) -> Result<Vec<OsString>, Failed> {
@@ -85,6 +156,14 @@ mod tests {
 
     use super::super::tests::Scratch;
     use super::*;
+
+    /// `é` as one character and as two.
+    const ONE: &str = "caf\u{e9}";
+    const TWO: &str = "cafe\u{301}";
+
+    fn differs(asked: &str, other: &str) -> Option<Differs> {
+        compare(OsStr::new(asked), OsStr::new(other))
+    }
 
     #[test]
     fn a_temporary_name_is_known_by_its_beginning_and_nothing_else_is_one() {
@@ -110,6 +189,77 @@ mod tests {
     }
 
     #[test]
+    fn names_differ_in_case_in_form_in_both_or_are_other_names() {
+        let cases = [
+            ("Notes.txt", "Notes.txt", Some(Differs::InNothing)),
+            ("Notes.txt", "notes.TXT", Some(Differs::InCase)),
+            (ONE, TWO, Some(Differs::InForm)),
+            // The sign for the unit and the letter of the alphabet.
+            ("\u{212b}", "\u{c5}", Some(Differs::InForm)),
+            ("CAF\u{c9}", TWO, Some(Differs::InCaseAndForm)),
+            ("stra\u{df}e", "STRASSE", Some(Differs::InCase)),
+            ("\u{3c3}", "\u{3c2}", Some(Differs::InCase)),
+            ("\u{fb01}x", "fix", Some(Differs::InCase)),
+            ("i", "\u{131}", Some(Differs::InCase)),
+            ("i", "\u{130}", None),
+            ("Notes.txt", "Notes.txt ", None),
+            ("Notes.txt", "Note.txt", None),
+            ("a", "\u{430}", None),
+            ("", "a", None),
+        ];
+        for (asked, other, expected) in cases {
+            assert_eq!(differs(asked, other), expected, "{asked:?} and {other:?}");
+            assert_eq!(differs(other, asked), expected, "{other:?} and {asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_has_no_namesake_but_itself() {
+        let odd = OsStr::from_bytes(b"a\xff");
+        assert_eq!(compare(odd, odd), Some(Differs::InNothing));
+        assert_eq!(compare(odd, OsStr::from_bytes(b"A\xff")), None);
+        assert_eq!(compare(odd, OsStr::new("a")), None);
+    }
+
+    /// The disk under the tests may fold names (APFS) or not (ext4). Either way: what stands
+    /// in the folder under another spelling is found and said to be another spelling.
+    #[test]
+    fn a_namesake_in_a_folder_is_found_whether_or_not_the_disk_folds_names() {
+        let scratch = Scratch::new("namesakes");
+        fs::write(scratch.path().join("Notes.txt"), "first").unwrap();
+        fs::write(scratch.path().join(ONE), "one").unwrap();
+        fs::write(scratch.path().join("other"), "other").unwrap();
+
+        let found = namesakes(scratch.path(), OsStr::new("NOTES.TXT")).unwrap();
+        assert_eq!(found, [Namesake { name: "Notes.txt".into(), differs: Differs::InCase }]);
+
+        let found = namesakes(scratch.path(), OsStr::new(TWO)).unwrap();
+        let [found] = found.as_slice() else { panic!("{found:?}") };
+        // HFS+, FAT32 and exFAT hand a name back in two characters, whatever it was given.
+        let kept = (found.name == ONE && found.differs == Differs::InForm)
+            || (found.name == TWO && found.differs == Differs::InNothing);
+        assert!(kept, "{found:?}");
+
+        assert_eq!(namesakes(scratch.path(), OsStr::new("none")).unwrap(), []);
+    }
+
+    #[test]
+    fn where_the_disk_tells_them_apart_all_spellings_are_found_side_by_side() {
+        let scratch = Scratch::new("side-by-side");
+        fs::write(scratch.path().join("Notes.txt"), "first").unwrap();
+        let second = scratch.path().join("NOTES.TXT");
+        if fs::OpenOptions::new().write(true).create_new(true).open(second).is_err() {
+            // The disk folds case: there is no second name to find. tests/bytes has a disk
+            // image that tells them apart, for the machines where this one does not.
+            return;
+        }
+        let found = namesakes(scratch.path(), OsStr::new("notes.txt")).unwrap();
+        let names: Vec<&OsStr> = found.iter().map(|found| found.name.as_os_str()).collect();
+        assert_eq!(names, ["NOTES.TXT", "Notes.txt"]);
+        assert!(found.iter().all(|found| found.differs == Differs::InCase), "{found:?}");
+    }
+
+    #[test]
     fn what_is_left_is_listed_with_its_age_and_stays_where_it_is() {
         let scratch = Scratch::new("leftovers");
         let names = [temporary(), temporary()];
@@ -132,8 +282,11 @@ mod tests {
     fn a_folder_that_cannot_be_listed_is_an_error_that_names_it() {
         let scratch = Scratch::new("no-folder");
         let missing = scratch.path().join("missing");
-        let failed = leftovers(&missing).unwrap_err();
-        assert_eq!((failed.doing, failed.path.as_path()), (Doing::Listing, missing.as_path()));
-        assert_eq!(failed.cause.kind(), io::ErrorKind::NotFound);
+        for failed in
+            [leftovers(&missing).unwrap_err(), namesakes(&missing, OsStr::new("a")).unwrap_err()]
+        {
+            assert_eq!((failed.doing, failed.path.as_path()), (Doing::Listing, missing.as_path()));
+            assert_eq!(failed.cause.kind(), io::ErrorKind::NotFound);
+        }
     }
 }

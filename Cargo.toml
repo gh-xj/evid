@@ -19,6 +19,8 @@ sha2 = { version = "0.11", default-features = false }
 # The system calls that std leaves out: a rename that cannot replace what is there, and an open
 # that follows no link. Its wrappers are safe, so evid itself needs no unsafe code.
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+# The Unicode forms of a name, to see that two names differ in nothing else. std has no tables.
+unicode-normalization = { version = "0.1", default-features = false }
 
 # Every lint below is at "forbid": no attribute in the code can switch it off. The numbers
 # they work with, and what tests may do, are in clippy.toml.
