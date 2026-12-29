@@ -12,6 +12,7 @@
 //! - Nothing is deleted but a temporary file, by the very call that made it or was handed it.
 //! - A temporary name begins with `.~evid-`. Nothing is given a final name that begins so,
 //!   and what a killed run left is known by that beginning: it is listed, never removed.
+//!   Nor is anything given a final name that begins with `._`, on any disk (see below).
 //! - Bytes are handed back only when they have the hash that was expected. If not, the
 //!   answer is one of three: other bytes stand there, the name is gone, or evid could not look.
 //! - A folder on the way to a name may be a link, and is followed as the system follows it.
@@ -32,7 +33,8 @@
 //! them say that the disk is full while the bytes are written, not later. On FAT32 and exFAT
 //! macOS keeps what such a disk has no place for in a companion beside the file, `._` and
 //! its name: every file and folder had one when this was measured. It comes, moves and goes
-//! with its file, and it is no original.
+//! with its file, and it is no original. An original that was stored as `._one` was
+//! overwritten by the system when `one` was stored beside it: that is why `._` is reserved.
 //!
 //! What could not be made safe, and is said instead:
 //!
@@ -66,7 +68,7 @@ use std::path::PathBuf;
 
 pub use disk::Doubt;
 pub use hash::{Hash, NotAHash, Prefix, hash_stream};
-pub use names::{Differs, Leftover, Namesake, is_temporary, leftovers, namesakes};
+pub use names::{Differs, Leftover, Namesake, is_reserved, is_temporary, leftovers, namesakes};
 pub use read::{Checked, Found, ReadError, Unseen, open};
 pub use write::{
     NotPlaced, NotStaged, Placed, Staged, StagedFolder, make_folder, stage, stage_folder,

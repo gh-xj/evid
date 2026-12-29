@@ -211,7 +211,7 @@ pub fn make_folder(path: &Path) -> Result<(), Failed> {
 
 fn make_folder_on<D: Disk>(disk: &D, path: &Path) -> Result<(), Failed> {
     let failed = |doing, at: &Path, cause| Failed { doing, path: at.to_owned(), cause };
-    if path.file_name().is_none_or(names::is_temporary) {
+    if path.file_name().is_none_or(names::is_reserved) {
         return Err(failed(Doing::MakingFolder, path, no_final_name()));
     }
     if let Err(cause) = disk.new_folder(path) {
@@ -235,7 +235,7 @@ fn put<D: Disk, S>(
     at: &Path,
 ) -> Result<Placed<S>, NotPlaced<S>> {
     let failed = |doing, path: &Path, cause| Failed { doing, path: path.to_owned(), cause };
-    if at.file_name().is_none_or(names::is_temporary) {
+    if at.file_name().is_none_or(names::is_reserved) {
         return Err(NotPlaced::Still(staged, failed(Doing::Placing, at, no_final_name())));
     }
     let moved = disk.move_new(temporary, at);
@@ -276,9 +276,10 @@ fn temporary_in<T>(
     }
 }
 
-/// What is said of a name that nothing may be given: one that is no name, or a temporary one.
+/// What is said of a name that nothing may be given: one that is no name, or a reserved one.
 fn no_final_name() -> io::Error {
-    let why = "this is no name for something that stays: it is empty, or a temporary name";
+    let why = "this is no name for something that stays: it is empty, a temporary name, or \
+               begins with `._` as the companions do that macOS keeps beside files";
     io::Error::new(ErrorKind::InvalidInput, why)
 }
 
@@ -1016,9 +1017,9 @@ mod tests {
     }
 
     #[test]
-    fn nothing_gets_a_temporary_name_or_no_name_for_its_final_one() {
+    fn nothing_gets_a_reserved_name_or_no_name_for_its_final_one() {
         let scratch = Scratch::new("write-reserved");
-        for name in [".~evid-0123456789abcdef", ".~EVID-x", "._.~evid-x", ".."] {
+        for name in [".~evid-0123456789abcdef", ".~EVID-x", "._.~evid-x", "._original", ".."] {
             let at = scratch.path().join(name);
             let (staged, failed) = still(staged_in(scratch.path(), SMALL).place(&at));
             assert_eq!(
