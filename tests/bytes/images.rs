@@ -50,6 +50,7 @@ enum Form {
 /// otherwise. Whether it renames in one step without replacing is asked of the disk itself:
 /// FAT32 does in the system of one GitHub machine (macOS 26), and does not in macOS 27.
 struct Does {
+    /// It keeps modes and whatever else macOS adds to a file; FAT32 and exFAT do not.
     keeps_read_only: bool,
     case: Case,
     form: Form,
@@ -230,18 +231,15 @@ fn names_that_differ_in_case_or_form_are_found_and_said_to(store: &Path, does: &
     is_whole(&store.join(TWO), 7);
 }
 
-/// Why nothing is given a name that begins with `._`. Where macOS keeps companions of that
-/// name beside the files of a disk, it writes one over a file that stands there, or takes
-/// that file away (macOS 26, exFAT). Whether it keeps them is seen first: it did for every
-/// file on FAT32 and exFAT when this was measured, and on no other disk.
-fn the_system_writes_its_companion_over_whatever_has_that_name(store: &Path) {
-    stored(store, "seen", 9).unwrap();
-    let keeps_companions = store.join("._seen").exists();
+/// Why nothing is given a name that begins with `._`. On a disk that has no room for what
+/// macOS adds to a file, the system keeps that in a companion of such a name, and what
+/// stood there before is written over or taken away: on FAT32 and exFAT, in macOS 26 and 27.
+fn the_system_takes_whatever_is_named_as_a_companion_is(store: &Path, does: &Does) {
     let mine = b"a file that some other program made, and named as a companion is named";
     fs::write(store.join("._beside"), mine).unwrap();
     stored(store, "beside", 10).unwrap();
     let still_mine = fs::read(store.join("._beside")).is_ok_and(|bytes| bytes == mine);
-    assert_eq!(still_mine, !keeps_companions, "what stood at ._beside");
+    assert_eq!(still_mine, does.keeps_read_only, "what stood at ._beside");
 
     // So evid gives nobody such a name, on any disk.
     let staged = stage(store, &mut content(11).as_slice()).unwrap();
@@ -250,7 +248,7 @@ fn the_system_writes_its_companion_over_whatever_has_that_name(store: &Path) {
     };
     assert_eq!(failed.cause.kind(), ErrorKind::InvalidInput, "{failed}");
     staged.discard().unwrap();
-    assert_eq!(names_in(store), ["beside", "seen"]);
+    assert_eq!(names_in(store), ["beside"]);
 }
 
 /// A thing gets its name by a move, and nothing moves from one disk to another in one step:
@@ -283,7 +281,7 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     a_file_is_stored_once_and_the_doubts_are_said(&store, does);
     a_folder_is_stored_once_and_goes_into_no_other(&store);
     names_that_differ_in_case_or_form_are_found_and_said_to(&store, does);
-    the_system_writes_its_companion_over_whatever_has_that_name(&folder("beside"));
+    the_system_takes_whatever_is_named_as_a_companion_is(&folder("beside"), does);
     nothing_is_placed_from_another_disk(&folder("afar"));
 
     let barrier = image.mount.join("barrier");
