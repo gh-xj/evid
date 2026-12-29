@@ -1,0 +1,123 @@
+# A tag v* makes a release: the tests once more, then one archive for each target, each with its
+# SHA-256 beside it. The release is a draft until all of them are attached, and is shown only
+# then: nobody ever sees half a release.
+#
+# As reproducible as it could be made: the Rust is the one Cargo.toml names, Cargo.lock is
+# binding (--locked), the runner images are named by version, no path of the machine and no
+# time of the build goes into the binary or the archive (ci/build.sh, ci/pack.sh). Not fixed is
+# what an image brings along and changes by itself: the linker, and on macOS the system tools.
+#
+# No secret but the token GitHub gives the run. Only the steps that write to the release see it.
+# The only action from outside is actions/checkout, pinned by its full commit hash.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    needs: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag is the version in Cargo.toml
+        run: |
+          version=$(sed -n '/^\[package\]$/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$TAG" != "v$version" ]; then
+            echo "the tag is $TAG, but Cargo.toml says v$version: nothing is released" >&2
+            exit 1
+          fi
+
+      # A run that is started again makes no second release for the tag, and adds nothing to
+      # one that is there.
+      - name: Make the release from the tag, as a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG has a release already (a draft counts): delete that draft and run again," \
+              "or tag a new version" >&2
+            exit 1
+          fi
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --generate-notes
+
+  build:
+    needs: draft
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, target: aarch64-apple-darwin }
+          - { os: macos-26-intel, target: x86_64-apple-darwin }
+          - { os: ubuntu-26.04, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-26.04-arm, target: aarch64-unknown-linux-musl }
+    env:
+      TARGET: ${{ matrix.target }}
+      NAME: evid-${{ github.ref_name }}-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust that Cargo.toml names
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal --no-self-update --target "$TARGET"
+          rustup default "$rust"
+
+      # Every target is built on a machine of its own kind, so the binary is also run there.
+      - name: Release build, and the proof that it holds no path of this machine
+        run: ci/build.sh "$TARGET"
+
+      - name: Pack it, with its SHA-256 beside it
+        run: ci/pack.sh "$TARGET" "$NAME"
+
+      # Without --clobber: what is attached to a release is never replaced.
+      - name: Attach both to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "target/dist/$NAME.tar.gz" "target/dist/$NAME.tar.gz.sha256"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Show the release, once every archive and every sum is attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          attached=$(gh release view "$TAG" --json assets --jq '.assets | length')
+          if [ "$attached" != 8 ]; then
+            echo "$attached files are attached to $TAG, it takes 8: the release stays a draft" >&2
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false
