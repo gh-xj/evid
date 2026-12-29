@@ -14,6 +14,7 @@ use super::{Doing, Failed, names};
 /// yet. `place` gives them one; `discard` takes them away again. A `Staged` that is dropped
 /// leaves its file where it is, for `leftovers` to find: nothing goes behind anybody's back.
 #[derive(Debug)]
+#[must_use = "staged bytes have no name yet: place them, discard them, or drop them by name"]
 pub struct Staged {
     temporary: PathBuf,
     hash: Hash,
@@ -25,12 +26,14 @@ pub struct Staged {
 /// then gets its final name together with all that is in it. One that is never placed stays
 /// where it is, for `leftovers` to find.
 #[derive(Debug)]
+#[must_use = "a staged folder has no name yet: place it, or drop it by name"]
 pub struct StagedFolder {
     temporary: PathBuf,
 }
 
 /// What `place` did.
 #[derive(Debug)]
+#[must_use = "the name may have been taken, and then the staged thing is in here"]
 pub enum Placed<S> {
     /// The name is new, and it is on the disk for good. With it comes what the disk could
     /// not promise: nothing on APFS, HFS+ and ext4, both doubts on FAT32 and exFAT.
