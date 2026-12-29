@@ -20,7 +20,8 @@
 //!   writer the name is taken, to a reader it has changed.
 //!
 //! What a disk really does was measured on disk images, on macOS 27, and tests/bytes measures
-//! it again whenever the long tests run. The words in capitals are the members of `Doubt`.
+//! it again whenever the long tests run. `NotInOneStep` and `NotReadOnly` are the two doubts
+//! that come back with a name that was given all the same (`Doubt`).
 //!
 //! | disk | a rename that cannot replace | read-only | one name for |
 //! |---|---|---|---|
@@ -52,6 +53,9 @@
 //!   the end of that reading.
 //! - A folder under a temporary name whose final name was taken cannot be removed through
 //!   evid. It stays, and `leftovers` lists it.
+//! - Only `._` is reserved because a system was seen to write there. Other names that a
+//!   system writes of its own accord, as the Finder does `.DS_Store`, were not measured and
+//!   are given like any other: a layout does well to give names of its own making.
 //! - Whoever may write into a folder of evid can put a link where a temporary name was.
 //!   evid then moves the link and does not follow it, and `open` says later what stands there.
 //! - evid was written on macOS. On Linux its tests run in CI; nothing was measured there by hand.
