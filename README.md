@@ -7,8 +7,9 @@ Agents write conclusions; months later somebody asks what one of them rests on, 
 going to keep the original behind it, give you a line to cite it by, and find it again when you no longer know
 where it was. The name is short for *evidence*.
 
-It is `keep` written anew, in Rust: the same promise with fewer ideas, and with a search that helps. It is written
-in the open, so what you see here can still change.
+It comes after `keep`, but it is a fresh start and not a new version of it: written in Rust, with fewer ideas, a
+search that helps, and nothing carried along for the sake of old files. It is written in the open, so what you see
+here can still change.
 
 ## What it has to hold to
 
@@ -28,8 +29,9 @@ Written down before the code. Each of these is an aim until a test stands behind
 
 ## If you use keep
 
-Go on using it. Two things are settled for the change: lines that begin with `keep:` will still lead to their
-originals, and a store made by `keep` is taken over once, without changing or deleting an original.
+Go on using it until there is something here. `evid` will not read a store of `keep`. Nothing happens to that
+store: it is plain files in plain folders, and `keep` goes on opening it. What you want to have in `evid`, you add
+to it when it is ready.
 
 ## Licence
 
