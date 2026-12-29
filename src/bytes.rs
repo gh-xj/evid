@@ -1,17 +1,76 @@
-//! The bytes on the disk. Nothing in here knows what a layout, a note or a command is: it
-//! knows bytes, their hash, names, files and folders. So far it can hash bytes, and hand them
-//! back only when they are the ones that were expected.
+//! The bytes on the disk. This is the one part of evid that changes a disk, and so the part
+//! where it would lose something if it ever did. Nothing in here knows what a layout, a
+//! note or a command is: it knows bytes, their hash, names, files and folders.
+//!
+//! What it holds to:
+//!
+//! - A file comes to be whole or not at all. Its bytes are written under a temporary name
+//!   and flushed to the disk; only then does it get its final name, by a step that cannot
+//!   replace what is there; then the folder is flushed, so that the name outlasts a power
+//!   cut. No file that exists is ever opened for writing, replaced or changed. A folder that
+//!   was filled under a temporary name gets its final name in the same way.
+//! - Nothing is deleted but a temporary file, by the very call that made it or was handed it.
+//! - A temporary name begins with `.~evid-`. Nothing is given a final name that begins so,
+//!   and what a killed run left is known by that beginning: it is listed, never removed.
+//! - Bytes are handed back only when they have the hash that was expected. If not, the
+//!   answer is one of three: other bytes stand there, the name is gone, or evid could not look.
+//! - A folder on the way to a name may be a link, and is followed as the system follows it.
+//!   A link that stands at a temporary or a final name itself is never followed: to a
+//!   writer the name is taken, to a reader it has changed.
+//!
+//! What a disk really does was measured on disk images, on macOS 27, and tests/bytes measures
+//! it again whenever the long tests run. The words in capitals are the members of `Doubt`.
+//!
+//! | disk | a rename that cannot replace | read-only | one name for |
+//! |---|---|---|---|
+//! | APFS | yes | yes | `A` and `a`; `é` in one character and in two |
+//! | APFS that tells case apart | yes | yes | `é` in one character and in two |
+//! | HFS+ | yes | yes | `A` and `a`; `é`, which it hands back in two |
+//! | FAT32, exFAT | no (ENOTSUP): `NotInOneStep` | no: `NotReadOnly` | as HFS+ |
+//!
+//! All of them flush a file and a folder as far as the disk itself (F_FULLFSYNC), and all of
+//! them say that the disk is full while the bytes are written, not later. On FAT32 and exFAT
+//! macOS keeps what such a disk has no place for in a companion beside the file, `._` and
+//! its name: every file and folder had one when this was measured. It comes, moves and goes
+//! with its file, and it is no original.
+//!
+//! What could not be made safe, and is said instead:
+//!
+//! - On FAT32 and exFAT a name is given in two steps, look and then move. The writers of
+//!   evid lock the folder for it (without the lock, all 24 of 24 that raced were given the one
+//!   name). A program that is not evid and makes the same name in the same instant is not
+//!   held off. Such a disk keeps no journal either: whether a move outlasts a power cut in
+//!   the middle of it is the disk's affair. Network disks (SMB, NFS) were not measured at all.
+//! - A disk that says it has flushed and has not cannot be found out.
+//! - A placeholder of a file-syncing service is known on macOS only, by a flag of the file.
+//!   A file that becomes one between the look and the read is fetched by the system.
+//! - `Gone` is as true as the folder that was asked: the empty folder at which a disk that
+//!   is away would be mounted has no names either. A store has to know itself by something.
+//! - A program that changes a file in place while evid hands its bytes on is caught only at
+//!   the end of that reading.
+//! - A folder under a temporary name whose final name was taken cannot be removed through
+//!   evid. It stays, and `leftovers` lists it.
+//! - Whoever may write into a folder of evid can put a link where a temporary name was.
+//!   evid then moves the link and does not follow it, and `open` says later what stands there.
+//! - evid was written on macOS. On Linux its tests run in CI; nothing was measured there by hand.
 
 mod disk;
 mod hash;
+mod names;
 mod read;
+mod write;
 
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+pub use disk::Doubt;
 pub use hash::{Hash, NotAHash, Prefix, hash_stream};
+pub use names::{Leftover, is_temporary, leftovers};
 pub use read::{Checked, Found, ReadError, Unseen, open};
+pub use write::{
+    NotPlaced, NotStaged, Placed, Staged, StagedFolder, make_folder, stage, stage_folder,
+};
 
 /// The system refused something: what evid was doing, to which path, and what the system said.
 #[derive(Debug)]
