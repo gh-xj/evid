@@ -1,0 +1,222 @@
+//! The small writer that the other tests start, many at a time: this test binary itself, asked
+//! for the one test below. What it is to do stands in its environment, and what it has to
+//! say goes to its standard error, a word to a line.
+
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::time::{Duration, Instant};
+use std::{env, hint};
+
+use evid::bytes::{NotPlaced, Placed, stage, stage_folder};
+
+use super::{SIZE, content};
+
+const TASK: &str = "EVID_TEST_WRITER";
+const FOLDER: &str = "EVID_TEST_FOLDER";
+const NUMBER: &str = "EVID_TEST_NUMBER";
+const BARRIER: &str = "EVID_TEST_BARRIER";
+
+/// The second file of a writer of folders is the one of the writer so much further on.
+pub const SECOND: u64 = 1_000_000;
+
+/// What a writer is started to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Task {
+    /// Store one file as `final-<number>`, slowly. It says `go` before and `done` after.
+    File,
+    /// Fill a folder with two files and store it as `arrival-<number>`. `go`, then `done`.
+    Folder,
+    /// Stage a file, say `ready`, wait at the barrier, and then try for the name `final`.
+    /// It says `new` or `taken`. A writer with an odd number that lost discards its bytes.
+    RaceForFile,
+    /// The same with a folder that holds one file, `who`.
+    RaceForFolder,
+    /// What evid never does: write straight to `final-<number>`, slowly. `go`, then `done`.
+    /// It is here to show that the test which kills writers catches one that does it wrong.
+    Careless,
+    /// What evid never does: move a file to `final` whatever stands there, and call it new.
+    /// It is here to show that the test of the race catches one that does it wrong.
+    RaceCareless,
+}
+
+const TASKS: [(Task, &str); 6] = [
+    (Task::File, "file"),
+    (Task::Folder, "folder"),
+    (Task::RaceForFile, "race for a file"),
+    (Task::RaceForFolder, "race for a folder"),
+    (Task::Careless, "careless"),
+    (Task::RaceCareless, "careless race"),
+];
+
+/// A writer that was started, and what it says.
+pub struct Writer {
+    pub number: u64,
+    child: Child,
+    says: BufReader<ChildStderr>,
+}
+
+/// Starts a writer in a folder. Those that race wait at the barrier: a file that the test
+/// holds locked until all of them are ready.
+pub fn start(task: Task, folder: &Path, number: u64, barrier: Option<&Path>) -> Writer {
+    let name = TASKS.iter().find(|(known, _)| *known == task).unwrap().1;
+    let mut command = Command::new(env::current_exe().unwrap());
+    let this_test = "writer::a_writer_does_what_the_test_that_started_it_asked";
+    command.args(["--exact", this_test, "--nocapture", "--test-threads=1"]);
+    command.env(TASK, name).env(FOLDER, folder).env(NUMBER, number.to_string());
+    if let Some(barrier) = barrier {
+        command.env(BARRIER, barrier);
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let says = BufReader::new(child.stderr.take().unwrap());
+    Writer { number, child, says }
+}
+
+impl Writer {
+    /// Waits for the next word of the writer. Nothing, if it has no more to say.
+    pub fn next_word(&mut self) -> String {
+        let mut line = String::new();
+        self.says.read_line(&mut line).unwrap();
+        line.trim_end().to_owned()
+    }
+
+    /// Kills the writer on the spot (SIGKILL), and returns all that it had still said.
+    pub fn kill(mut self) -> String {
+        self.child.kill().unwrap();
+        self.end()
+    }
+
+    /// Waits for the end of the writer, and returns all that it still said.
+    pub fn end(mut self) -> String {
+        let mut said = String::new();
+        self.says.read_to_string(&mut said).unwrap();
+        self.child.wait().unwrap();
+        said
+    }
+}
+
+/// How many bytes a slow writer is given at a time, and how long it takes over each.
+const PIECE: usize = 4096;
+const PAUSE: Duration = Duration::from_micros(100);
+
+/// How long a slow writer is busy with writing one file, at the least.
+pub const WRITING: Duration = PAUSE.saturating_mul((SIZE / PIECE) as u32);
+
+/// Gives its bytes in small pieces and takes its time over each, so that a write is long
+/// enough to be killed in the middle of it.
+struct Drips<'a>(&'a [u8]);
+
+impl Read for Drips<'_> {
+    fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+        let (now, later) = self.0.split_at(self.0.len().min(PIECE).min(room.len()));
+        room[..now.len()].copy_from_slice(now);
+        self.0 = later;
+        // Not `sleep`: the system makes a millisecond and more of so short a rest.
+        let until = Instant::now() + PAUSE;
+        while Instant::now() < until {
+            hint::spin_loop();
+        }
+        Ok(now.len())
+    }
+}
+
+fn say(word: &str) {
+    io::stderr().write_all(format!("{word}\n").as_bytes()).unwrap();
+}
+
+/// Says how a race for a name ended, and hands back what lost.
+fn say_placed<S>(placed: Result<Placed<S>, NotPlaced<S>>) -> Option<S> {
+    match placed {
+        Ok(Placed::New(_)) => say("new"),
+        Ok(Placed::Taken(staged)) => {
+            say("taken");
+            return Some(staged);
+        }
+        Err(not_placed) => say(&format!("failed: {not_placed}")),
+    }
+    None
+}
+
+fn wait_at_the_barrier() {
+    let barrier = PathBuf::from(env::var_os(BARRIER).unwrap());
+    // The test holds this lock for itself alone until every writer is ready. When it lets
+    // go, all who wait here get theirs in the same instant.
+    File::open(barrier).unwrap().lock_shared().unwrap();
+}
+
+/// In the list of tests this one does nothing. Started by `start`, it is the writer.
+#[test]
+fn a_writer_does_what_the_test_that_started_it_asked() {
+    let Some(asked) = env::var_os(TASK) else { return };
+    let folder = PathBuf::from(env::var_os(FOLDER).unwrap());
+    let number: u64 = env::var_os(NUMBER).unwrap().to_str().unwrap().parse().unwrap();
+    let task = TASKS.iter().find(|(_, name)| asked == *name).unwrap().0;
+    match task {
+        Task::File => {
+            let bytes = content(number);
+            say("go");
+            let staged = stage(&folder, &mut Drips(&bytes)).unwrap();
+            let Ok(Placed::New(_)) = staged.place(&folder.join(format!("final-{number}"))) else {
+                panic!("the name was not given")
+            };
+            say("done");
+        }
+        Task::Folder => {
+            let files = [("a", content(number)), ("b", content(number + SECOND))];
+            say("go");
+            let arrival = stage_folder(&folder).unwrap();
+            for (name, bytes) in &files {
+                let staged = stage(arrival.path(), &mut Drips(bytes)).unwrap();
+                let Ok(Placed::New(_)) = staged.place(&arrival.path().join(name)) else {
+                    panic!("the name was not given")
+                };
+            }
+            let Ok(Placed::New(_)) = arrival.place(&folder.join(format!("arrival-{number}")))
+            else {
+                panic!("the name was not given")
+            };
+            say("done");
+        }
+        Task::RaceForFile => {
+            let staged = stage(&folder, &mut content(number).as_slice()).unwrap();
+            say("ready");
+            wait_at_the_barrier();
+            if let Some(lost) = say_placed(staged.place(&folder.join("final")))
+                && number % 2 == 1
+            {
+                lost.discard().unwrap();
+            }
+        }
+        Task::RaceForFolder => {
+            let arrival = stage_folder(&folder).unwrap();
+            let staged = stage(arrival.path(), &mut content(number).as_slice()).unwrap();
+            let Ok(Placed::New(_)) = staged.place(&arrival.path().join("who")) else {
+                panic!("the name was not given")
+            };
+            say("ready");
+            wait_at_the_barrier();
+            say_placed(arrival.place(&folder.join("final")));
+        }
+        Task::Careless | Task::RaceCareless => careless(task, &folder, number),
+    }
+}
+
+/// The two writers that do it wrong, with the calls of std that src/bytes never makes.
+fn careless(task: Task, folder: &Path, number: u64) {
+    let bytes = content(number);
+    if task == Task::Careless {
+        say("go");
+        let mut file = File::create_new(folder.join(format!("final-{number}"))).unwrap();
+        io::copy(&mut Drips(&bytes), &mut file).unwrap();
+        say("done");
+    } else {
+        let own = folder.join(format!("own-{number}"));
+        fs::write(&own, bytes).unwrap();
+        say("ready");
+        wait_at_the_barrier();
+        fs::rename(own, folder.join("final")).unwrap();
+        say("new");
+    }
+}
