@@ -19,8 +19,8 @@ use std::thread;
 use std::time::Duration;
 
 use evid::bytes::{
-    Differs, Doing, Doubt, Namesake, NotStaged, Placed, Staged, leftovers, make_folder, namesakes,
-    stage, stage_folder,
+    Differs, Doing, Doubt, Namesake, NotPlaced, NotStaged, Placed, Staged, leftovers, make_folder,
+    namesakes, stage, stage_folder,
 };
 
 use super::kill::kill_writers;
@@ -207,6 +207,29 @@ fn names_that_differ_in_case_or_form_are_found_and_said_to(store: &Path, does: &
     is_whole(&store.join(TWO), 7);
 }
 
+/// Why nothing is given a name that begins with `._`. Where macOS keeps companions of that
+/// name beside the files of a disk, it writes one over a file that stands there. Whether it
+/// keeps them is seen first: it did for every file on FAT32 and exFAT when this was
+/// measured, and on no other disk.
+fn the_system_writes_its_companion_over_whatever_has_that_name(store: &Path) {
+    stored(store, "seen", 9).unwrap();
+    let keeps_companions = store.join("._seen").exists();
+    let mine = b"a file that some other program made, and named as a companion is named";
+    fs::write(store.join("._beside"), mine).unwrap();
+    stored(store, "beside", 10).unwrap();
+    let still_mine = fs::read(store.join("._beside")).unwrap() == mine;
+    assert_eq!(still_mine, !keeps_companions, "what stood at ._beside");
+
+    // So evid gives nobody such a name, on any disk.
+    let staged = stage(store, &mut content(11).as_slice()).unwrap();
+    let Err(NotPlaced::Still(staged, failed)) = staged.place(&store.join("._original")) else {
+        panic!("a name of the system's companions was given")
+    };
+    assert_eq!(failed.cause.kind(), ErrorKind::InvalidInput, "{failed}");
+    staged.discard().unwrap();
+    assert_eq!(names_in(store), ["beside", "seen"]);
+}
+
 /// All that is tried on a disk: the same steps as on the disk of the tests, then the
 /// races, then the kills. Each part has a folder of its own, made on the image.
 fn on_an_image(name: &str, format: &str, does: &Does) {
@@ -221,6 +244,7 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     a_file_is_stored_once_and_the_doubts_are_said(&store, does);
     a_folder_is_stored_once_and_goes_into_no_other(&store, does);
     names_that_differ_in_case_or_form_are_found_and_said_to(&store, does);
+    the_system_writes_its_companion_over_whatever_has_that_name(&folder("beside"));
 
     let barrier = image.mount.join("barrier");
     race_for_a_file(&folder("race-files"), &barrier);
