@@ -13,7 +13,10 @@ use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use evid::bytes::{
     Differs, Doing, Doubt, Namesake, NotStaged, Placed, Staged, leftovers, make_folder, namesakes,
@@ -54,16 +57,24 @@ struct Image {
     _scratch: Scratch,
 }
 
-/// Runs hdiutil. `None`: there is no hdiutil here.
-fn hdiutil(words: &[&OsStr]) -> Option<()> {
-    let ran = match Command::new("hdiutil").args(words).output() {
-        Ok(ran) => ran,
-        Err(none) if none.kind() == ErrorKind::NotFound => return None,
+/// Held by whoever runs hdiutil. Side by side, one attach in some dozens came back with "no
+/// mountable file systems" (seen once in 64).
+static ONE_HDIUTIL: Mutex<()> = Mutex::new(());
+
+/// Runs hdiutil, one at a time. `None`: there is no hdiutil here.
+fn hdiutil(words: &[&OsStr]) -> Option<Output> {
+    let _one = ONE_HDIUTIL.lock().unwrap_or_else(PoisonError::into_inner);
+    match Command::new("hdiutil").args(words).output() {
+        Ok(ran) => Some(ran),
+        Err(none) if none.kind() == ErrorKind::NotFound => None,
         Err(other) => panic!("hdiutil could not be started: {other}"),
-    };
+    }
+}
+
+/// Fails with what hdiutil said, unless it did what it was asked.
+fn done(ran: &Output, words: &[&OsStr]) {
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "hdiutil {words:?}: {said}");
-    Some(())
 }
 
 impl Image {
@@ -75,12 +86,13 @@ impl Image {
         fs::create_dir(&mount).unwrap();
         let size = format!("{megabytes}m");
         let create = ["create", "-size", &size, "-fs", format, "-volname", "EVIDTEST", "-o"];
+        let mut create = create.map(OsStr::new).to_vec();
+        create.push(file.as_os_str());
         let attach = ["attach", "-nobrowse", "-noautoopen", "-mountpoint"];
-        let mut made = create.map(OsStr::new).to_vec();
-        made.push(file.as_os_str());
-        let mut attached = attach.map(OsStr::new).to_vec();
-        attached.extend([mount.as_os_str(), file.as_os_str()]);
-        if hdiutil(&made).is_none() {
+        let mut attach = attach.map(OsStr::new).to_vec();
+        attach.extend([mount.as_os_str(), file.as_os_str()]);
+
+        let Some(created) = hdiutil(&create) else {
             // Written past the test harness, which shows what a test says only when it fails.
             let skipped = format!(
                 "SKIPPED {name}: there is no hdiutil on this system (it is part of macOS), \
@@ -88,8 +100,14 @@ impl Image {
             );
             io::stderr().write_all(skipped.as_bytes()).unwrap();
             return None;
+        };
+        done(&created, &create);
+        // An attach that fails is tried once more after a rest: the failure seen was
+        // hdiutil's own, and an image that cannot be attached at all fails twice.
+        if !hdiutil(&attach)?.status.success() {
+            thread::sleep(Duration::from_secs(1));
+            done(&hdiutil(&attach)?, &attach);
         }
-        hdiutil(&attached).unwrap();
         Some(Image { mount, _scratch: scratch })
     }
 }
@@ -97,8 +115,9 @@ impl Image {
 impl Drop for Image {
     fn drop(&mut self) {
         let detach = |words: &[&str]| {
-            let detach = Command::new("hdiutil").args(words).arg(&self.mount).output();
-            detach.is_ok_and(|ran| ran.status.success())
+            let mut words = words.iter().map(OsStr::new).collect::<Vec<_>>();
+            words.push(self.mount.as_os_str());
+            hdiutil(&words).is_some_and(|ran| ran.status.success())
         };
         if !detach(&["detach"]) && !detach(&["detach", "-force"]) {
             eprintln!("{:?} could not be detached: eject EVIDTEST by hand", self.mount);
