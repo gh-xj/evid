@@ -1,0 +1,289 @@
+//! Disks that are not the one the tests run on, as images that hdiutil makes: FAT32 and
+//! exFAT, which have no rename that cannot replace and keep nothing read-only; APFS that
+//! tells capital letters from small ones; HFS+; and disks of two megabytes that fill up.
+//!
+//! hdiutil is part of macOS. Where it is missing, as on Linux, each of these tests says that
+//! it was skipped and tests nothing. (macOS 27 calls hdiutil deprecated in favour of
+//! `diskutil image`, and still runs it.) An image is detached again when its test is over;
+//! if the test is killed, it stays attached under the folder for temporary files until
+//! somebody ejects it (its volume is called EVIDTEST).
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use evid::bytes::{
+    Differs, Doing, Doubt, Namesake, NotStaged, Placed, Staged, leftovers, make_folder, namesakes,
+    stage, stage_folder,
+};
+
+use super::kill::kill_writers;
+use super::race::{race_for_a_file, race_for_a_folder};
+use super::writer::Task;
+use super::{Scratch, content, is_whole, names_in};
+
+/// `é` as one character and as two.
+const ONE: &str = "caf\u{e9}";
+const TWO: &str = "cafe\u{301}";
+
+/// What a disk does with names that differ in case only.
+enum Case {
+    Folded,
+    ToldApart,
+}
+
+/// How a disk hands back a name that it was given with `é` in one character.
+enum Form {
+    AsGiven,
+    InTwo,
+}
+
+/// What a disk does, as measured on macOS 27. A test fails when a disk does otherwise.
+struct Does {
+    doubts: &'static [Doubt],
+    case: Case,
+    form: Form,
+}
+
+/// A disk image that is attached, and is detached again when the test is over.
+struct Image {
+    mount: PathBuf,
+    _scratch: Scratch,
+}
+
+/// Runs hdiutil. `None`: there is no hdiutil here.
+fn hdiutil(words: &[&OsStr]) -> Option<()> {
+    let ran = match Command::new("hdiutil").args(words).output() {
+        Ok(ran) => ran,
+        Err(none) if none.kind() == ErrorKind::NotFound => return None,
+        Err(other) => panic!("hdiutil could not be started: {other}"),
+    };
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "hdiutil {words:?}: {said}");
+    Some(())
+}
+
+impl Image {
+    /// Makes an image of so many megabytes in a format that `hdiutil create -fs` knows, and
+    /// attaches it where neither the Finder nor anybody else looks. `None`: no hdiutil.
+    fn attach(name: &str, megabytes: u32, format: &str) -> Option<Image> {
+        let scratch = Scratch::new(name);
+        let (file, mount) = (scratch.path().join("image.dmg"), scratch.path().join("disk"));
+        fs::create_dir(&mount).unwrap();
+        let size = format!("{megabytes}m");
+        let create = ["create", "-size", &size, "-fs", format, "-volname", "EVIDTEST", "-o"];
+        let attach = ["attach", "-nobrowse", "-noautoopen", "-mountpoint"];
+        let mut made = create.map(OsStr::new).to_vec();
+        made.push(file.as_os_str());
+        let mut attached = attach.map(OsStr::new).to_vec();
+        attached.extend([mount.as_os_str(), file.as_os_str()]);
+        if hdiutil(&made).is_none() {
+            // Written past the test harness, which shows what a test says only when it fails.
+            let skipped = format!(
+                "SKIPPED {name}: there is no hdiutil on this system (it is part of macOS), \
+                 so there is no disk image, and nothing was tested\n"
+            );
+            io::stderr().write_all(skipped.as_bytes()).unwrap();
+            return None;
+        }
+        hdiutil(&attached).unwrap();
+        Some(Image { mount, _scratch: scratch })
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        let detach = |words: &[&str]| {
+            let detach = Command::new("hdiutil").args(words).arg(&self.mount).output();
+            detach.is_ok_and(|ran| ran.status.success())
+        };
+        if !detach(&["detach"]) && !detach(&["detach", "-force"]) {
+            eprintln!("{:?} could not be detached: eject EVIDTEST by hand", self.mount);
+        }
+    }
+}
+
+/// Stores the bytes of a writer under a name. `Err`: the name was taken, and here they are.
+fn stored(folder: &Path, name: &str, number: u64) -> Result<Vec<Doubt>, Staged> {
+    let staged = stage(folder, &mut content(number).as_slice()).unwrap();
+    match staged.place(&folder.join(name)) {
+        Ok(Placed::New(doubts)) => Ok(doubts),
+        Ok(Placed::Taken(staged)) => Err(staged),
+        Err(not_placed) => panic!("{not_placed}"),
+    }
+}
+
+fn a_file_is_stored_once_and_the_doubts_are_said(store: &Path, does: &Does) {
+    assert_eq!(stored(store, "original", 1).unwrap(), does.doubts);
+    is_whole(&store.join("original"), 1);
+    let mode = fs::metadata(store.join("original")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o222 == 0, !does.doubts.contains(&Doubt::NotReadOnly), "{mode:o}");
+
+    let lost = stored(store, "original", 2).unwrap_err();
+    is_whole(&store.join("original"), 1);
+    lost.discard().unwrap();
+    assert_eq!(names_in(store), ["original"]);
+    assert_eq!(leftovers(store).unwrap(), []);
+}
+
+fn a_folder_is_stored_once_and_goes_into_no_other(store: &Path, does: &Does) {
+    let arrival = |number| {
+        let folder = stage_folder(store).unwrap();
+        stored(folder.path(), "who", number).unwrap();
+        folder
+    };
+    let Ok(Placed::New(doubts)) = arrival(3).place(&store.join("arrival")) else {
+        panic!("the folder was not given its name")
+    };
+    // A folder is never read-only, so of the doubts only the one about the step is left.
+    let of_the_step: Vec<Doubt> =
+        does.doubts.iter().filter(|doubt| **doubt == Doubt::NotInOneStep).copied().collect();
+    assert_eq!(doubts, of_the_step);
+
+    // Taken is taken: by a folder with something in it, by an empty one (which a plain
+    // rename replaces without a word, on every disk measured), and by a file.
+    make_folder(&store.join("empty")).unwrap();
+    for taken in ["arrival", "empty", "original"] {
+        let Ok(Placed::Taken(back)) = arrival(4).place(&store.join(taken)) else {
+            panic!("{taken} was replaced or mixed into")
+        };
+        is_whole(&back.path().join("who"), 4);
+    }
+    assert_eq!(names_in(&store.join("arrival")), ["who"]);
+    is_whole(&store.join("arrival/who"), 3);
+    assert_eq!(names_in(&store.join("empty")), [] as [&str; 0]);
+    is_whole(&store.join("original"), 1);
+}
+
+fn names_that_differ_in_case_or_form_are_found_and_said_to(store: &Path, does: &Does) {
+    let namesake = |name: &str, differs| Namesake { name: name.into(), differs };
+    stored(store, "Notes.txt", 5).unwrap();
+    let found = |asked: &str| namesakes(store, OsStr::new(asked)).unwrap();
+    match does.case {
+        Case::Folded => {
+            stored(store, "NOTES.TXT", 6).unwrap_err().discard().unwrap();
+            assert_eq!(found("NOTES.TXT"), [namesake("Notes.txt", Differs::InCase)]);
+        }
+        Case::ToldApart => {
+            stored(store, "NOTES.TXT", 6).unwrap();
+            let both =
+                [namesake("NOTES.TXT", Differs::InNothing), namesake("Notes.txt", Differs::InCase)];
+            assert_eq!(found("NOTES.TXT"), both);
+            is_whole(&store.join("NOTES.TXT"), 6);
+        }
+    }
+    is_whole(&store.join("Notes.txt"), 5);
+
+    // Every disk measured takes `é` in one character and in two for one name.
+    stored(store, ONE, 7).unwrap();
+    stored(store, TWO, 8).unwrap_err().discard().unwrap();
+    let kept = match does.form {
+        Form::AsGiven => namesake(ONE, Differs::InForm),
+        Form::InTwo => namesake(TWO, Differs::InNothing),
+    };
+    assert_eq!(found(TWO), [kept]);
+    is_whole(&store.join(TWO), 7);
+}
+
+/// All that is tried on a disk: the same steps as on the disk of the tests, then the
+/// races, then the kills. Each part has a folder of its own, made on the image.
+fn on_an_image(name: &str, format: &str, does: &Does) {
+    // 34 megabytes: hdiutil makes no FAT32 that is smaller.
+    let Some(image) = Image::attach(name, 34, format) else { return };
+    let folder = |name: &str| {
+        let folder = image.mount.join(name);
+        make_folder(&folder).unwrap();
+        folder
+    };
+    let store = folder("store");
+    a_file_is_stored_once_and_the_doubts_are_said(&store, does);
+    a_folder_is_stored_once_and_goes_into_no_other(&store, does);
+    names_that_differ_in_case_or_form_are_found_and_said_to(&store, does);
+
+    let barrier = image.mount.join("barrier");
+    race_for_a_file(&folder("race-files"), &barrier);
+    race_for_a_folder(&folder("race-folders"), &barrier);
+    kill_writers(Task::File, &folder("kill-files"), 40);
+    kill_writers(Task::Folder, &folder("kill-folders"), 40);
+}
+
+const NEITHER: &[Doubt] = &[Doubt::NotReadOnly, Doubt::NotInOneStep];
+
+#[test]
+#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+fn fat32_gives_a_name_in_two_steps_and_keeps_nothing_read_only_and_evid_says_so() {
+    let does = Does { doubts: NEITHER, case: Case::Folded, form: Form::InTwo };
+    on_an_image("fat32", "MS-DOS FAT32", &does);
+}
+
+#[test]
+#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+fn exfat_gives_a_name_in_two_steps_and_keeps_nothing_read_only_and_evid_says_so() {
+    let does = Does { doubts: NEITHER, case: Case::Folded, form: Form::InTwo };
+    on_an_image("exfat", "ExFAT", &does);
+}
+
+#[test]
+#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+fn apfs_that_tells_case_apart_keeps_both_spellings_and_every_promise() {
+    let does = Does { doubts: &[], case: Case::ToldApart, form: Form::AsGiven };
+    on_an_image("apfs-case", "Case-sensitive APFS", &does);
+}
+
+#[test]
+#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+fn hfs_keeps_every_promise_and_hands_names_back_in_another_form() {
+    let does = Does { doubts: &[], case: Case::Folded, form: Form::InTwo };
+    on_an_image("hfs", "HFS+", &does);
+}
+
+/// A disk of two megabytes is given four to write.
+fn fills_up(name: &str, format: &str) {
+    let Some(image) = Image::attach(name, 2, format) else { return };
+    let store = image.mount.join("store");
+    make_folder(&store).unwrap();
+    stored(&store, "before", 1).unwrap();
+
+    let mut too_much = io::repeat(7).take(4 << 20);
+    let not_staged = stage(&store, &mut too_much).unwrap_err();
+    let NotStaged::Disk { failed, left: None } = &not_staged else { panic!("{not_staged:?}") };
+    assert_eq!(failed.cause.kind(), ErrorKind::StorageFull, "{failed}");
+    // Every disk measured says so while the bytes are written, not when they are flushed.
+    assert_eq!(failed.doing, Doing::Writing, "{failed}");
+    assert!(not_staged.to_string().ends_with(": the disk is full"), "{not_staged}");
+
+    // Nothing has a final name that had none before, and half a file is not left either.
+    assert_eq!(names_in(&store), ["before"]);
+    assert_eq!(leftovers(&store).unwrap(), []);
+    is_whole(&store.join("before"), 1);
+    // The room that the half file took is free again.
+    stored(&store, "after", 2).unwrap();
+    is_whole(&store.join("after"), 2);
+}
+
+#[test]
+#[ignore = "long: a disk image of 2 MB, about 2 seconds"]
+fn apfs_that_fills_up_in_the_middle_of_a_write_keeps_no_part_of_the_file() {
+    fills_up("full-apfs", "APFS");
+}
+
+#[test]
+#[ignore = "long: a disk image of 2 MB, about 2 seconds"]
+fn fat_that_fills_up_in_the_middle_of_a_write_keeps_no_part_of_the_file() {
+    fills_up("full-fat", "MS-DOS");
+}
+
+#[test]
+#[ignore = "long: a disk image of 2 MB, about 2 seconds"]
+fn exfat_that_fills_up_in_the_middle_of_a_write_keeps_no_part_of_the_file() {
+    fills_up("full-exfat", "ExFAT");
+}
+
+#[test]
+#[ignore = "long: a disk image of 2 MB, about 2 seconds"]
+fn hfs_that_fills_up_in_the_middle_of_a_write_keeps_no_part_of_the_file() {
+    fills_up("full-hfs", "HFS+");
+}

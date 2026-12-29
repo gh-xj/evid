@@ -1,11 +1,13 @@
 //! The bytes on a real disk and among real processes: writers that are killed at any moment,
-//! and writers that race for one name. The unit tests in src/bytes try the same promises on a
-//! disk in memory, where the power can go; here it is the real system that answers.
+//! writers that race for one name, a disk that fills up, and disks that cannot do what APFS
+//! and ext4 can. The unit tests in src/bytes try the same promises on a disk in memory, where
+//! the power can go; here it is the real system that answers.
 //!
 //! Each test says what it costs. Those marked "long" are left out of a plain `cargo test`;
 //! `cargo test -- --include-ignored` runs them, and so does CI.
 #![cfg(test)]
 
+mod images;
 mod kill;
 mod race;
 mod writer;
