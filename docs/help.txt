@@ -1,0 +1,3 @@
+evid is not ready: it has no commands yet and keeps nothing.
+It will keep what reaches an agent from outside as it came, to be found, cited and checked.
+For now it understands only what is listed here.

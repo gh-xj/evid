@@ -1,0 +1,2 @@
+# A row of the table in src/surface.rs stays one line, so that the table reads as a table.
+use_small_heuristics = "Max"

@@ -1,0 +1,79 @@
+[package]
+name = "evid"
+version = "0.0.0"
+edition = "2024"
+# The Rust that evid is built and tested with. It is true because CI installs exactly this
+# one. An older one may do as well: nobody has tried.
+rust-version = "1.95.0"
+license = "MIT"
+description = "Keeps what reaches an agent from outside as it came: to be found, cited and checked."
+repository = "https://github.com/gh-xj/evid"
+# Not ready: nothing goes to crates.io by accident.
+publish = false
+
+# No dependencies yet. tests/ceilings.rs holds the ceiling on how many there may be.
+[dependencies]
+
+# Every lint below is at "forbid": no attribute in the code can switch it off. The numbers
+# they work with, and what tests may do, are in clippy.toml.
+[lints.rust]
+# A fault of memory would change what is stored without anybody seeing it.
+unsafe_code = "forbid"
+# A Result nobody looked at is an error that was lost.
+unused_must_use = "forbid"
+
+[lints.clippy]
+# v[i] and v[a..b] panic when the place is not there.
+indexing_slicing = "forbid"
+# &s[..n] panics when n falls inside a character.
+string_slice = "forbid"
+# A None or an Err that "cannot happen" stops the program without a word of why.
+unwrap_used = "forbid"
+# The same; were only unwrap forbidden, expect("") would take its place.
+expect_used = "forbid"
+# A path left unwritten panics on the day somebody reaches it.
+todo = "forbid"
+unimplemented = "forbid"
+# println! and eprintln! panic when the reader has gone (`evid ... | head`).
+print_stdout = "forbid"
+print_stderr = "forbid"
+# A forgotten dbg! puts content into somebody's log.
+dbg_macro = "forbid"
+# process::exit skips what is still to be flushed; evid ends by returning from main.
+exit = "forbid"
+# `let _ =` throws an error away.
+let_underscore_must_use = "forbid"
+# `.ok();` throws an error away.
+unused_result_ok = "forbid"
+# A write that took only a part of the bytes, and nobody looked: a file that is half written.
+unused_io_amount = "forbid"
+# A state added later would fall into `_` unseen. (An enum from outside: compare with ==.)
+wildcard_enum_match_arm = "forbid"
+# A bool says nothing where it is passed, and the function decides again what its caller knew.
+fn_params_excessive_bools = "forbid"
+# Two bools are four states, and some of them should not exist: an enum names the real ones.
+struct_excessive_bools = "forbid"
+# A function takes one more special case each time, until nobody can say what it does.
+too_many_lines = "forbid"
+# A hash map has no order: the same question would be answered in another order each time.
+iter_over_hash_type = "forbid"
+# The calls listed in clippy.toml, each with its reason there.
+disallowed_methods = "forbid"
+
+# The binary that the tests run stops in the same way as the one that ships.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+# A panic is a bug of ours. Stop at once, as a kill would: then no destructor runs that
+# flushes or moves a file which is only half written.
+panic = "abort"
+# A number that wrapped around would be a wrong size or place, written down for good.
+overflow-checks = true
+# An assertion that only the test build checks does not guard what ships.
+debug-assertions = true
+# One unit and the whole program at once: a small binary, the same from the same source.
+codegen-units = 1
+lto = true
+# No symbol table: smaller, and nothing of the build machine rides along (see ci/build.sh).
+strip = "symbols"

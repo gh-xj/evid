@@ -1,0 +1,23 @@
+# The numbers and exceptions of the lints in Cargo.toml. A change here is a change of a
+# ceiling and needs the same kind of commit (see tests/ceilings.rs).
+
+# A function is at most this long.
+too-many-lines-threshold = 70
+# No bool as a parameter, at most one in a struct.
+max-fn-params-bools = 0
+max-struct-bools = 1
+
+# Tests may panic and print. A test is: a #[test] function, a #[cfg(test)] module, and a
+# file under tests/ that says #![cfg(test)] at its top.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+
+# Calls that nobody may make. A rule of the kind "only this one file may" cannot stand here,
+# because a lint that is forbidden cannot be told where it does not apply: such a rule is a
+# test in tests/ceilings.rs.
+disallowed-methods = [
+    { path = "std::env::args", reason = "it panics on an argument that is not UTF-8: use args_os" },
+    { path = "std::env::vars", reason = "it panics on a variable that is not UTF-8: use vars_os" },
+]
