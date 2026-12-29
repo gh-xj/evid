@@ -230,6 +230,22 @@ fn the_system_writes_its_companion_over_whatever_has_that_name(store: &Path) {
     assert_eq!(names_in(store), ["beside", "seen"]);
 }
 
+/// A thing gets its name by a move, and nothing moves from one disk to another in one step:
+/// bytes that were staged on the disk of the tests are not placed on the image. They stay
+/// where they are, whole, and nothing of them is copied over.
+fn nothing_is_placed_from_another_disk(store: &Path) {
+    let elsewhere = Scratch::new("another-disk");
+    let staged = stage(elsewhere.path(), &mut content(12).as_slice()).unwrap();
+    let Err(NotPlaced::Still(staged, failed)) = staged.place(&store.join("from-afar")) else {
+        panic!("bytes were placed from one disk on another")
+    };
+    assert_eq!((failed.doing, failed.cause.kind()), (Doing::Placing, ErrorKind::CrossesDevices));
+    assert_eq!(names_in(store), [] as [&str; 0]);
+    let [left] = names_in(elsewhere.path()).try_into().unwrap();
+    is_whole(&elsewhere.path().join(left), 12);
+    staged.discard().unwrap();
+}
+
 /// All that is tried on a disk: the same steps as on the disk of the tests, then the
 /// races, then the kills. Each part has a folder of its own, made on the image.
 fn on_an_image(name: &str, format: &str, does: &Does) {
@@ -245,6 +261,7 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     a_folder_is_stored_once_and_goes_into_no_other(&store, does);
     names_that_differ_in_case_or_form_are_found_and_said_to(&store, does);
     the_system_writes_its_companion_over_whatever_has_that_name(&folder("beside"));
+    nothing_is_placed_from_another_disk(&folder("afar"));
 
     let barrier = image.mount.join("barrier");
     race_for_a_file(&folder("race-files"), &barrier);
