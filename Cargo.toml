@@ -16,6 +16,9 @@ publish = false
 # SHA-256, the hash that says which bytes. From RustCrypto; it uses the processor's own
 # instructions for it where there are any.
 sha2 = { version = "0.11", default-features = false }
+# The system calls that std leaves out: a rename that cannot replace what is there, and an open
+# that follows no link. Its wrappers are safe, so evid itself needs no unsafe code.
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 
 # Every lint below is at "forbid": no attribute in the code can switch it off. The numbers
 # they work with, and what tests may do, are in clippy.toml.
