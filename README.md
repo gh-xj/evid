@@ -13,19 +13,47 @@ here can still change.
 
 ## What it has to hold to
 
-Written down before the code. Each of these is an aim until a test stands behind it.
+In one sentence: **what comes in is what stays; later it can be found, and it still matches.**
 
-1. **Three things never change.** An original stays byte for byte as it came: things are added, never altered or
-   deleted. The hash of its bytes says which one it is. A small note says when it came, from where, and who
-   stored it.
-2. **Everything else can be thrown away and made again** from those three: the text of a PDF, an index, a list
-   of what is new. Another search engine or a hundred times the data must not touch what is stored.
-3. **Storing asks no questions.** Any file, any format. How to read it is a matter for the day somebody reads it.
-4. **It works without the program.** Plain files in plain folders that `rg` and `cat` can read. The path in a
+Written down before the code. Each of these is an aim until the check named under it stands behind it.
+
+What never changes:
+
+1. **Originals are not touched.** Things are added; nothing is ever changed or deleted.
+   *The check:* the code has no place that changes or deletes an original, and a store that is killed halfway
+   leaves a thing either whole or not stored at all.
+2. **The hash says which one it is; a name only leads there.**
+   *The check:* rename and move the files as you like, and every citation still finds its bytes.
+3. **Only what was seen at the time is written down:** when it came, from where, who stored it. What can be
+   worked out is not recorded, and can be made again.
+   *The check:* delete everything that was worked out (text taken from a PDF, an index, a list of what is new),
+   and every answer is the same, only slower.
+
+How it treats whoever uses it:
+
+4. **Storing has no threshold.** Any file, any format; nothing to declare first, nothing converted. When in
+   doubt it stores first and says so.
+   *The check:* turn every file into noise, and storing, spotting a repeat and checking still work.
+5. **It works without the program.** Plain files in plain folders that `rg` and `cat` can read. The path in a
    citation is a path you can find on the disk.
-5. **Search does not pretend.** It says so when it loosened what you asked for, and it keeps "it is not there"
-   apart from "I could not look".
-6. **General ideas, few features.** A feature comes in when somebody really needed it, and then something else goes.
+   *The check:* a small reader, written in another language from the one page that describes the format, gives
+   the same answers as the program.
+6. **It does not pretend.** "It is not there", "I could not look" and "I found it only after loosening what you
+   asked for" are three different answers.
+   *The check:* take away the disk, the permission, the file, one after the other: every command has to say so,
+   and none may report success with nothing to say.
+
+How it grows:
+
+7. **General ideas, stingy with features.** A feature comes in when somebody really needed it, and then
+   something else goes.
+   *The check:* there are ceilings on the number of ideas, commands and flags and on the length of the format
+   page; over a ceiling, the checks go red.
+
+Four nouns carry all of it: the *original*, the *note* that came with it, the *citation*, and the *view*
+(text, an index, "the latest", "what is missing" are all views, and can be thrown away). Not its job: fetching
+things from the net, understanding what is in them, looking for passwords in them, running by itself, being the
+backup.
 
 ## If you use keep
 
