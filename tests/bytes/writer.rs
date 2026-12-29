@@ -24,9 +24,11 @@ pub const SECOND: u64 = 1_000_000;
 /// What a writer is started to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Task {
-    /// Store one file as `final-<number>`, slowly. It says `go` before and `done` after.
+    /// Store one file as `final-<number>`, slowly. It says `go` before, `writing` when it
+    /// begins to write, and `done` after.
     File,
-    /// Fill a folder with two files and store it as `arrival-<number>`. `go`, then `done`.
+    /// Fill a folder with two files and store it as `arrival-<number>`. It says `go`,
+    /// `writing` for each of the two files, and `done`.
     Folder,
     /// Stage a file, say `ready`, wait at the barrier, and then try for the name `final`.
     /// It says `new` or `taken`. A writer with an odd number that lost discards its bytes.
@@ -105,14 +107,28 @@ const PAUSE: Duration = Duration::from_micros(100);
 pub const WRITING: Duration = PAUSE.saturating_mul((SIZE / PIECE) as u32);
 
 /// Gives its bytes in small pieces and takes its time over each, so that a write is long
-/// enough to be killed in the middle of it.
-struct Drips<'a>(&'a [u8]);
+/// enough to be killed in the middle of it. When it is asked for the first piece it says
+/// `writing`: from then on, for as long as `WRITING` at the least, a file is half written.
+struct Drips<'a> {
+    left: &'a [u8],
+    begun: bool,
+}
+
+impl Drips<'_> {
+    fn new(bytes: &[u8]) -> Drips<'_> {
+        Drips { left: bytes, begun: false }
+    }
+}
 
 impl Read for Drips<'_> {
     fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
-        let (now, later) = self.0.split_at(self.0.len().min(PIECE).min(room.len()));
+        if !self.begun {
+            self.begun = true;
+            say("writing");
+        }
+        let (now, later) = self.left.split_at(self.left.len().min(PIECE).min(room.len()));
         room[..now.len()].copy_from_slice(now);
-        self.0 = later;
+        self.left = later;
         // Not `sleep`: the system makes a millisecond and more of so short a rest.
         let until = Instant::now() + PAUSE;
         while Instant::now() < until {
@@ -157,7 +173,7 @@ fn a_writer_does_what_the_test_that_started_it_asked() {
         Task::File => {
             let bytes = content(number);
             say("go");
-            let staged = stage(&folder, &mut Drips(&bytes)).unwrap();
+            let staged = stage(&folder, &mut Drips::new(&bytes)).unwrap();
             let Ok(Placed::New(_)) = staged.place(&folder.join(format!("final-{number}"))) else {
                 panic!("the name was not given")
             };
@@ -168,7 +184,7 @@ fn a_writer_does_what_the_test_that_started_it_asked() {
             say("go");
             let arrival = stage_folder(&folder).unwrap();
             for (name, bytes) in &files {
-                let staged = stage(arrival.path(), &mut Drips(bytes)).unwrap();
+                let staged = stage(arrival.path(), &mut Drips::new(bytes)).unwrap();
                 let Ok(Placed::New(_)) = staged.place(&arrival.path().join(name)) else {
                     panic!("the name was not given")
                 };
@@ -209,7 +225,7 @@ fn careless(task: Task, folder: &Path, number: u64) {
     if task == Task::Careless {
         say("go");
         let mut file = File::create_new(folder.join(format!("final-{number}"))).unwrap();
-        io::copy(&mut Drips(&bytes), &mut file).unwrap();
+        io::copy(&mut Drips::new(&bytes), &mut file).unwrap();
         say("done");
     } else {
         let own = folder.join(format!("own-{number}"));
