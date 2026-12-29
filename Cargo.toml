@@ -11,8 +11,11 @@ repository = "https://github.com/gh-xj/evid"
 # Not ready: nothing goes to crates.io by accident.
 publish = false
 
-# No dependencies yet. tests/ceilings.rs holds the ceiling on how many there may be.
+# tests/ceilings.rs holds the ceiling on how many there may be. So far all are for src/bytes.
 [dependencies]
+# SHA-256, the hash that says which bytes. From RustCrypto; it uses the processor's own
+# instructions for it where there are any.
+sha2 = { version = "0.11", default-features = false }
 
 # Every lint below is at "forbid": no attribute in the code can switch it off. The numbers
 # they work with, and what tests may do, are in clippy.toml.
@@ -63,6 +66,11 @@ disallowed_methods = "forbid"
 # The binary that the tests run stops in the same way as the one that ships.
 [profile.dev]
 panic = "abort"
+
+# Left unoptimised, SHA-256 hashes 100 MB in a second and optimised 3 GB (measured). The tests
+# hash a stream of four gigabytes, and nobody steps through this crate with a debugger.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 # A panic is a bug of ours. Stop at once, as a kill would: then no destructor runs that

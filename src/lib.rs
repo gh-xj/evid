@@ -5,6 +5,7 @@
 //! and promises them nothing.
 
 pub mod args;
+pub mod bytes;
 mod help;
 mod print;
 pub mod surface;
