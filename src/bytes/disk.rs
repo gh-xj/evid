@@ -151,13 +151,23 @@ pub(super) fn open_no_link(path: &Path) -> io::Result<File> {
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
+/// SF_DATALESS, as the headers of macOS call it: the bytes of the file are not on this
+/// computer. Real placeholders showed the flags 0x40000060 and no blocks.
+#[cfg(target_os = "macos")]
+const DATALESS: u32 = 0x4000_0000;
+
 /// Whether only a placeholder is on this computer: a file-syncing service keeps the bytes
-/// elsewhere, and to read would fetch them. On macOS the flags of a file say so (SF_DATALESS;
-/// a real one showed 0x40000060 and no blocks), and to look at flags fetches nothing.
+/// elsewhere, and to read would fetch them. On macOS the flags of a file say so, and to look
+/// at flags fetches nothing: `open` was tried on a real placeholder, which stayed one.
 #[cfg(target_os = "macos")]
 pub(super) fn is_placeholder(seen: &fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
-    seen.st_flags() & 0x4000_0000 != 0
+    says_placeholder(seen.st_flags())
+}
+
+#[cfg(target_os = "macos")]
+fn says_placeholder(flags: u32) -> bool {
+    flags & DATALESS != 0
 }
 
 /// No other system has such a mark that evid knows of: there a placeholder is not seen, and
@@ -391,6 +401,16 @@ mod tests {
         thread::spawn(move || say.send(open_no_link(&pipe)).unwrap());
         let opened = hear.recv_timeout(Duration::from_secs(10)).expect("the open waits");
         assert!(opened.unwrap().metadata().unwrap().file_type().is_fifo());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_placeholder_is_known_by_one_flag_and_by_no_other() {
+        assert!(says_placeholder(0x4000_0060), "what real placeholders showed");
+        assert!(says_placeholder(DATALESS));
+        for here in [0, 0x60, 0x20, 0x8000, 0x2000_0000, 0x8000_0000, !DATALESS] {
+            assert!(!says_placeholder(here), "{here:#x}");
+        }
     }
 
     #[test]
