@@ -50,8 +50,11 @@ jobs:
       - name: Lints, with warnings as errors
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Tests
-        run: cargo test --locked
+      # A test that is marked as ignored is a long one, and the mark says what it costs. A
+      # plain `cargo test` leaves those out; here they run, a minute of them in all. The ones
+      # that need a disk image say that they were skipped where there is no hdiutil (Linux).
+      - name: Tests, the long ones too
+        run: cargo test --locked -- --include-ignored
 
       - name: Release build, and the proof that it holds no path of this machine
         run: ci/build.sh "$TARGET"
