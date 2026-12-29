@@ -18,6 +18,8 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+
 use evid::bytes::{
     Differs, Doing, Doubt, Namesake, NotPlaced, NotStaged, Placed, Staged, leftovers, make_folder,
     namesakes, stage, stage_folder,
@@ -44,9 +46,11 @@ enum Form {
     InTwo,
 }
 
-/// What a disk does, as measured on macOS 27. A test fails when a disk does otherwise.
+/// What a disk does with names, as measured on macOS 26 and 27. A test fails when a disk does
+/// otherwise. Whether it renames in one step without replacing is asked of the disk itself:
+/// FAT32 does in the system of one GitHub machine (macOS 26), and does not in macOS 27.
 struct Does {
-    doubts: &'static [Doubt],
+    keeps_read_only: bool,
     case: Case,
     form: Form,
 }
@@ -141,11 +145,24 @@ fn stored(folder: &Path, name: &str, number: u64) -> Result<Vec<Doubt>, Staged> 
     }
 }
 
+/// Whether the disk has a rename that cannot replace, tried on two files of its own.
+fn renames_in_one_step(folder: &Path) -> bool {
+    let (from, to) = (folder.join("from"), folder.join("to"));
+    fs::write(&from, "").unwrap();
+    let asked = renameat_with(CWD, &from, CWD, &to, RenameFlags::NOREPLACE);
+    fs::remove_file(if asked.is_ok() { to } else { from }).unwrap();
+    asked.is_ok()
+}
+
 fn a_file_is_stored_once_and_the_doubts_are_said(store: &Path, does: &Does) {
-    assert_eq!(stored(store, "original", 1).unwrap(), does.doubts);
+    let one_step = renames_in_one_step(store);
+    let mut expected = vec![];
+    expected.extend((!does.keeps_read_only).then_some(Doubt::NotReadOnly));
+    expected.extend((!one_step).then_some(Doubt::NotInOneStep));
+    assert_eq!(stored(store, "original", 1).unwrap(), expected);
     is_whole(&store.join("original"), 1);
     let mode = fs::metadata(store.join("original")).unwrap().permissions().mode();
-    assert_eq!(mode & 0o222 == 0, !does.doubts.contains(&Doubt::NotReadOnly), "{mode:o}");
+    assert_eq!(mode & 0o222 == 0, does.keeps_read_only, "{mode:o}");
 
     let lost = stored(store, "original", 2).unwrap_err();
     is_whole(&store.join("original"), 1);
@@ -154,7 +171,8 @@ fn a_file_is_stored_once_and_the_doubts_are_said(store: &Path, does: &Does) {
     assert_eq!(leftovers(store).unwrap(), []);
 }
 
-fn a_folder_is_stored_once_and_goes_into_no_other(store: &Path, does: &Does) {
+fn a_folder_is_stored_once_and_goes_into_no_other(store: &Path) {
+    let one_step = renames_in_one_step(store);
     let arrival = |number| {
         let folder = stage_folder(store).unwrap();
         stored(folder.path(), "who", number).unwrap();
@@ -164,8 +182,7 @@ fn a_folder_is_stored_once_and_goes_into_no_other(store: &Path, does: &Does) {
         panic!("the folder was not given its name")
     };
     // A folder is never read-only, so of the doubts only the one about the step is left.
-    let of_the_step: Vec<Doubt> =
-        does.doubts.iter().filter(|doubt| **doubt == Doubt::NotInOneStep).copied().collect();
+    let of_the_step: Vec<Doubt> = (!one_step).then_some(Doubt::NotInOneStep).into_iter().collect();
     assert_eq!(doubts, of_the_step);
 
     // Taken is taken: by a folder with something in it, by an empty one (which a plain
@@ -214,16 +231,16 @@ fn names_that_differ_in_case_or_form_are_found_and_said_to(store: &Path, does: &
 }
 
 /// Why nothing is given a name that begins with `._`. Where macOS keeps companions of that
-/// name beside the files of a disk, it writes one over a file that stands there. Whether it
-/// keeps them is seen first: it did for every file on FAT32 and exFAT when this was
-/// measured, and on no other disk.
+/// name beside the files of a disk, it writes one over a file that stands there, or takes
+/// that file away (macOS 26, exFAT). Whether it keeps them is seen first: it did for every
+/// file on FAT32 and exFAT when this was measured, and on no other disk.
 fn the_system_writes_its_companion_over_whatever_has_that_name(store: &Path) {
     stored(store, "seen", 9).unwrap();
     let keeps_companions = store.join("._seen").exists();
     let mine = b"a file that some other program made, and named as a companion is named";
     fs::write(store.join("._beside"), mine).unwrap();
     stored(store, "beside", 10).unwrap();
-    let still_mine = fs::read(store.join("._beside")).unwrap() == mine;
+    let still_mine = fs::read(store.join("._beside")).is_ok_and(|bytes| bytes == mine);
     assert_eq!(still_mine, !keeps_companions, "what stood at ._beside");
 
     // So evid gives nobody such a name, on any disk.
@@ -264,7 +281,7 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     };
     let store = folder("store");
     a_file_is_stored_once_and_the_doubts_are_said(&store, does);
-    a_folder_is_stored_once_and_goes_into_no_other(&store, does);
+    a_folder_is_stored_once_and_goes_into_no_other(&store);
     names_that_differ_in_case_or_form_are_found_and_said_to(&store, does);
     the_system_writes_its_companion_over_whatever_has_that_name(&folder("beside"));
     nothing_is_placed_from_another_disk(&folder("afar"));
@@ -276,33 +293,31 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     kill_writers(Task::Folder, &folder("kill-folders"), 40);
 }
 
-const NEITHER: &[Doubt] = &[Doubt::NotReadOnly, Doubt::NotInOneStep];
-
 #[test]
 #[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
-fn fat32_gives_a_name_in_two_steps_and_keeps_nothing_read_only_and_evid_says_so() {
-    let does = Does { doubts: NEITHER, case: Case::Folded, form: Form::InTwo };
+fn fat32_keeps_nothing_read_only_and_evid_says_what_the_disk_cannot_do() {
+    let does = Does { keeps_read_only: false, case: Case::Folded, form: Form::InTwo };
     on_an_image("fat32", "MS-DOS FAT32", &does);
 }
 
 #[test]
 #[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
-fn exfat_gives_a_name_in_two_steps_and_keeps_nothing_read_only_and_evid_says_so() {
-    let does = Does { doubts: NEITHER, case: Case::Folded, form: Form::InTwo };
+fn exfat_keeps_nothing_read_only_and_evid_says_what_the_disk_cannot_do() {
+    let does = Does { keeps_read_only: false, case: Case::Folded, form: Form::InTwo };
     on_an_image("exfat", "ExFAT", &does);
 }
 
 #[test]
 #[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
 fn apfs_that_tells_case_apart_keeps_both_spellings_and_every_promise() {
-    let does = Does { doubts: &[], case: Case::ToldApart, form: Form::AsGiven };
+    let does = Does { keeps_read_only: true, case: Case::ToldApart, form: Form::AsGiven };
     on_an_image("apfs-case", "Case-sensitive APFS", &does);
 }
 
 #[test]
 #[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
 fn hfs_keeps_every_promise_and_hands_names_back_in_another_form() {
-    let does = Does { doubts: &[], case: Case::Folded, form: Form::InTwo };
+    let does = Does { keeps_read_only: true, case: Case::Folded, form: Form::InTwo };
     on_an_image("hfs", "HFS+", &does);
 }
 
