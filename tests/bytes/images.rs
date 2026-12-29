@@ -103,8 +103,14 @@ impl Image {
         };
         done(&created, &create);
         // An attach that fails is tried once more after a rest: the failure seen was
-        // hdiutil's own, and an image that cannot be attached at all fails twice.
-        if !hdiutil(&attach)?.status.success() {
+        // hdiutil's own, and an image that cannot be attached at all fails twice. That it
+        // was tried again is said past the test harness, so that it shows in every log.
+        let first = hdiutil(&attach)?;
+        if !first.status.success() {
+            let said = String::from_utf8_lossy(&first.stderr);
+            let said: Vec<&str> = said.lines().map(str::trim).collect();
+            let again = format!("RETRIED {name}: hdiutil attach said: {}\n", said.join("; "));
+            io::stderr().write_all(again.as_bytes()).unwrap();
             thread::sleep(Duration::from_secs(1));
             done(&hdiutil(&attach)?, &attach);
         }
