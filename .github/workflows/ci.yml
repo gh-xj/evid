@@ -1,0 +1,60 @@
+# On every push and pull request, on Linux and on macOS: format, lints, tests, and the release
+# build with its proof that no path of the build machine is in the binary (ci/build.sh says how
+# the paths are kept out). The release workflow calls this one too, for "the tests once more".
+#
+# The only action from outside is actions/checkout, pinned by its full commit hash.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: check ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-26.04, target: x86_64-unknown-linux-musl }
+          - { os: macos-26, target: aarch64-apple-darwin }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The rust-version in Cargo.toml is true because this is the Rust that everything runs with.
+      - name: Install the Rust that Cargo.toml names
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal --no-self-update \
+            --component clippy --component rustfmt --target "$TARGET"
+          rustup default "$rust"
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lints, with warnings as errors
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Release build, and the proof that it holds no path of this machine
+        run: ci/build.sh "$TARGET"
+
+      - name: Pack it as a release would
+        run: ci/pack.sh "$TARGET" "evid-ci-$TARGET"
