@@ -242,8 +242,8 @@ mod tests {
         assert_eq!(compare(odd, OsStr::new("a")), None);
     }
 
-    /// The disk under the tests may fold names (APFS) or not (ext4). Either way: what stands
-    /// in the folder under another spelling is found and said to be another spelling.
+    /// The disk under the tests may fold names (APFS) or not (as is expected of ext4). Either
+    /// way: what stands in the folder under another spelling is found and said to be one.
     #[test]
     fn a_namesake_in_a_folder_is_found_whether_or_not_the_disk_folds_names() {
         let scratch = Scratch::new("namesakes");

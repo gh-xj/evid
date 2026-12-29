@@ -58,7 +58,9 @@
 //!   are given like any other: a layout does well to give names of its own making.
 //! - Whoever may write into a folder of evid can put a link where a temporary name was.
 //!   evid then moves the link and does not follow it, and `open` says later what stands there.
-//! - evid was written on macOS. On Linux its tests run in CI; nothing was measured there by hand.
+//! - evid was written on macOS, and all that is called measured here was measured there. On
+//!   Linux only its tests speak for it, in CI: no disk of Linux was measured by hand, and
+//!   where a comment names ext4, it says what is expected of it.
 
 mod disk;
 mod hash;

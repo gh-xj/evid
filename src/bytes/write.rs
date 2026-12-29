@@ -36,7 +36,7 @@ pub struct StagedFolder {
 #[must_use = "the name may have been taken, and then the staged thing is in here"]
 pub enum Placed<S> {
     /// The name is new, and it is on the disk for good. With it comes what the disk could
-    /// not promise: nothing on APFS, HFS+ and ext4, both doubts on FAT32 and exFAT.
+    /// not promise: nothing on APFS and HFS+, both doubts on FAT32 and exFAT (measured).
     New(Vec<Doubt>),
     /// The name was taken. What stands there is as it was, and the staged thing comes back.
     /// Whether the same bytes stand there, `open` says when it is asked for them by their
@@ -928,7 +928,8 @@ mod tests {
         assert_eq!(fs::read(&at).unwrap(), SMALL);
         let mode = fs::metadata(&at).unwrap().permissions().mode();
         assert_eq!(mode & 0o222 == 0, !doubts.contains(&Doubt::NotReadOnly), "{mode:o}");
-        // The disks that tests run on, APFS and ext4, keep both promises.
+        // The disk that tests run on keeps both promises: APFS does (measured), and ext4,
+        // where CI runs them on Linux, is expected to.
         assert_eq!(doubts, [], "is the folder for temporary files on FAT32 or exFAT?");
     }
 
@@ -1072,7 +1073,7 @@ mod tests {
         new(staged_in(scratch.path(), SMALL).place(&two_lines));
         assert_eq!(fs::read(&two_lines).unwrap(), SMALL);
 
-        // Not UTF-8: ext4 takes the name as it is, and APFS refuses it.
+        // Not UTF-8: APFS refuses such a name (measured), and ext4 is expected to take it.
         let odd = scratch.path().join(OsStr::from_bytes(b"not\xffutf8"));
         match staged_in(scratch.path(), SMALL).place(&odd) {
             Ok(Placed::New(_)) => assert_eq!(fs::read(&odd).unwrap(), SMALL),
