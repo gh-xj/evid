@@ -1,12 +1,15 @@
-//! The one file of evid that changes a disk. What stands above it speaks to a `Disk` in seven
+//! The one file of evid that changes a disk. What stands above it speaks to a `Disk` in nine
 //! kinds of step. `Real` takes them to the system; the tests of `write` have a disk in memory
-//! that fails at any step and loses power at any moment. tests/one_writer.rs searches the
-//! source: no other file may name a call that writes, and none at all may delete a folder.
+//! that fails at any step and loses power at any moment.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+use std::{mem, thread};
 
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -16,15 +19,13 @@ use rustix::io::Errno;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doubt {
     /// The disk has no step that gives a name and cannot replace what is there. So evid
-    /// looked whether the name was free, and then moved. Where the disk can lock a folder,
-    /// the writers of evid wait for one another; a program that is not evid and makes the
-    /// same name in the same instant is not held off, and one of the two is replaced.
+    /// looked whether the name was free, and then moved.
     NotInOneStep,
     /// The disk does not keep a file read-only: it can be opened for writing afterwards.
     NotReadOnly,
 }
 
-/// Every way in which evid changes a disk, and the one question it asks on the way.
+/// Every way in which evid changes a disk, and the two questions it asks on the way.
 pub(super) trait Disk {
     type File: Write;
 
@@ -32,23 +33,29 @@ pub(super) trait Disk {
     /// a link stands there that leads nowhere.
     fn new_file(&self, path: &Path) -> io::Result<(Self::File, Option<Doubt>)>;
 
-    /// Returns when the bytes of the file are on the disk, and not before.
-    fn flush(&self, file: &Self::File) -> io::Result<()>;
+    /// A file that only grows, opened at its end and made if it is not there, with its last
+    /// byte. All that is written to it in one call lands together, whoever else writes.
+    fn end_of(&self, path: &Path) -> io::Result<(Self::File, Option<u8>)>;
+
+    /// Hands the bytes of the file to the disk. They are safe after the next `settle`.
+    fn hand_over(&self, file: &Self::File) -> io::Result<()>;
+
+    /// Returns when the names in these folders, and all bytes that were handed over on the
+    /// disks where they lie, outlast a power cut. It costs one flush for each disk.
+    fn settle(&self, folders: &BTreeSet<PathBuf>) -> io::Result<()>;
 
     /// A new folder. A name that is there is an error.
     fn new_folder(&self, path: &Path) -> io::Result<()>;
 
-    /// Whether a folder stands at the name: a folder itself, not a link to one.
+    /// Whether a folder stands at the name, or a link that leads to one.
     fn is_folder(&self, path: &Path) -> io::Result<bool>;
 
-    /// Gives a file or a folder another name on the same disk. A name that is there is the
-    /// error `AlreadyExists`, and what stands there stays as it is.
+    /// Gives a file another name on the same disk. A name that is there is the error
+    /// `AlreadyExists`, and what stands there stays as it is.
     fn move_new(&self, from: &Path, to: &Path) -> io::Result<Option<Doubt>>;
 
-    /// Returns when the names in the folder are on the disk, and not before.
-    fn flush_folder(&self, folder: &Path) -> io::Result<()>;
-
-    /// Removes a file. Only ever called for a temporary file, by the call that made it.
+    /// Removes a file. Only ever called for a temporary file, by the call that made it or
+    /// was handed it.
     fn remove(&self, path: &Path) -> io::Result<()>;
 }
 
@@ -61,25 +68,46 @@ impl Disk for Real {
     fn new_file(&self, path: &Path) -> io::Result<(File, Option<Doubt>)> {
         // Whoever makes a file may write to it through this one handle, whatever its mode:
         // so the file is read-only from its first moment, and no second step makes it so.
-        let file = OpenOptions::new().write(true).create_new(true).mode(0o444).open(path)?;
-        // FAT32 and exFAT know no modes. What cannot be confirmed is a doubt as well.
-        let read_only = file.metadata().is_ok_and(|seen| seen.permissions().mode() & 0o222 == 0);
-        Ok((file, if read_only { None } else { Some(Doubt::NotReadOnly) }))
+        let file = OpenOptions::new().write(true).create_new(true).mode(0o400).open(path)?;
+        let doubt = is_writable(&file);
+        Ok((file, doubt))
     }
 
-    fn flush(&self, file: &File) -> io::Result<()> {
-        // On macOS this is F_FULLFSYNC, which waits for the disk itself, not only for the
-        // system. A disk that refuses it is one evid does not store on: after a flush that
-        // failed, nothing is known, and to try again proves nothing.
-        file.sync_all()
+    fn end_of(&self, path: &Path) -> io::Result<(File, Option<u8>)> {
+        let flags = OFlags::RDWR | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW;
+        let mode = Mode::RUSR | Mode::WUSR;
+        let mut file = File::from(rustix::fs::open(path, flags | OFlags::CLOEXEC, mode)?);
+        if file.metadata()?.len() == 0 {
+            return Ok((file, None));
+        }
+        let mut last = [0];
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+        Ok((file, last.first().copied()))
+    }
+
+    fn hand_over(&self, file: &File) -> io::Result<()> {
+        // On macOS this brings the bytes to the disk, whose own memory `settle` empties for
+        // all files at once. On Linux `settle` does both, and no step is needed here.
+        if cfg!(target_os = "macos") { Ok(rustix::fs::fsync(file)?) } else { Ok(()) }
+    }
+
+    fn settle(&self, folders: &BTreeSet<PathBuf>) -> io::Result<()> {
+        let mut disks = BTreeMap::new();
+        for folder in folders {
+            let open = File::open(folder)?;
+            self.hand_over(&open)?;
+            disks.insert(open.metadata()?.dev(), open);
+        }
+        disks.values().try_for_each(settle_one)
     }
 
     fn new_folder(&self, path: &Path) -> io::Result<()> {
-        fs::create_dir(path)
+        DirBuilder::new().mode(0o700).create(path)
     }
 
     fn is_folder(&self, path: &Path) -> io::Result<bool> {
-        Ok(fs::symlink_metadata(path)?.is_dir())
+        Ok(fs::metadata(path)?.is_dir())
     }
 
     fn move_new(&self, from: &Path, to: &Path) -> io::Result<Option<Doubt>> {
@@ -99,13 +127,29 @@ impl Disk for Real {
         }
     }
 
-    fn flush_folder(&self, folder: &Path) -> io::Result<()> {
-        File::open(folder)?.sync_all()
-    }
-
     fn remove(&self, path: &Path) -> io::Result<()> {
         fs::remove_file(path)
     }
+}
+
+/// The doubt about a file that is not read-only: FAT32 and exFAT know no modes. What cannot
+/// be confirmed is a doubt as well.
+pub(super) fn is_writable(file: &File) -> Option<Doubt> {
+    let is_read_only = file.metadata().is_ok_and(|seen| seen.permissions().mode() & 0o222 == 0);
+    if is_read_only { None } else { Some(Doubt::NotReadOnly) }
+}
+
+/// Empties the memory of one disk, through a folder that lies on it. On macOS `sync_all` is
+/// F_FULLFSYNC, which asks the disk itself for all that it was handed.
+#[cfg(not(target_os = "linux"))]
+fn settle_one(folder: &File) -> io::Result<()> {
+    folder.sync_all()
+}
+
+/// On Linux one call brings all that is not yet safe of one file system to its disk.
+#[cfg(target_os = "linux")]
+fn settle_one(folder: &File) -> io::Result<()> {
+    Ok(rustix::fs::syncfs(folder)?)
 }
 
 /// For a disk that has no rename which cannot replace (FAT32 and exFAT, measured): look, then
@@ -151,29 +195,54 @@ pub(super) fn open_no_link(path: &Path) -> io::Result<File> {
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
+/// Says until this run ends that it is at work where this file lies: what it wrote and has not
+/// named yet was not cut short. A disk that knows no locks goes without.
+pub fn begin_work(lock: &Path) {
+    if let Ok(file) = open_no_link(lock)
+        && file.lock_shared().is_ok()
+    {
+        mem::forget(file);
+    }
+}
+
+/// Whether a run is at work there. Two that ask this at once are in each other's way for a
+/// moment: so it is asked more than once.
+pub fn is_at_work(lock: &Path) -> bool {
+    let is_held = || {
+        let held = open_no_link(lock).map(|file| file.try_lock());
+        matches!(held, Ok(Err(TryLockError::WouldBlock)))
+    };
+    let again = |number: u64| {
+        thread::sleep(Duration::from_millis(number));
+        is_held()
+    };
+    (0..5).all(again)
+}
+
+/// Dates the file into which an output went, if it has so many bytes and no more: those that
+/// were written there now. No file of a store is ever dated.
+pub(crate) fn date_output(out: &impl AsFd, size: u64, time: SystemTime) -> io::Result<()> {
+    let file = File::from(out.as_fd().try_clone_to_owned()?);
+    let seen = file.metadata()?;
+    if seen.is_file() && seen.len() == size { file.set_modified(time) } else { Ok(()) }
+}
+
 /// SF_DATALESS, as the headers of macOS call it: the bytes of the file are not on this
 /// computer. Real placeholders showed the flags 0x40000060 and no blocks.
 #[cfg(target_os = "macos")]
 const DATALESS: u32 = 0x4000_0000;
 
 /// Whether only a placeholder is on this computer: a file-syncing service keeps the bytes
-/// elsewhere, and to read would fetch them. On macOS the flags of a file say so, and to look
-/// at flags fetches nothing: `open` was tried on a real placeholder, which stayed one.
+/// elsewhere, and to read would fetch them.
 #[cfg(target_os = "macos")]
-pub(super) fn is_placeholder(seen: &fs::Metadata) -> bool {
+pub(crate) fn is_placeholder(seen: &fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
-    says_placeholder(seen.st_flags())
+    seen.st_flags() & DATALESS != 0
 }
 
-#[cfg(target_os = "macos")]
-fn says_placeholder(flags: u32) -> bool {
-    flags & DATALESS != 0
-}
-
-/// No other system has such a mark that evid knows of: there a placeholder is not seen, and
-/// reading it fetches the bytes.
+/// No other system has such a mark that evid knows of.
 #[cfg(not(target_os = "macos"))]
-pub(super) fn is_placeholder(_: &fs::Metadata) -> bool {
+pub(crate) fn is_placeholder(_: &fs::Metadata) -> bool {
     false
 }
 
@@ -186,14 +255,35 @@ pub(super) fn is_kept_elsewhere(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::{FileTypeExt, symlink};
-    use std::path::PathBuf;
     use std::process::Command;
     use std::sync::{Barrier, mpsc};
     use std::thread;
     use std::time::Duration;
 
-    use super::super::tests::Scratch;
     use super::*;
+
+    /// A folder of a test's own, which goes with all that is in it when the test is over.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let mut path = std::env::temp_dir();
+            path.push(format!("evid-unit-{}-{name}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Scratch(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // If it cannot be removed, the test that left it is the one to say why.
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
 
     /// A way to give a name: the one of the system, or the one for a disk that has none.
     type Move = fn(&Path, &Path) -> io::Result<Option<Doubt>>;
@@ -272,22 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_goes_into_no_folder_that_is_there_be_it_empty() {
-        for (move_new, _) in MOVES {
-            let (scratch, _) = furnished("disk-folder");
-            let coming = scratch.path().join("coming-folder");
-            fs::create_dir(&coming).unwrap();
-            fs::write(coming.join("new"), b"new").unwrap();
-            let before = all_in(scratch.path());
-            for taken in ["empty", "full", "file", "dangling"] {
-                let refused = move_new(&coming, &scratch.path().join(taken)).unwrap_err();
-                assert_eq!(refused.kind(), ErrorKind::AlreadyExists, "{taken}");
-                assert_eq!(all_in(scratch.path()), before, "{taken}");
-            }
-        }
-    }
-
-    #[test]
     fn a_free_name_is_given_and_the_way_it_was_given_is_said() {
         for (move_new, doubt) in MOVES {
             let (scratch, coming) = furnished("disk-free");
@@ -353,19 +427,49 @@ mod tests {
         assert_eq!(doubt, None);
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o222, 0);
         file.write_all(b"written").unwrap();
-        Real.flush(&file).unwrap();
+        Real.hand_over(&file).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"written");
     }
 
     #[test]
-    fn only_a_folder_itself_is_a_folder() {
+    fn a_folder_or_a_link_that_leads_to_one_is_a_folder() {
         let (scratch, _) = furnished("disk-is-folder");
         symlink(scratch.path().join("empty"), scratch.path().join("to-folder")).unwrap();
         let is_folder = |name: &str| Real.is_folder(&scratch.path().join(name));
         assert!(is_folder("empty").unwrap());
+        assert!(is_folder("to-folder").unwrap());
         assert!(!is_folder("file").unwrap());
-        assert!(!is_folder("to-folder").unwrap());
-        assert_eq!(is_folder("never-was").unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(!is_folder("link").unwrap());
+        for name in ["never-was", "dangling"] {
+            assert_eq!(is_folder(name).unwrap_err().kind(), ErrorKind::NotFound, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_grows_is_made_if_need_be_and_gives_its_last_byte() {
+        let scratch = Scratch::new("disk-end");
+        let path = scratch.path().join("notes");
+        let (mut file, last) = Real.end_of(&path).unwrap();
+        assert_eq!(last, None);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        file.write_all(b"one").unwrap();
+        let (mut again, last) = Real.end_of(&path).unwrap();
+        assert_eq!(last, Some(b'e'));
+        // Both write at the end, whoever wrote last.
+        again.write_all(b" two").unwrap();
+        file.write_all(b" three").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one two three");
+    }
+
+    #[test]
+    fn a_file_that_grows_is_reached_through_no_link() {
+        let (scratch, _) = furnished("disk-end-link");
+        let before = all_in(scratch.path());
+        for link in ["link", "dangling"] {
+            let refused = Real.end_of(&scratch.path().join(link)).unwrap_err();
+            assert_eq!(refused.raw_os_error(), Some(Errno::LOOP.raw_os_error()), "{link}");
+        }
+        assert_eq!(all_in(scratch.path()), before);
     }
 
     #[test]
@@ -384,11 +488,11 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_is_flushed_only_if_it_is_there() {
+    fn folders_are_flushed_only_if_they_are_there() {
         let scratch = Scratch::new("disk-flush");
-        Real.flush_folder(scratch.path()).unwrap();
-        let missing = Real.flush_folder(&scratch.path().join("never-was")).unwrap_err();
-        assert_eq!(missing.kind(), ErrorKind::NotFound);
+        Real.settle(&[scratch.path().to_owned()].into()).unwrap();
+        let both = [scratch.path().to_owned(), scratch.path().join("never-was")].into();
+        assert_eq!(Real.settle(&both).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
     #[test]
@@ -401,16 +505,6 @@ mod tests {
         thread::spawn(move || say.send(open_no_link(&pipe)).unwrap());
         let opened = hear.recv_timeout(Duration::from_secs(10)).expect("the open waits");
         assert!(opened.unwrap().metadata().unwrap().file_type().is_fifo());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_placeholder_is_known_by_one_flag_and_by_no_other() {
-        assert!(says_placeholder(0x4000_0060), "what real placeholders showed");
-        assert!(says_placeholder(DATALESS));
-        for here in [0, 0x60, 0x20, 0x8000, 0x2000_0000, 0x8000_0000, !DATALESS] {
-            assert!(!says_placeholder(here), "{here:#x}");
-        }
     }
 
     #[test]

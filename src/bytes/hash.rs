@@ -11,8 +11,8 @@ const SHORT: usize = 16;
 /// How many bytes of a stream are in memory at a time, however long the stream is.
 const BUFFER: usize = 256 * 1024;
 
-/// The SHA-256 of some bytes. There are two ways to come by one: hash the bytes, or read the
-/// 64 digits that somebody wrote down. So a `Hash` is never a guess and never half a hash.
+/// The SHA-256 of some bytes. The one way to come by it is to hash them: so it is never a
+/// guess and never half a hash. What somebody wrote down of one is a `Prefix`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Hash([u8; 32]);
 
@@ -22,23 +22,14 @@ impl Hash {
         Hash(Sha256::digest(bytes).into())
     }
 
-    /// Reads a hash as it is written: 64 digits, `0-9` and `a-f`. Capital letters are refused,
-    /// so that one hash has one spelling.
-    pub fn parse(text: &str) -> Result<Hash, NotAHash> {
-        if text.len() != 64 {
-            return Err(NotAHash);
-        }
-        let mut bytes = [0; 32];
-        for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
-            let [high, low] = pair else { return Err(NotAHash) };
-            *byte = digit(*high)? << 4 | digit(*low)?;
-        }
-        Ok(Hash(bytes))
-    }
-
     /// Its first 16 digits: how it is shown in short, and enough to look it up by.
     pub fn short(&self) -> Prefix {
         Prefix(self.to_string().chars().take(SHORT).collect())
+    }
+
+    /// All its digits, for whoever asks by a prefix and knows the whole.
+    pub fn whole(&self) -> Prefix {
+        Prefix(self.to_string())
     }
 }
 
@@ -62,11 +53,9 @@ pub struct Prefix(String);
 
 impl Prefix {
     /// Reads a prefix as it is written: 1 to 64 digits, `0-9` and `a-f`.
-    pub fn parse(text: &str) -> Result<Prefix, NotAHash> {
-        if text.is_empty() || text.len() > 64 || text.bytes().any(|byte| digit(byte).is_err()) {
-            return Err(NotAHash);
-        }
-        Ok(Prefix(text.to_owned()))
+    pub fn parse(text: &str) -> Option<Prefix> {
+        let digits = text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        (digits && (1..=64).contains(&text.len())).then(|| Prefix(text.to_owned()))
     }
 
     /// Whether the hash begins with these digits.
@@ -83,26 +72,6 @@ impl Prefix {
 impl fmt::Display for Prefix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
-    }
-}
-
-/// A text that was to be a hash, or the beginning of one, and is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotAHash;
-
-impl fmt::Display for NotAHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a hash is 64 digits, 0-9 and a-f, and its beginning is the first of them")
-    }
-}
-
-impl std::error::Error for NotAHash {}
-
-fn digit(byte: u8) -> Result<u8, NotAHash> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(NotAHash),
     }
 }
 
@@ -219,32 +188,8 @@ mod tests {
     }
 
     #[test]
-    fn what_is_printed_reads_back_as_the_same_hash() {
-        let hash = Hash::of(b"abc");
-        assert_eq!(Hash::parse(&hash.to_string()), Ok(hash));
-        assert_eq!(format!("{hash:?}"), format!("Hash({OF_ABC})"));
-    }
-
-    #[test]
-    fn only_64_small_hex_digits_are_a_hash() {
-        // The digits of a hash from one place up to another.
-        let digits = |from, to| OF_ABC.chars().skip(from).take(to - from).collect::<String>();
-        let refused = [
-            String::new(),
-            digits(0, 8),
-            digits(0, 63),
-            format!("{OF_ABC}0"),
-            OF_ABC.to_uppercase(),
-            OF_ABC.replace('b', "g"),
-            format!(" {}", digits(1, 64)),
-            format!("{}\n", digits(1, 64)),
-            format!("sha256:{}", digits(7, 64)),
-            // 64 bytes, and fewer letters.
-            format!("{}é", digits(2, 64)),
-        ];
-        for text in refused {
-            assert_eq!(Hash::parse(&text), Err(NotAHash), "{text:?}");
-        }
+    fn a_hash_is_printed_for_debugging_with_all_its_digits() {
+        assert_eq!(format!("{:?}", Hash::of(b"abc")), format!("Hash({OF_ABC})"));
     }
 
     #[test]
@@ -252,6 +197,7 @@ mod tests {
         let hash = Hash::of(b"abc");
         assert_eq!(hash.short().to_string(), "ba7816bf8f01cfea");
         assert!(hash.short().fits(&hash));
+        assert_eq!(hash.whole().as_str(), OF_ABC);
     }
 
     #[test]
@@ -267,8 +213,25 @@ mod tests {
 
     #[test]
     fn only_1_to_64_small_hex_digits_are_a_prefix() {
-        for text in ["", "BA78", "ba 78", "xyz", "é", &format!("{OF_ABC}0")] {
-            assert_eq!(Prefix::parse(text), Err(NotAHash), "{text:?}");
+        // The digits of a hash from one place up to another.
+        let digits = |from, to| OF_ABC.chars().skip(from).take(to - from).collect::<String>();
+        let refused = [
+            String::new(),
+            "BA78".to_owned(),
+            "ba 78".to_owned(),
+            "xyz".to_owned(),
+            "é".to_owned(),
+            format!("{OF_ABC}0"),
+            OF_ABC.to_uppercase(),
+            OF_ABC.replace('b', "g"),
+            format!(" {}", digits(1, 64)),
+            format!("{}\n", digits(1, 64)),
+            format!("sha256:{}", digits(7, 64)),
+            // 64 bytes, and fewer letters.
+            format!("{}é", digits(2, 64)),
+        ];
+        for text in refused {
+            assert_eq!(Prefix::parse(&text), None, "{text:?}");
         }
     }
 

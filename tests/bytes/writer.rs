@@ -7,19 +7,23 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::time::{Duration, Instant};
-use std::{env, hint};
+use std::{env, hint, thread};
 
-use evid::bytes::{NotPlaced, Placed, stage, stage_folder};
+use evid::bytes::{Placed, append_all, stage};
 
-use super::{SIZE, content};
+use super::{SIZE, content, line, place};
 
 const TASK: &str = "EVID_TEST_WRITER";
 const FOLDER: &str = "EVID_TEST_FOLDER";
 const NUMBER: &str = "EVID_TEST_NUMBER";
 const BARRIER: &str = "EVID_TEST_BARRIER";
 
-/// The second file of a writer of folders is the one of the writer so much further on.
-pub const SECOND: u64 = 1_000_000;
+/// How many lines each writer of a race for the end of a file adds, and how long each is.
+pub const LINES: u64 = 40;
+pub const SHORT_LINE: usize = 2048;
+
+/// The lines of a writer that is to be killed are long, so that a kill may tear one.
+pub const LONG_LINE: usize = 32 * 1024;
 
 /// What a writer is started to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,29 +31,34 @@ pub enum Task {
     /// Store one file as `final-<number>`, slowly. It says `go` before, `writing` when it
     /// begins to write, and `done` after.
     File,
-    /// Fill a folder with two files and store it as `arrival-<number>`. It says `go`,
-    /// `writing` for each of the two files, and `done`.
-    Folder,
     /// Stage a file, say `ready`, wait at the barrier, and then try for the name `final`.
     /// It says `new` or `taken`. A writer with an odd number that lost discards its bytes.
     RaceForFile,
-    /// The same with a folder that holds one file, `who`.
-    RaceForFolder,
+    /// Say `ready`, wait at the barrier, then add `LINES` lines to `notes`, one at a time, and
+    /// say `done`.
+    RaceForTheEnd,
+    /// Say `go`, then add line after line to `notes` until killed, and after each one say
+    /// `did`. It gives up after a few hundred, so that none is left running for ever.
+    Append,
     /// What evid never does: write straight to `final-<number>`, slowly. `go`, then `done`.
     /// It is here to show that the test which kills writers catches one that does it wrong.
     Careless,
     /// What evid never does: move a file to `final` whatever stands there, and call it new.
     /// It is here to show that the test of the race catches one that does it wrong.
     RaceCareless,
+    /// What evid never does: add a line to `notes` in two writes. It is here to show that the
+    /// test of the race for the end of a file catches one that does it wrong.
+    CarelessLines,
 }
 
-const TASKS: [(Task, &str); 6] = [
+const TASKS: [(Task, &str); 7] = [
     (Task::File, "file"),
-    (Task::Folder, "folder"),
     (Task::RaceForFile, "race for a file"),
-    (Task::RaceForFolder, "race for a folder"),
+    (Task::RaceForTheEnd, "race for the end"),
+    (Task::Append, "append"),
     (Task::Careless, "careless"),
     (Task::RaceCareless, "careless race"),
+    (Task::CarelessLines, "careless lines"),
 ];
 
 /// A writer that was started, and what it says.
@@ -142,19 +151,6 @@ fn say(word: &str) {
     io::stderr().write_all(format!("{word}\n").as_bytes()).unwrap();
 }
 
-/// Says how a race for a name ended, and hands back what lost.
-fn say_placed<S>(placed: Result<Placed<S>, NotPlaced<S>>) -> Option<S> {
-    match placed {
-        Ok(Placed::New(_)) => say("new"),
-        Ok(Placed::Taken(staged)) => {
-            say("taken");
-            return Some(staged);
-        }
-        Err(not_placed) => say(&format!("failed: {not_placed}")),
-    }
-    None
-}
-
 fn wait_at_the_barrier() {
     let barrier = PathBuf::from(env::var_os(BARRIER).unwrap());
     // The test holds this lock for itself alone until every writer is ready. When it lets
@@ -169,28 +165,16 @@ fn a_writer_does_what_the_test_that_started_it_asked() {
     let folder = PathBuf::from(env::var_os(FOLDER).unwrap());
     let number: u64 = env::var_os(NUMBER).unwrap().to_str().unwrap().parse().unwrap();
     let task = TASKS.iter().find(|(_, name)| asked == *name).unwrap().0;
+    let notes = folder.join("notes");
+    let add = |at, length| {
+        append_all(&folder, &[(notes.clone(), line(number, at, length))]).unwrap();
+    };
     match task {
         Task::File => {
             let bytes = content(number);
             say("go");
             let staged = stage(&folder, &mut Drips::new(&bytes)).unwrap();
-            let Ok(Placed::New(_)) = staged.place(&folder.join(format!("final-{number}"))) else {
-                panic!("the name was not given")
-            };
-            say("done");
-        }
-        Task::Folder => {
-            let files = [("a", content(number)), ("b", content(number + SECOND))];
-            say("go");
-            let arrival = stage_folder(&folder).unwrap();
-            for (name, bytes) in &files {
-                let staged = stage(arrival.path(), &mut Drips::new(bytes)).unwrap();
-                let Ok(Placed::New(_)) = staged.place(&arrival.path().join(name)) else {
-                    panic!("the name was not given")
-                };
-            }
-            let Ok(Placed::New(_)) = arrival.place(&folder.join(format!("arrival-{number}")))
-            else {
+            let Placed::New(_) = place(staged, &folder.join(format!("final-{number}"))) else {
                 panic!("the name was not given")
             };
             say("done");
@@ -199,33 +183,58 @@ fn a_writer_does_what_the_test_that_started_it_asked() {
             let staged = stage(&folder, &mut content(number).as_slice()).unwrap();
             say("ready");
             wait_at_the_barrier();
-            if let Some(lost) = say_placed(staged.place(&folder.join("final")))
-                && number % 2 == 1
-            {
-                lost.discard().unwrap();
+            match place(staged, &folder.join("final")) {
+                Placed::New(_) => say("new"),
+                Placed::Taken(lost) => {
+                    say("taken");
+                    if number % 2 == 1 {
+                        lost.discard().unwrap();
+                    }
+                }
+                other @ (Placed::Not(..) | Placed::Unconfirmed(_)) => {
+                    say(&format!("failed: {other:?}"))
+                }
             }
         }
-        Task::RaceForFolder => {
-            let arrival = stage_folder(&folder).unwrap();
-            let staged = stage(arrival.path(), &mut content(number).as_slice()).unwrap();
-            let Ok(Placed::New(_)) = staged.place(&arrival.path().join("who")) else {
-                panic!("the name was not given")
-            };
+        Task::RaceForTheEnd => {
             say("ready");
             wait_at_the_barrier();
-            say_placed(arrival.place(&folder.join("final")));
+            (0..LINES).for_each(|at| add(at, SHORT_LINE));
+            say("done");
         }
-        Task::Careless | Task::RaceCareless => careless(task, &folder, number),
+        Task::Append => {
+            say("go");
+            for at in 0..300 {
+                add(at, LONG_LINE);
+                say("did");
+            }
+        }
+        Task::Careless | Task::RaceCareless | Task::CarelessLines => {
+            careless(task, &folder, number)
+        }
     }
 }
 
-/// The two writers that do it wrong, with the calls of std that src/bytes never makes.
+/// The writers that do it wrong, with the calls of std that src/bytes never makes.
 fn careless(task: Task, folder: &Path, number: u64) {
     let bytes = content(number);
     if task == Task::Careless {
         say("go");
         let mut file = File::create_new(folder.join(format!("final-{number}"))).unwrap();
         io::copy(&mut Drips::new(&bytes), &mut file).unwrap();
+        say("done");
+    } else if task == Task::CarelessLines {
+        let mut notes = File::options();
+        let mut notes = notes.append(true).create(true).open(folder.join("notes")).unwrap();
+        say("ready");
+        wait_at_the_barrier();
+        for at in 0..LINES {
+            let line = line(number, at, SHORT_LINE);
+            let (first, second) = line.as_bytes().split_at(SHORT_LINE / 2);
+            notes.write_all(first).unwrap();
+            thread::sleep(PAUSE);
+            notes.write_all(second).unwrap();
+        }
         say("done");
     } else {
         let own = folder.join(format!("own-{number}"));

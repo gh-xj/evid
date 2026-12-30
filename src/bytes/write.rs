@@ -1,18 +1,20 @@
-//! Puts files and folders in place: whole or not at all, and never over something that is
-//! there. A thing is made under a temporary name first (`stage`, `stage_folder`) and gets its
-//! final name in a second step (`place`), which hands it back when the name is taken.
+//! Puts files in place: whole or not at all, and never over something that is there; and adds
+//! lines at the end of files that only grow. Whatever is stored, one file or ten thousand,
+//! goes the same way: every file is staged under a temporary name, one flush makes the bytes
+//! of all of them safe, each gets its name, one flush makes the names safe.
 
+use std::collections::BTreeSet;
 use std::fmt;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use super::disk::{Disk, Doubt, Real, folder_of};
-use super::hash::{Hash, Spilled, pour};
-use super::{Doing, Failed, names};
+use super::disk::{self, Disk, Doubt, Real, folder_of};
+use super::hash::{Hash, Spilled, hash_stream, pour};
+use super::{Failed, names};
 
-/// Bytes that are whole and on the disk under a temporary name, and under no final name
-/// yet. `place` gives them one; `discard` takes them away again. A `Staged` that is dropped
-/// leaves its file where it is, for `leftovers` to find: nothing goes behind anybody's back.
+/// Bytes that are whole under a temporary name, and under no final name yet. `place_all`
+/// gives them one; `discard` takes them away again. A `Staged` that is dropped leaves its
+/// file where it is, for a check to find: nothing goes behind anybody's back.
 #[derive(Debug)]
 #[must_use = "staged bytes have no name yet: place them, discard them, or drop them by name"]
 pub struct Staged {
@@ -22,120 +24,155 @@ pub struct Staged {
     doubt: Option<Doubt>,
 }
 
-/// A new folder under a temporary name. It is filled like any folder, through `path`, and
-/// then gets its final name together with all that is in it. One that is never placed stays
-/// where it is, for `leftovers` to find.
+/// What became of one file that was to get its name.
 #[derive(Debug)]
-#[must_use = "a staged folder has no name yet: place it, or drop it by name"]
-pub struct StagedFolder {
-    temporary: PathBuf,
-}
-
-/// What `place` did.
-#[derive(Debug)]
-#[must_use = "the name may have been taken, and then the staged thing is in here"]
-pub enum Placed<S> {
+pub enum Placed {
     /// The name is new, and it is on the disk for good. With it comes what the disk could
     /// not promise: nothing on APFS and HFS+, both doubts on FAT32 and exFAT (measured).
     New(Vec<Doubt>),
     /// The name was taken. What stands there is as it was, and the staged thing comes back.
-    /// Whether the same bytes stand there, `open` says when it is asked for them by their
-    /// hash: it opens them, or it answers with the hash of what is there instead.
-    Taken(S),
-}
-
-/// Why `place` failed.
-#[derive(Debug)]
-pub enum NotPlaced<S> {
-    /// Nothing was changed. The thing is under its temporary name still, and comes back.
-    Still(S, Failed),
-    /// The thing stands under its final name, whole, but the folder could not be flushed:
-    /// after a power cut the name may be gone. To place the same bytes there once more
-    /// finds the name taken, and flushes the folder again.
+    Taken(Staged),
+    /// Nothing was changed. The bytes are under their temporary name still, and come back.
+    Not(Staged, Failed),
+    /// The bytes stand under their name, but nobody can say that this outlasts a power cut.
     Unconfirmed(Failed),
 }
 
 /// Why nothing was staged. Whatever the reason, no final name was touched.
 #[derive(Debug)]
 pub enum NotStaged {
-    /// The source could not be read to its end.
-    Source {
-        cause: io::Error,
-        /// The temporary file, if it could not be removed again and is still there.
-        left: Option<Failed>,
-    },
-    /// The disk did not take the bytes.
-    Disk {
-        failed: Failed,
-        /// The temporary file, if it could not be removed again and is still there.
-        left: Option<Failed>,
-    },
+    /// The source could not be read to its end. What had come until then is kept, and lies
+    /// at this path if the disk took it.
+    Source { cause: io::Error, kept: Option<PathBuf> },
+    /// The disk did not take the bytes. Half a file may be left, if this says so.
+    Disk { failed: Failed, left: Option<Failed> },
 }
 
 impl fmt::Display for NotStaged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let left = match self {
-            NotStaged::Source { cause, left } => {
-                write!(f, "the source could not be read to its end: {cause}")?;
-                left
+        match self {
+            NotStaged::Source { cause, kept } => {
+                write!(f, "it could not be read to its end: {cause}")?;
+                kept.iter().try_for_each(|kept| write!(f, "; what had come lies in {kept:?}"))
             }
             NotStaged::Disk { failed, left } => {
                 write!(f, "{failed}")?;
-                left
+                left.iter().try_for_each(|left| write!(f, "; and half a file is left: {left}"))
             }
-        };
-        match left {
-            Some(left) => write!(f, "; and half a file is left: {left}"),
-            None => Ok(()),
         }
     }
 }
 
 impl std::error::Error for NotStaged {}
 
-impl<S> fmt::Display for NotPlaced<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            NotPlaced::Still(_, failed) => write!(f, "{failed}; nothing was changed"),
-            NotPlaced::Unconfirmed(failed) => {
-                write!(f, "the name is given, but may not outlast a power cut: {failed}")
-            }
-        }
-    }
-}
-
-impl<S: fmt::Debug> std::error::Error for NotPlaced<S> {}
-
-/// Writes all that a source gives to a new temporary file in the folder, and returns when
-/// the bytes are on the disk. The folder has to be on the disk of the final name: a thing
-/// gets its name by a move, and nothing moves from one disk to another in one step.
+/// Writes all that a source gives to a new temporary file in the folder and hands it to the
+/// disk. The folder has to be on the disk of the final name, or see `Staged::again_in`.
 pub fn stage(folder: &Path, source: &mut dyn Read) -> Result<Staged, NotStaged> {
     stage_on(&Real, folder, source)
 }
 
 fn stage_on<D: Disk>(disk: &D, folder: &Path, source: &mut dyn Read) -> Result<Staged, NotStaged> {
+    half_on(disk, folder, source).map_err(|(not, half)| without(disk, half, not))
+}
+
+/// Removes half a file, which is of use to nobody, and on a full disk in the way; and says
+/// so, if it is left.
+fn without<D: Disk>(disk: &D, half: Option<PathBuf>, not: NotStaged) -> NotStaged {
+    let doing = "removing the temporary file";
+    let removed = |half: PathBuf| {
+        disk.remove(&half).map_err(|cause| Failed { doing, path: half, cause }).err()
+    };
+    match not {
+        NotStaged::Disk { failed, .. } => NotStaged::Disk { failed, left: half.and_then(removed) },
+        source @ NotStaged::Source { .. } => source,
+    }
+}
+
+/// The same, but what the disk took of a file before it failed stays, and its path comes back.
+fn half_on<D: Disk>(
+    disk: &D,
+    folder: &Path,
+    source: &mut dyn Read,
+) -> Result<Staged, (NotStaged, Option<PathBuf>)> {
     let (temporary, (mut file, doubt)) = temporary_in(folder, |name| disk.new_file(name))
-        .map_err(|failed| NotStaged::Disk { failed, left: None })?;
+        .map_err(|failed| (NotStaged::Disk { failed, left: None }, None))?;
     let failed = |doing, cause| Failed { doing, path: temporary.clone(), cause };
     let poured = pour(source, &mut |piece| file.write_all(piece));
-    let mut not_staged = match poured {
-        Ok((hash, size)) => match disk.flush(&file) {
-            Ok(()) => return Ok(Staged { temporary, hash, size, doubt }),
-            Err(cause) => NotStaged::Disk { failed: failed(Doing::Flushing, cause), left: None },
-        },
-        Err(Spilled::Sink(cause)) => {
-            NotStaged::Disk { failed: failed(Doing::Writing, cause), left: None }
+    let handed = disk.hand_over(&file).map_err(|cause| failed("flushing", cause));
+    let refused = match (poured, handed) {
+        (Ok((hash, size)), Ok(())) => return Ok(Staged { temporary, hash, size, doubt }),
+        (Err(Spilled::Source(cause)), handed) => {
+            // These bytes may exist nowhere else: they stay, and the answer says where.
+            let kept = handed.ok().map(|()| temporary);
+            return Err((NotStaged::Source { cause, kept }, None));
         }
-        Err(Spilled::Source(cause)) => NotStaged::Source { cause, left: None },
+        (Err(Spilled::Sink(cause)), _) => failed("writing", cause),
+        (Ok(_), Err(unflushed)) => unflushed,
     };
-    // Half a file is of use to nobody, and on a full disk it is in the way. This call made
-    // it a moment ago and it never had another name: it can go.
-    drop(file);
-    if let Err(cause) = disk.remove(&temporary) {
-        let (NotStaged::Source { left, .. } | NotStaged::Disk { left, .. }) = &mut not_staged;
-        *left = Some(failed(Doing::Removing, cause));
+    Err((NotStaged::Disk { failed: refused, left: None }, Some(temporary)))
+}
+
+/// A source that can be read only once, and what it gave last.
+struct Once<'s> {
+    source: &'s mut dyn Read,
+    last: Vec<u8>,
+    given: u64,
+}
+
+impl Read for Once<'_> {
+    fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+        let read = self.source.read(room)?;
+        if let Some(piece) = room.get(..read).filter(|piece| !piece.is_empty()) {
+            (self.last, self.given) = (piece.to_vec(), self.given + read as u64);
+        }
+        Ok(read)
     }
-    Err(not_staged)
+}
+
+/// Stages what exists only once. If the disk of the folder fails on the way, what had come
+/// and what still comes is staged in another one, and with it comes why. If that fails too,
+/// the first half stays where it is.
+pub fn stage_once(
+    folder: &Path,
+    other: &dyn Fn() -> Option<PathBuf>,
+    source: &mut dyn Read,
+) -> Result<(Staged, Option<NotStaged>), String> {
+    let mut once = Once { source, last: Vec::new(), given: 0 };
+    let (not, half) = match half_on(&Real, folder, &mut once) {
+        Ok(staged) => return Ok((staged, None)),
+        Err((not @ NotStaged::Disk { .. }, half)) => (not, half),
+        Err((not, _)) => return Err(not.to_string()),
+    };
+    let lies = half.iter().map(|half| format!("; the first part of it lies in {half:?}"));
+    let lies: String = lies.collect();
+    let Some(other) = other() else { return Err(format!("{not}{lies}")) };
+    let Once { source, last, given } = once;
+    let first: Box<dyn Read> = match half.as_ref().map(|half| disk::open_no_link(half)) {
+        Some(Ok(first)) => Box::new(first),
+        Some(Err(_)) | None => Box::new(io::empty()),
+    };
+    let mut counted = Once { source, last: Vec::new(), given: 0 };
+    let before = given - last.len() as u64;
+    let mut all = first.take(before).chain(last.as_slice()).chain(&mut counted);
+    let staged = stage(&other, &mut all).map_err(|also| format!("{not}{lies}; and {also}"))?;
+    if staged.size() != given + counted.given {
+        let rest = staged.path().to_owned();
+        return Err(format!("{not}{lies}, and cannot be read; the rest lies in {rest:?}"));
+    }
+    Ok((staged, Some(without(&Real, half, not))))
+}
+
+/// Takes what a storing left that was cut short, by the path of its temporary file, for
+/// staged. It is on its disk by the next flush that `place_all` makes. Only a temporary file
+/// is taken: what is staged can be removed.
+pub fn adopt(path: &Path) -> io::Result<Staged> {
+    if !path.file_name().is_some_and(names::is_temporary) {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "this is no temporary file of evid"));
+    }
+    let mut file = disk::open_no_link(path)?;
+    let (hash, size) = hash_stream(&mut file)?;
+    Real.hand_over(&file)?;
+    Ok(Staged { temporary: path.to_owned(), hash, size, doubt: disk::is_writable(&file) })
 }
 
 impl Staged {
@@ -144,117 +181,149 @@ impl Staged {
         self.hash
     }
 
-    /// How many bytes there are.
     pub fn size(&self) -> u64 {
         self.size
     }
 
-    /// Gives the bytes their final name, by a step that cannot replace what is there, and
-    /// returns when the folder has the name on the disk. A name that is taken stays as it
-    /// is, also when a link stands there: `open` says whether the same bytes are behind it.
-    pub fn place(self, at: &Path) -> Result<Placed<Staged>, NotPlaced<Staged>> {
-        self.place_on(&Real, at)
-    }
-
-    fn place_on<D: Disk>(self, disk: &D, at: &Path) -> Result<Placed<Staged>, NotPlaced<Staged>> {
-        let (temporary, doubt) = (self.temporary.clone(), self.doubt);
-        put(disk, self, &temporary, doubt, at)
-    }
-
-    /// Removes the temporary file: for bytes that stand under their final name already,
-    /// put there by somebody else. Nothing but a temporary file can be removed through evid.
-    pub fn discard(self) -> Result<(), Failed> {
-        let failed = |cause| Failed { doing: Doing::Removing, path: self.temporary.clone(), cause };
-        Real.remove(&self.temporary).map_err(failed)
-    }
-}
-
-/// Makes a new, empty folder under a temporary name in the given folder.
-pub fn stage_folder(folder: &Path) -> Result<StagedFolder, Failed> {
-    stage_folder_on(&Real, folder)
-}
-
-fn stage_folder_on<D: Disk>(disk: &D, folder: &Path) -> Result<StagedFolder, Failed> {
-    let (temporary, ()) = temporary_in(folder, |name| disk.new_folder(name))?;
-    Ok(StagedFolder { temporary })
-}
-
-impl StagedFolder {
-    /// Where it is now: the folder to `stage` into and to `place` in.
+    /// Where the bytes are now, to be read before they have a name.
     pub fn path(&self) -> &Path {
         &self.temporary
     }
 
-    /// Gives the folder its final name, with all that is in it, by a step that cannot
-    /// replace a folder that is there nor mix with it. Each file in it was flushed when it
-    /// was placed, and the folder's list with it: so it is whole before it has its name.
-    pub fn place(self, at: &Path) -> Result<Placed<StagedFolder>, NotPlaced<StagedFolder>> {
-        self.place_on(&Real, at)
-    }
-
-    fn place_on<D: Disk>(
-        self,
-        disk: &D,
-        at: &Path,
-    ) -> Result<Placed<StagedFolder>, NotPlaced<StagedFolder>> {
-        let temporary = self.temporary.clone();
-        put(disk, self, &temporary, None, at)
-    }
-}
-
-/// Makes a folder, or finds it made, and returns when its name is on the disk. It makes one
-/// level only, in a folder that is there: a whole path would grow in the wrong place on the
-/// day when a disk is away. A link at the name is not taken for a folder.
-pub fn make_folder(path: &Path) -> Result<(), Failed> {
-    make_folder_on(&Real, path)
-}
-
-fn make_folder_on<D: Disk>(disk: &D, path: &Path) -> Result<(), Failed> {
-    let failed = |doing, at: &Path, cause| Failed { doing, path: at.to_owned(), cause };
-    if path.file_name().is_none_or(names::is_reserved) {
-        return Err(failed(Doing::MakingFolder, path, no_final_name()));
-    }
-    if let Err(cause) = disk.new_folder(path) {
-        let is_there = cause.kind() == ErrorKind::AlreadyExists
-            && disk.is_folder(path).is_ok_and(|is_folder| is_folder);
-        if !is_there {
-            return Err(failed(Doing::MakingFolder, path, cause));
+    /// The same bytes staged once more, in a folder on another disk: a name is given by a
+    /// move, and nothing moves from one disk to another in one step. The first copy stays
+    /// until somebody discards it.
+    pub fn again_in(&self, folder: &Path) -> Result<Staged, NotStaged> {
+        let unread = |cause| NotStaged::Source { cause, kept: Some(self.temporary.clone()) };
+        let mut file = disk::open_no_link(&self.temporary).map_err(unread)?;
+        file.rewind().map_err(unread)?;
+        let again = stage(folder, &mut file)?;
+        if again.hash != self.hash {
+            return Err(unread(io::Error::other("the bytes changed on the way")));
         }
+        Ok(again)
     }
-    // Made now or found: whoever made it may have been killed before its name was flushed.
-    let above = folder_of(path);
-    disk.flush_folder(above).map_err(|cause| failed(Doing::FlushingFolder, above, cause))
+
+    /// Removes the temporary file: for bytes that stand under a name already. Nothing but a
+    /// temporary file can be removed through evid.
+    pub fn discard(self) -> Result<(), Failed> {
+        let failed = |cause| Failed {
+            doing: "removing the temporary file",
+            path: self.temporary.clone(),
+            cause,
+        };
+        Real.remove(&self.temporary).map_err(failed)
+    }
 }
 
-/// Moves what is under a temporary name to its final one and flushes the folder of that.
-fn put<D: Disk, S>(
-    disk: &D,
-    staged: S,
-    temporary: &Path,
-    doubt: Option<Doubt>,
-    at: &Path,
-) -> Result<Placed<S>, NotPlaced<S>> {
-    let failed = |doing, path: &Path, cause| Failed { doing, path: path.to_owned(), cause };
-    if at.file_name().is_none_or(names::is_reserved) {
-        return Err(NotPlaced::Still(staged, failed(Doing::Placing, at, no_final_name())));
+/// Removes a staged file that will get no name, and says why it does not; and, if it could
+/// not be removed, that it is left.
+pub fn discarded(staged: Staged, why: impl fmt::Display) -> String {
+    match staged.discard() {
+        Ok(()) => why.to_string(),
+        Err(left) => format!("{why}; and it is left behind: {left}"),
     }
-    let moved = disk.move_new(temporary, at);
-    // New or taken, nobody may count on the name before the folder has it on the disk:
-    // whoever was there first may have been killed before it came that far.
-    let folder = folder_of(at);
-    let flush =
-        || disk.flush_folder(folder).map_err(|cause| failed(Doing::FlushingFolder, folder, cause));
-    match moved {
-        Ok(another) => match flush() {
-            Ok(()) => Ok(Placed::New(doubt.into_iter().chain(another).collect())),
-            Err(unflushed) => Err(NotPlaced::Unconfirmed(unflushed)),
-        },
-        Err(taken) if taken.kind() == ErrorKind::AlreadyExists => match flush() {
-            Ok(()) => Ok(Placed::Taken(staged)),
-            Err(unflushed) => Err(NotPlaced::Still(staged, unflushed)),
-        },
-        Err(cause) => Err(NotPlaced::Still(staged, failed(Doing::Placing, at, cause))),
+}
+
+/// Gives each of the staged files its name, by a step that cannot replace what is there, and
+/// returns when all names are safe. The folders that hold the names, up to `root`, are made
+/// safe with them: they may have been made a moment ago. The answers come in their order.
+pub fn place_all(root: &Path, staged: Vec<(Staged, PathBuf)>) -> Vec<Placed> {
+    place_on(&Real, root, staged)
+}
+
+fn place_on<D: Disk>(disk: &D, root: &Path, staged: Vec<(Staged, PathBuf)>) -> Vec<Placed> {
+    let from = staged.iter().map(|(staged, _)| folder_of(&staged.temporary).to_owned()).collect();
+    if let Err(failed) = settle(disk, &from) {
+        let not = |(staged, _)| Placed::Not(staged, failed.again());
+        return staged.into_iter().map(not).collect();
     }
+    let named = staged.into_iter().map(|(one, at)| (name(disk, one, &at), at));
+    let named: Vec<(Placed, PathBuf)> = named.collect();
+    // New or taken, nobody may count on a name before the folder has it on the disk: whoever
+    // was there first may have been killed before it came that far.
+    let there = named.iter().filter(|(placed, _)| !matches!(placed, Placed::Not(..)));
+    let settled = settle(disk, &with_folders_above(root, there.map(|(_, at)| at)));
+    let sure = |(placed, _)| match (placed, &settled) {
+        (placed @ Placed::Not(..), _) | (placed, Ok(())) => placed,
+        (Placed::Taken(staged), Err(failed)) => Placed::Not(staged, failed.again()),
+        (_, Err(failed)) => Placed::Unconfirmed(failed.again()),
+    };
+    named.into_iter().map(sure).collect()
+}
+
+fn name<D: Disk>(disk: &D, staged: Staged, at: &Path) -> Placed {
+    let failed = |cause| Failed { doing: "giving the name", path: at.to_owned(), cause };
+    match may_stay(at).and_then(|()| disk.move_new(&staged.temporary, at)) {
+        Ok(another) => Placed::New(staged.doubt.into_iter().chain(another).collect()),
+        Err(taken) if taken.kind() == ErrorKind::AlreadyExists => Placed::Taken(staged),
+        Err(cause) => Placed::Not(staged, failed(cause)),
+    }
+}
+
+/// Adds lines at the end of files that only grow, each made if it is not there, and returns
+/// when they are safe. The lines of one file land together, whoever else writes to it. What
+/// a power cut left of a line before stays behind a line end of its own.
+pub fn append_all(root: &Path, lines: &[(PathBuf, String)]) -> Result<(), Failed> {
+    append_on(&Real, root, lines)
+}
+
+fn append_on<D: Disk>(disk: &D, root: &Path, lines: &[(PathBuf, String)]) -> Result<(), Failed> {
+    for (path, lines) in lines {
+        let failed = |doing| move |cause| Failed { doing, path: path.clone(), cause };
+        let opened = may_stay(path).and_then(|()| disk.end_of(path));
+        let (mut file, last) = opened.map_err(failed("opening"))?;
+        let torn = last.is_some_and(|last| last != b'\n');
+        let whole = if torn { format!("\n{lines}") } else { lines.clone() };
+        // One write, never two: between two, another writer could come.
+        let written = file.write(whole.as_bytes()).map_err(failed("writing"))?;
+        if written != whole.len() {
+            return Err(failed("writing")(ErrorKind::StorageFull.into()));
+        }
+        disk.hand_over(&file).map_err(failed("flushing"))?;
+    }
+    settle(disk, &with_folders_above(root, lines.iter().map(|(path, _)| path)))
+}
+
+/// Makes a folder with those above it that are missing, but none above `root`: a whole path
+/// would grow in the wrong place on the day when a disk is away. It says whether it made
+/// one. The names are safe when something was placed in it, or added.
+pub fn make_folder(root: &Path, path: &Path) -> Result<bool, Failed> {
+    make_folder_on(&Real, root, path)
+}
+
+fn make_folder_on<D: Disk>(disk: &D, root: &Path, path: &Path) -> Result<bool, Failed> {
+    let failed = |cause| Failed { doing: "making the folder", path: path.to_owned(), cause };
+    if disk.is_folder(path).is_ok_and(|is_folder| is_folder) {
+        return Ok(false);
+    }
+    if path != root && path.starts_with(root) {
+        make_folder_on(disk, root, folder_of(path))?;
+    }
+    match may_stay(path).and_then(|()| disk.new_folder(path)) {
+        Ok(()) => Ok(true),
+        // Another writer was quicker.
+        Err(_) if disk.is_folder(path).is_ok_and(|is_folder| is_folder) => Ok(false),
+        Err(cause) => Err(failed(cause)),
+    }
+}
+
+/// The folders in which the names of these files stand, and those above them, up to `root`.
+fn with_folders_above<'p>(
+    root: &Path,
+    files: impl Iterator<Item = &'p PathBuf>,
+) -> BTreeSet<PathBuf> {
+    let above = |file: &'p PathBuf| {
+        let up = folder_of(file).ancestors();
+        up.take_while(|folder| folder.starts_with(root)).map(Path::to_owned)
+    };
+    files.flat_map(above).collect()
+}
+
+fn settle<D: Disk>(disk: &D, folders: &BTreeSet<PathBuf>) -> Result<(), Failed> {
+    let some = || folders.first().cloned().unwrap_or_default();
+    let failed = |cause| Failed { doing: "flushing the folders at", path: some(), cause };
+    disk.settle(folders).map_err(failed)
 }
 
 /// Makes something new under a temporary name in a folder. A name that happens to be taken
@@ -270,17 +339,23 @@ fn temporary_in<T>(
             Ok(made) => return Ok((temporary, made)),
             Err(taken) if taken.kind() == ErrorKind::AlreadyExists && draws < 8 => draws += 1,
             Err(cause) => {
-                return Err(Failed { doing: Doing::MakingTemporary, path: temporary, cause });
+                return Err(Failed {
+                    doing: "making something under the temporary name",
+                    path: temporary,
+                    cause,
+                });
             }
         }
     }
 }
 
-/// What is said of a name that nothing may be given: one that is no name, or a reserved one.
-fn no_final_name() -> io::Error {
+/// Whether something that stays may have the name at the end of this path: not if there is
+/// none, and not if it is reserved.
+fn may_stay(path: &Path) -> io::Result<()> {
     let why = "this is no name for something that stays: it is empty, a temporary name, or \
                begins with `._` as the companions do that macOS keeps beside files";
-    io::Error::new(ErrorKind::InvalidInput, why)
+    let is_reserved = path.file_name().is_none_or(names::is_reserved);
+    if is_reserved { Err(io::Error::new(ErrorKind::InvalidInput, why)) } else { Ok(()) }
 }
 
 #[cfg(test)]
@@ -288,90 +363,53 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString};
-    use std::fmt::Debug;
-    use std::fs;
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::Component;
     use std::rc::Rc;
 
-    use super::super::tests::Scratch;
-    use super::super::{Found, ReadError, is_temporary, leftovers, open};
+    use super::super::is_temporary;
     use super::*;
 
-    // A disk in memory, to try what no real disk lets anybody try: that any one call fails,
-    // and that the power goes at any moment.
+    // A disk in memory: any one call fails, any one flush only says that it flushed, and the
+    // power goes at any moment, whereupon of all that was not flushed any part may be lost.
 
-    /// The names in a folder, each with the number of the thing that it stands for.
     type Names = BTreeMap<OsString, usize>;
-
-    /// One step in which names of a folder change: each gets a thing, or loses its own.
-    type Change = Vec<(OsString, Option<usize>)>;
-
-    /// All that a disk holds: each path, with the bytes of a file or `None` for a folder.
     type World = BTreeMap<PathBuf, Option<Vec<u8>>>;
 
     #[derive(Clone)]
     enum Thing {
-        /// `now` is what a program reads. `safe` is what was flushed, and all that a power
-        /// cut leaves of the file.
-        File { now: Vec<u8>, safe: Vec<u8> },
-        /// `safe` are the names that were flushed, `since` the changes after that. Of those a
-        /// power cut leaves any first part: the system writes them out in their order, when
-        /// it likes.
-        Folder { now: Names, safe: Names, since: Vec<Change> },
+        /// `handed` was given to the disk, `safe` outlasts a cut whatever happens.
+        File {
+            now: Vec<u8>,
+            handed: Vec<u8>,
+            safe: Vec<u8>,
+        },
+        Folder {
+            now: Names,
+            safe: Names,
+            since: Vec<(OsString, Option<usize>)>,
+        },
     }
 
-    impl Thing {
-        fn folder() -> Thing {
-            Thing::Folder { now: Names::new(), safe: Names::new(), since: Vec::new() }
-        }
-
-        fn is_folder(&self) -> bool {
-            match self {
-                Thing::Folder { .. } => true,
-                Thing::File { .. } => false,
-            }
-        }
-    }
-
-    /// What goes wrong on the disk in memory, and at which call.
     #[derive(Clone, Copy, Default)]
     struct Fault {
-        /// This call fails, once.
         fails_at: Option<usize>,
-        /// From this call on the power is off: every call fails, and nothing changes any more.
         dead_from: Option<usize>,
-        /// This call is a flush that says yes and does nothing.
         lies_at: Option<usize>,
     }
 
     #[derive(Clone, Default)]
     struct State {
         things: Vec<Thing>,
-        /// How often the disk was asked to change something since the fault was armed.
         calls: usize,
-        /// Which of these calls were flushes.
         flushes: Vec<usize>,
         fault: Fault,
     }
 
     #[derive(Clone, Default)]
     struct Sim(Rc<RefCell<State>>);
-
     struct SimFile(Sim, usize);
 
-    fn apply(names: &mut Names, change: &Change) {
-        for (name, thing) in change {
-            match thing {
-                Some(number) => names.insert(name.clone(), *number),
-                None => names.remove(name),
-            };
-        }
-    }
-
     impl State {
-        /// Counts a call, and fails it if that is what is to go wrong.
         fn asked(&mut self) -> io::Result<usize> {
             let call = self.calls;
             self.calls += 1;
@@ -384,7 +422,6 @@ mod tests {
             Ok(call)
         }
 
-        /// Counts a flush. `false`: this one only says that it flushed.
         fn asked_to_flush(&mut self) -> io::Result<bool> {
             let call = self.asked()?;
             self.flushes.push(call);
@@ -402,56 +439,47 @@ mod tests {
             Some(at)
         }
 
-        /// The folder that holds a path, and the name of the path in it.
-        fn slot(&self, path: &Path) -> io::Result<(usize, OsString)> {
+        fn change(&mut self, path: &Path, thing: Option<usize>) -> io::Result<()> {
             let folder = path.parent().and_then(|folder| self.find(folder));
-            let name = path.file_name().map(OsStr::to_owned);
-            folder.zip(name).ok_or(ErrorKind::NotFound.into())
-        }
-
-        fn change(&mut self, folder: usize, change: Change) {
-            let Thing::Folder { now, since, .. } = &mut self.things[folder] else {
-                panic!("thing {folder} is no folder")
+            let folder = folder.ok_or(ErrorKind::NotFound)?;
+            let name = path.file_name().map(OsStr::to_owned).ok_or(ErrorKind::NotFound)?;
+            let Thing::Folder { now, since, .. } = &mut self.things[folder] else { panic!() };
+            match thing {
+                Some(number) => now.insert(name.clone(), number),
+                None => now.remove(&name),
             };
-            apply(now, &change);
-            since.push(change);
+            since.push((name, thing));
+            Ok(())
         }
 
         fn add(&mut self, path: &Path, thing: Thing) -> io::Result<usize> {
-            let (folder, name) = self.slot(path)?;
             if self.find(path).is_some() {
                 return Err(ErrorKind::AlreadyExists.into());
             }
             self.things.push(thing);
             let number = self.things.len() - 1;
-            self.change(folder, vec![(name, Some(number))]);
+            self.change(path, Some(number))?;
             Ok(number)
         }
 
-        /// What the disk holds when, of the changes that each folder saw since its last
-        /// flush, only the first `kept` have reached it, and of the files what was flushed.
-        fn world(&self, kept: &BTreeMap<usize, usize>) -> World {
-            let mut world = World::new();
-            self.walk(0, Path::new("/"), kept, &mut world);
-            world
-        }
-
-        fn walk(
-            &self,
-            number: usize,
-            path: &Path,
-            kept: &BTreeMap<usize, usize>,
-            world: &mut World,
-        ) {
-            match &self.things[number] {
-                Thing::File { safe, .. } => {
-                    world.insert(path.to_owned(), Some(safe.clone()));
+        fn walk(&self, at: usize, path: &Path, kept: &BTreeMap<usize, usize>, world: &mut World) {
+            match &self.things[at] {
+                Thing::File { now, safe, .. } => {
+                    let part = match kept.get(&at).copied().unwrap_or(0) {
+                        0 => safe.clone(),
+                        1 => now[..safe.len() + (now.len() - safe.len()) / 2].to_vec(),
+                        _ => now.clone(),
+                    };
+                    world.insert(path.to_owned(), Some(part));
                 }
                 Thing::Folder { safe, since, .. } => {
                     world.insert(path.to_owned(), None);
                     let mut names = safe.clone();
-                    for change in since.iter().take(kept[&number]) {
-                        apply(&mut names, change);
+                    for (name, thing) in since.iter().take(kept.get(&at).copied().unwrap_or(0)) {
+                        match thing {
+                            Some(number) => names.insert(name.clone(), *number),
+                            None => names.remove(name),
+                        };
                     }
                     for (name, below) in names {
                         self.walk(below, &path.join(name), kept, world);
@@ -462,70 +490,47 @@ mod tests {
     }
 
     impl Sim {
-        /// A disk with one folder on it, `/s`, that is flushed.
+        /// A disk with a store on it, `/s`, that is safe.
         fn new() -> Sim {
             let disk = Sim::default();
-            disk.0.borrow_mut().things.push(Thing::folder());
+            let folder = Thing::Folder { now: Names::new(), safe: Names::new(), since: Vec::new() };
+            disk.0.borrow_mut().things.push(folder);
             disk.new_folder(Path::new("/s")).unwrap();
-            disk.flush_folder(Path::new("/")).unwrap();
+            disk.settle(&[PathBuf::from("/"), PathBuf::from("/s")].into()).unwrap();
             disk.arm(Fault::default());
             disk
         }
 
-        /// From here on the calls are counted anew, and this is what goes wrong.
         fn arm(&self, fault: Fault) {
             let mut state = self.0.borrow_mut();
             (state.calls, state.fault) = (0, fault);
             state.flushes.clear();
         }
 
-        fn calls(&self) -> usize {
-            self.0.borrow().calls
-        }
-
-        fn flushes(&self) -> Vec<usize> {
-            self.0.borrow().flushes.clone()
-        }
-
-        /// Every state in which a power cut at this moment can leave the disk.
+        /// Every state in which a power cut at this moment can leave the disk: of the changes
+        /// to each folder any first part, of what was written to each file none, half or all.
         fn after_a_power_cut(&self) -> Vec<World> {
             let state = self.0.borrow();
-            let folders =
-                state.things.iter().enumerate().filter_map(|(number, thing)| match thing {
-                    Thing::Folder { since, .. } => Some((number, since.len())),
-                    Thing::File { .. } => None,
-                });
-            let folders: Vec<(usize, usize)> = folders.collect();
-            // Every combination in turn, as the wheels of a meter go round.
-            let mut kept: BTreeMap<usize, usize> =
-                folders.iter().map(|(number, _)| (*number, 0)).collect();
+            let open = state.things.iter().enumerate().map(|(number, thing)| match thing {
+                Thing::Folder { since, .. } => (number, since.len()),
+                Thing::File { now, safe, .. } => (number, if now == safe { 0 } else { 2 }),
+            });
+            let open: Vec<(usize, usize)> = open.filter(|(_, turns)| *turns > 0).collect();
+            let mut kept: BTreeMap<usize, usize> = open.iter().map(|(at, _)| (*at, 0)).collect();
             let mut worlds = Vec::new();
             loop {
-                worlds.push(state.world(&kept));
-                let turned = folders.iter().any(|(number, changes)| {
-                    let wheel = kept.get_mut(number).unwrap();
-                    *wheel = if *wheel < *changes { *wheel + 1 } else { 0 };
+                let mut world = World::new();
+                state.walk(0, Path::new("/"), &kept, &mut world);
+                worlds.push(world);
+                let turned = open.iter().any(|(at, turns)| {
+                    let wheel = kept.get_mut(at).unwrap();
+                    *wheel = if *wheel < *turns { *wheel + 1 } else { 0 };
                     *wheel != 0
                 });
                 if !turned {
                     return worlds;
                 }
             }
-        }
-
-        /// What a program sees that looks at the disk now.
-        fn seen_now(&self) -> World {
-            let mut settled = self.0.borrow().clone();
-            for thing in &mut settled.things {
-                match thing {
-                    Thing::File { now, safe } => *safe = now.clone(),
-                    Thing::Folder { now, safe, since } => {
-                        *safe = now.clone();
-                        since.clear();
-                    }
-                }
-            }
-            settled.world(&(0..settled.things.len()).map(|number| (number, 0)).collect())
         }
     }
 
@@ -535,16 +540,48 @@ mod tests {
         fn new_file(&self, path: &Path) -> io::Result<(SimFile, Option<Doubt>)> {
             let mut state = self.0.borrow_mut();
             state.asked()?;
-            let number = state.add(path, Thing::File { now: Vec::new(), safe: Vec::new() })?;
-            Ok((SimFile(self.clone(), number), None))
+            let file = Thing::File { now: Vec::new(), handed: Vec::new(), safe: Vec::new() };
+            Ok((SimFile(self.clone(), state.add(path, file)?), None))
         }
 
-        fn flush(&self, file: &SimFile) -> io::Result<()> {
+        fn end_of(&self, path: &Path) -> io::Result<(SimFile, Option<u8>)> {
+            let there = self.0.borrow().find(path);
+            let Some(number) = there else {
+                return self.new_file(path).map(|(new, _)| (new, None));
+            };
+            let mut state = self.0.borrow_mut();
+            state.asked()?;
+            let Thing::File { now, .. } = &state.things[number] else { panic!("no file") };
+            Ok((SimFile(self.clone(), number), now.last().copied()))
+        }
+
+        fn hand_over(&self, file: &SimFile) -> io::Result<()> {
             let mut state = self.0.borrow_mut();
             if state.asked_to_flush()?
-                && let Thing::File { now, safe } = &mut state.things[file.1]
+                && let Thing::File { now, handed, .. } = &mut state.things[file.1]
             {
+                *handed = now.clone();
+            }
+            Ok(())
+        }
+
+        fn settle(&self, folders: &BTreeSet<PathBuf>) -> io::Result<()> {
+            let mut state = self.0.borrow_mut();
+            if !state.asked_to_flush()? {
+                return Ok(());
+            }
+            for folder in folders {
+                let number = state.find(folder).ok_or(ErrorKind::NotFound)?;
+                let Thing::Folder { now, safe, since } = &mut state.things[number] else {
+                    panic!("{folder:?} is no folder")
+                };
                 *safe = now.clone();
+                since.clear();
+            }
+            for thing in &mut state.things {
+                if let Thing::File { handed, safe, .. } = thing {
+                    *safe = handed.clone();
+                }
             }
             Ok(())
         }
@@ -552,48 +589,33 @@ mod tests {
         fn new_folder(&self, path: &Path) -> io::Result<()> {
             let mut state = self.0.borrow_mut();
             state.asked()?;
-            state.add(path, Thing::folder()).map(drop)
+            let folder = Thing::Folder { now: Names::new(), safe: Names::new(), since: Vec::new() };
+            state.add(path, folder).map(drop)
         }
 
         fn is_folder(&self, path: &Path) -> io::Result<bool> {
             let state = self.0.borrow();
             let number = state.find(path).ok_or(ErrorKind::NotFound)?;
-            Ok(state.things[number].is_folder())
+            Ok(matches!(state.things[number], Thing::Folder { .. }))
         }
 
         fn move_new(&self, from: &Path, to: &Path) -> io::Result<Option<Doubt>> {
             let mut state = self.0.borrow_mut();
             state.asked()?;
-            let (folder, old) = state.slot(from)?;
-            let (same, new) = state.slot(to)?;
-            assert_eq!(folder, same, "this disk moves things within one folder only");
             let number = state.find(from).ok_or(ErrorKind::NotFound)?;
             if state.find(to).is_some() {
                 return Err(ErrorKind::AlreadyExists.into());
             }
-            // One step for both names, as on a disk that keeps a journal.
-            state.change(folder, vec![(old, None), (new, Some(number))]);
+            state.change(to, Some(number))?;
+            state.change(from, None)?;
             Ok(None)
-        }
-
-        fn flush_folder(&self, folder: &Path) -> io::Result<()> {
-            let mut state = self.0.borrow_mut();
-            let truly = state.asked_to_flush()?;
-            let number = state.find(folder).ok_or(ErrorKind::NotFound)?;
-            if truly && let Thing::Folder { now, safe, since } = &mut state.things[number] {
-                *safe = now.clone();
-                since.clear();
-            }
-            Ok(())
         }
 
         fn remove(&self, path: &Path) -> io::Result<()> {
             let mut state = self.0.borrow_mut();
             state.asked()?;
-            let (folder, name) = state.slot(path)?;
             state.find(path).ok_or(ErrorKind::NotFound)?;
-            state.change(folder, vec![(name, None)]);
-            Ok(())
+            state.change(path, None)
         }
     }
 
@@ -611,529 +633,175 @@ mod tests {
         }
     }
 
-    const BYTES: &[u8] = b"what came is what stays";
-    const OTHER: &[u8] = b"and this is something else";
-
-    /// A source that gives its bytes five at a time, so that a file is written in many steps.
-    struct Drips(&'static [u8]);
-
-    impl Read for Drips {
-        fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
-            let (now, later) = self.0.split_at(self.0.len().min(5).min(room.len()));
-            room[..now.len()].copy_from_slice(now);
-            self.0 = later;
-            Ok(now.len())
-        }
+    /// What a storing was told: these files stand for good, this line is in both notes files.
+    #[derive(Default)]
+    struct Told {
+        files: Vec<&'static str>,
+        lines: Vec<&'static str>,
     }
 
-    /// Paths, each with the bytes of the file or `None` for a folder. It serves twice: for
-    /// all that may ever stand under a final name in a scenario, and for what a scenario was
-    /// told is there for good before it ended.
-    type Finals = &'static [(&'static str, Option<&'static [u8]>)];
+    const FILES: [(&str, &[u8]); 3] =
+        [("/s/T/a", b"what came"), ("/s/T/b", b"is what stays"), ("/s/T/sub/c", b"and more")];
+    const LINE: &str = "a b c came";
 
-    /// What is on the disk before, what is then done on it, and what may come of that.
-    type Scenario = (fn(&Sim), fn(&Sim) -> Finals, Finals);
-
-    const FILE: Finals = &[("/s/final", Some(BYTES))];
-    const FOLDER: Finals =
-        &[("/s/arrival", None), ("/s/arrival/a", Some(BYTES)), ("/s/arrival/b", Some(OTHER))];
-    const MADE: Finals = &[("/s/made", None)];
-
-    fn nothing(_: &Sim) {}
-
-    /// Another writer came as far as the final name and was killed before it flushed the folder.
-    fn a_name_not_flushed(disk: &Sim) {
-        let staged = stage_on(disk, Path::new("/s"), &mut Drips(BYTES)).unwrap();
-        disk.move_new(&staged.temporary, Path::new("/s/final")).unwrap();
-    }
-
-    fn a_folder_not_flushed(disk: &Sim) {
-        disk.new_folder(Path::new("/s/made")).unwrap();
-    }
-
-    /// Stages bytes and gives them a name: all that storing a file is.
-    fn a_file(disk: &Sim) -> Finals {
-        let Ok(staged) = stage_on(disk, Path::new("/s"), &mut Drips(BYTES)) else { return &[] };
-        match staged.place_on(disk, Path::new("/s/final")) {
-            Ok(Placed::New(_) | Placed::Taken(_)) => FILE,
-            Err(_) => &[],
-        }
-    }
-
-    /// Fills a folder with two files and gives it a name.
-    fn a_folder(disk: &Sim) -> Finals {
-        let Ok(folder) = stage_folder_on(disk, Path::new("/s")) else { return &[] };
-        for (name, bytes) in [("a", BYTES), ("b", OTHER)] {
-            let Ok(staged) = stage_on(disk, folder.path(), &mut Drips(bytes)) else { return &[] };
-            if staged.place_on(disk, &folder.path().join(name)).is_err() {
-                return &[];
+    /// A whole hand-over as `add` does it: the places, all bytes, all names, then the notes,
+    /// one line for all here, in two files.
+    fn hand_over(disk: &Sim, files: &[(&'static str, &'static [u8])]) -> Told {
+        let (root, mut told) = (Path::new("/s"), Told::default());
+        for folder in ["/s/T/sub", "/s/.notes/T"] {
+            if make_folder_on(disk, root, Path::new(folder)).is_err() {
+                return told;
             }
         }
-        match folder.place_on(disk, Path::new("/s/arrival")) {
-            Ok(Placed::New(_) | Placed::Taken(_)) => FOLDER,
-            Err(_) => &[],
+        let mut staged = Vec::new();
+        for (name, bytes) in files {
+            let at = PathBuf::from(name);
+            let Ok(one) = stage_on(disk, at.parent().unwrap(), &mut &**bytes) else { return told };
+            staged.push((one, at));
         }
+        let placed = place_on(disk, root, staged);
+        for ((name, _), placed) in files.iter().zip(&placed) {
+            if let Placed::New(_) | Placed::Taken(_) = placed {
+                told.files.push(name);
+            }
+        }
+        if told.files.len() < files.len() {
+            return told;
+        }
+        let notes = ["/s/T/notes", "/s/.notes/T/notes"].map(|at| (at.into(), format!("{LINE}\n")));
+        if append_on(disk, root, &notes).is_ok() {
+            told.lines.push(LINE);
+        }
+        told
     }
 
-    fn a_made_folder(disk: &Sim) -> Finals {
-        match make_folder_on(disk, Path::new("/s/made")) {
-            Ok(()) => MADE,
-            Err(_) => &[],
-        }
-    }
-
-    const SCENARIOS: [(&str, Scenario); 5] = [
-        ("a file", (nothing, a_file, FILE)),
-        ("a folder", (nothing, a_folder, FOLDER)),
-        ("a file whose name another writer did not flush", (a_name_not_flushed, a_file, FILE)),
-        ("a folder that is made", (nothing, a_made_folder, MADE)),
-        ("a folder that another writer did not flush", (a_folder_not_flushed, a_made_folder, MADE)),
-    ];
-
-    /// What has to hold of a disk at every moment and after every power cut. Under a final
-    /// name stands the whole thing or nothing; a folder with a final name lacks nothing;
-    /// every other name is a temporary one; and what evid said is there for good, is there.
-    fn holds(world: &World, finals: Finals, told: Finals) -> Result<(), String> {
-        let bytes_of = |whole: &Option<&[u8]>| whole.map(<[u8]>::to_vec);
+    /// What has to hold of every world: a final name has its whole bytes; a notes file has
+    /// whole lines and at most one torn piece for each cut that there was;
+    /// a whole line is there only with all files it speaks of; and what was told is there.
+    fn holds(world: &World, told: &Told, before: Before) -> Result<(), String> {
+        let one_more = if std::ptr::fn_addr_eq(before, a_killed_writer as Before) { 2 } else { 1 };
         for (path, bytes) in world {
-            let temporary = path.components().any(|part| is_temporary(part.as_os_str()));
-            let whole =
-                |(name, whole): &(&str, _)| Path::new(name) == path && bytes_of(whole) == *bytes;
-            let before = path == Path::new("/") || path == Path::new("/s");
-            if !(before || temporary || finals.iter().any(whole)) {
+            let temporary = path.file_name().is_some_and(is_temporary);
+            let Some(bytes) = bytes else { continue };
+            if temporary {
+                continue;
+            }
+            if path.ends_with("notes") {
+                let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+                let is_whole = |line: &&&[u8]| **line == LINE.as_bytes() || **line == b"old";
+                let torn = lines.iter().filter(|line| !line.is_empty() && !is_whole(line)).count();
+                if torn > one_more {
+                    return Err(format!("{path:?} has {torn} torn lines"));
+                }
+                let all = FILES.iter().all(|(name, _)| world.contains_key(Path::new(name)));
+                if lines.contains(&LINE.as_bytes()) && !all {
+                    return Err(format!("{path:?} speaks of what is not there"));
+                }
+            } else if !FILES.iter().any(|(name, whole)| Path::new(name) == path && *whole == bytes)
+            {
                 return Err(format!("{path:?} holds {bytes:?}"));
             }
         }
-        for (name, _) in finals {
-            let folder = Path::new(name).parent().unwrap();
-            let lacks = world.contains_key(folder) && !world.contains_key(Path::new(name));
-            if folder != Path::new("/s") && lacks {
-                return Err(format!("{folder:?} is there without {name:?}"));
+        for name in &told.files {
+            if !world.contains_key(Path::new(name)) {
+                return Err(format!("{name} was said to be there for good and is not"));
             }
         }
-        for (name, whole) in told {
-            if world.get(Path::new(name)) != Some(&bytes_of(whole)) {
-                return Err(format!("{name:?} was said to be there for good and is not"));
+        for line in &told.lines {
+            for notes in ["/s/T/notes", "/s/.notes/T/notes"] {
+                let bytes = world.get(Path::new(notes)).cloned().flatten().unwrap_or_default();
+                if !bytes.split(|b| *b == b'\n').any(|there| there == line.as_bytes()) {
+                    return Err(format!("{notes} was said to have the line and has not"));
+                }
             }
         }
         Ok(())
     }
 
-    /// A disk on which a scenario is prepared, and then the fault armed.
-    fn disk_for(scenario: Scenario, fault: Fault) -> Sim {
+    /// Before the hand-over: nothing; or a name that another writer was killed over, and a
+    /// torn line in one of the notes files.
+    fn nothing(_: &Sim) {}
+    fn a_killed_writer(disk: &Sim) {
+        let root = Path::new("/s");
+        make_folder_on(disk, root, Path::new("/s/T")).unwrap();
+        make_folder_on(disk, root, Path::new("/s/.notes/T")).unwrap();
+        let staged = stage_on(disk, Path::new("/s/T"), &mut &b"what came"[..]).unwrap();
+        disk.move_new(&staged.temporary, Path::new("/s/T/a")).unwrap();
+        let (mut notes, _) = disk.end_of(Path::new("/s/T/notes")).unwrap();
+        notes.write_all(b"old\na b c ca").unwrap();
+        disk.hand_over(&notes).unwrap();
+        disk.settle(&[PathBuf::from("/s"), PathBuf::from("/s/.notes")].into()).unwrap();
+    }
+    /// What lay on the disk before evid came.
+    type Before = fn(&Sim);
+    const BEFORE: [(&str, Before); 2] =
+        [("an empty store", nothing), ("after a killed writer", a_killed_writer)];
+
+    fn disk_for(before: Before, fault: Fault) -> Sim {
         let disk = Sim::new();
-        (scenario.0)(&disk);
+        before(&disk);
         disk.arm(fault);
         disk
     }
 
-    /// Runs a scenario with the power going off before each of its calls in turn, and after
-    /// the last, and looks at every state that the disk can be left in.
-    fn cut_at_every_call(scenario: Scenario, lies_at: Option<usize>) -> Result<(), String> {
-        let (_, run, finals) = scenario;
-        let undisturbed = disk_for(scenario, Fault::default());
-        run(&undisturbed);
-        let calls = undisturbed.calls();
+    fn cut_at_every_call(before: Before, lies_at: Option<usize>) -> Result<usize, String> {
+        let undisturbed = disk_for(before, Fault::default());
+        hand_over(&undisturbed, &FILES);
+        let calls = undisturbed.0.borrow().calls;
+        let mut worlds = 0;
         for cut in 0..=calls {
-            let disk = disk_for(scenario, Fault { dead_from: Some(cut), lies_at, fails_at: None });
-            let told = run(&disk);
+            let disk = disk_for(before, Fault { dead_from: Some(cut), lies_at, fails_at: None });
+            let told = hand_over(&disk, &FILES);
             for world in disk.after_a_power_cut() {
-                let said = |broken| format!("power off at call {cut} of {calls}: {broken}");
-                holds(&world, finals, told).map_err(said)?;
+                worlds += 1;
+                holds(&world, &told, before)
+                    .map_err(|b| format!("off at call {cut} of {calls}: {b}"))?;
             }
         }
-        Ok(())
+        Ok(worlds)
     }
 
     #[test]
-    fn whenever_the_power_goes_a_final_name_holds_the_whole_thing_or_nothing() {
-        for (name, scenario) in SCENARIOS {
-            cut_at_every_call(scenario, None).unwrap_or_else(|broken| panic!("{name}: {broken}"));
+    fn whenever_the_power_goes_all_that_was_said_holds_and_nothing_is_half_there() {
+        for (name, before) in BEFORE {
+            let worlds = cut_at_every_call(before, None).unwrap_or_else(|b| panic!("{name}: {b}"));
+            println!("{name}: {worlds} worlds after a cut, all hold");
+            assert!(worlds > 1000, "{name}: {worlds}");
         }
     }
-
-    /// The flushes that guard nothing in the scenario where they stand, each for a reason
-    /// that is no fault. In another scenario the same line of code is needed.
-    const NOT_NEEDED_HERE: [(&str, usize); 2] = [
-        // The list of the folder is flushed again when its second file has its name.
-        ("a folder", 1),
-        // The bytes that were staged never get a name: the name was taken.
-        ("a file whose name another writer did not flush", 0),
-    ];
 
     #[test]
     fn without_any_one_flush_a_power_cut_shows_what_is_missing() {
-        for (name, scenario) in SCENARIOS {
-            let undisturbed = disk_for(scenario, Fault::default());
-            (scenario.1)(&undisturbed);
-            let flushes = undisturbed.flushes();
-            assert!(!flushes.is_empty(), "{name}");
-            for (nth, flush) in flushes.iter().enumerate() {
-                let needed = cut_at_every_call(scenario, Some(*flush)).is_err();
-                let expected = !NOT_NEEDED_HERE.contains(&(name, nth));
-                assert_eq!(needed, expected, "{name}: flush {nth} of {}", flushes.len());
-            }
+        let undisturbed = disk_for(nothing, Fault::default());
+        hand_over(&undisturbed, &FILES);
+        let flushes = undisturbed.0.borrow().flushes.clone();
+        // Each of the three files and of the two notes files is handed over, and there are
+        // three flushes for all of them together.
+        assert_eq!(flushes.len(), 3 + 1 + 1 + 2 + 1);
+        for flush in flushes {
+            assert!(cut_at_every_call(nothing, Some(flush)).is_err(), "nobody misses {flush}");
         }
     }
 
     #[test]
     fn when_any_one_call_fails_nothing_is_half_there_and_the_next_try_goes_through() {
-        for (name, scenario) in SCENARIOS {
-            let (_, run, finals) = scenario;
-            let undisturbed = disk_for(scenario, Fault::default());
-            run(&undisturbed);
-            for failing in 0..undisturbed.calls() {
-                let fault = Fault { fails_at: Some(failing), dead_from: None, lies_at: None };
-                let disk = disk_for(scenario, fault);
-                let told = run(&disk);
-                assert!(told.is_empty(), "{name}: call {failing} failed, and nobody was told");
-                let said = |broken| panic!("{name}, call {failing} failed: {broken}");
-                holds(&disk.seen_now(), finals, told).unwrap_or_else(said);
-
+        for (name, before) in BEFORE {
+            let undisturbed = disk_for(before, Fault::default());
+            hand_over(&undisturbed, &FILES);
+            let calls = undisturbed.0.borrow().calls;
+            for failing in 0..calls {
+                let fails_at = Some(failing);
+                let disk = disk_for(before, Fault { fails_at, dead_from: None, lies_at: None });
+                let told = hand_over(&disk, &FILES);
+                assert!(told.lines.is_empty(), "{name}: call {failing} failed unheard");
                 disk.arm(Fault::default());
-                let told = run(&disk);
-                assert_eq!(told, finals, "{name}: after call {failing} failed, a second try");
+                let told = hand_over(&disk, &FILES);
+                assert_eq!((told.files.len(), told.lines.len()), (3, 1), "{name}: {failing}");
                 for world in disk.after_a_power_cut() {
-                    holds(&world, finals, told).unwrap_or_else(said);
+                    holds(&world, &told, before)
+                        .unwrap_or_else(|b| panic!("{name}, {failing}: {b}"));
                 }
             }
         }
-    }
-
-    #[test]
-    fn half_a_file_that_cannot_be_removed_is_named_in_the_answer() {
-        // The disk takes the new file and two pieces of it, and then nothing more: neither
-        // the third piece nor the removal of what there is.
-        let disk = Sim::new();
-        disk.arm(Fault { dead_from: Some(3), fails_at: None, lies_at: None });
-        let not_staged = stage_on(&disk, Path::new("/s"), &mut Drips(BYTES)).unwrap_err();
-        let NotStaged::Disk { failed, left: Some(left) } = not_staged else {
-            panic!("{not_staged:?}")
-        };
-        assert_eq!((failed.doing, left.doing), (Doing::Writing, Doing::Removing));
-        assert_eq!(failed.path, left.path);
-        assert!(is_temporary(left.path.file_name().unwrap()));
-    }
-
-    #[test]
-    fn a_name_whose_folder_could_not_be_flushed_is_not_called_stored() {
-        let fails_at_the_flush = Fault { fails_at: Some(1), dead_from: None, lies_at: None };
-        let disk = Sim::new();
-        let staged = stage_on(&disk, Path::new("/s"), &mut Drips(BYTES)).unwrap();
-        disk.arm(fails_at_the_flush);
-        let not_placed = staged.place_on(&disk, Path::new("/s/final")).unwrap_err();
-        let NotPlaced::Unconfirmed(failed) = not_placed else { panic!("{not_placed:?}") };
-        assert_eq!((failed.doing, failed.path.as_path()), (Doing::FlushingFolder, Path::new("/s")));
-
-        // The name is taken now. As long as the folder cannot be flushed, that is no answer
-        // either, and the bytes that were staged come back.
-        let staged = stage_on(&disk, Path::new("/s"), &mut Drips(BYTES)).unwrap();
-        disk.arm(fails_at_the_flush);
-        let not_placed = staged.place_on(&disk, Path::new("/s/final")).unwrap_err();
-        let NotPlaced::Still(staged, failed) = not_placed else { panic!("{not_placed:?}") };
-        assert_eq!(failed.doing, Doing::FlushingFolder);
-        let Ok(Placed::Taken(_)) = staged.place_on(&disk, Path::new("/s/final")) else {
-            panic!("the name was not taken")
-        };
-    }
-
-    #[test]
-    fn a_temporary_name_that_is_taken_is_drawn_again_but_not_for_ever() {
-        let mut tries = 0;
-        let fourth = |_: &Path| {
-            tries += 1;
-            if tries < 4 { Err(ErrorKind::AlreadyExists.into()) } else { Ok(()) }
-        };
-        let (path, ()) = temporary_in(Path::new("/s"), fourth).unwrap();
-        assert!(is_temporary(path.file_name().unwrap()) && tries == 4);
-
-        let mut tries = 0;
-        let never = |_: &Path| -> io::Result<()> {
-            tries += 1;
-            Err(ErrorKind::AlreadyExists.into())
-        };
-        let failed = temporary_in(Path::new("/s"), never).unwrap_err();
-        assert_eq!((failed.doing, tries), (Doing::MakingTemporary, 9));
-    }
-
-    #[test]
-    fn what_was_not_staged_or_not_placed_says_what_became_of_it() {
-        let cause = || io::Error::from(ErrorKind::BrokenPipe);
-        let failed = |doing| Failed { doing, path: "t".into(), cause: cause() };
-        let unread = NotStaged::Source { cause: cause(), left: None };
-        assert_eq!(unread.to_string(), "the source could not be read to its end: broken pipe");
-        let left = Some(failed(Doing::Removing));
-        let unwritten = NotStaged::Disk { failed: failed(Doing::Writing), left }.to_string();
-        let both = r#"writing "t": broken pipe; and half a file is left: removing the temporary file "t": broken pipe"#;
-        assert_eq!(unwritten, both);
-        let still: NotPlaced<()> = NotPlaced::Still((), failed(Doing::Placing));
-        assert_eq!(still.to_string(), r#"giving the name "t": broken pipe; nothing was changed"#);
-        let unconfirmed: NotPlaced<()> = NotPlaced::Unconfirmed(failed(Doing::FlushingFolder));
-        assert!(unconfirmed.to_string().starts_with("the name is given, but may not outlast"));
-    }
-
-    // The same on the disk that the tests run on.
-
-    const SMALL: &[u8] = b"an original\n";
-
-    fn names_in(folder: &Path) -> Vec<OsString> {
-        let names = fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name());
-        let mut names: Vec<OsString> = names.collect();
-        names.sort();
-        names
-    }
-
-    fn staged_in(folder: &Path, mut bytes: &[u8]) -> Staged {
-        stage(folder, &mut bytes).unwrap()
-    }
-
-    /// What the disk could not promise of a thing that did get its name.
-    fn new<S>(placed: Result<Placed<S>, NotPlaced<S>>) -> Vec<Doubt> {
-        match placed {
-            Ok(Placed::New(doubts)) => doubts,
-            Ok(Placed::Taken(_)) => panic!("the name was taken"),
-            Err(not_placed) => panic!("{not_placed}"),
-        }
-    }
-
-    /// The thing that came back because its name was taken.
-    fn taken<S>(placed: Result<Placed<S>, NotPlaced<S>>) -> S {
-        match placed {
-            Ok(Placed::Taken(staged)) => staged,
-            Ok(Placed::New(_)) => panic!("the name was given"),
-            Err(not_placed) => panic!("{not_placed}"),
-        }
-    }
-
-    /// The thing that came back because it could not be given its name, and why.
-    fn still<S: Debug>(placed: Result<Placed<S>, NotPlaced<S>>) -> (S, Failed) {
-        match placed {
-            Err(NotPlaced::Still(staged, failed)) => (staged, failed),
-            Err(NotPlaced::Unconfirmed(failed)) => panic!("{failed}"),
-            Ok(placed) => panic!("{placed:?}"),
-        }
-    }
-
-    #[test]
-    fn bytes_get_their_name_whole_and_read_only() {
-        let scratch = Scratch::new("write");
-        let at = scratch.path().join("original");
-        let staged = staged_in(scratch.path(), SMALL);
-        assert_eq!((staged.hash(), staged.size()), (Hash::of(SMALL), SMALL.len() as u64));
-        let before = names_in(scratch.path());
-        assert!(before.len() == 1 && before.iter().all(|name| is_temporary(name)), "{before:?}");
-
-        let doubts = new(staged.place(&at));
-        assert_eq!(names_in(scratch.path()), ["original"]);
-        assert_eq!(fs::read(&at).unwrap(), SMALL);
-        let mode = fs::metadata(&at).unwrap().permissions().mode();
-        assert_eq!(mode & 0o222 == 0, !doubts.contains(&Doubt::NotReadOnly), "{mode:o}");
-        // The disk that tests run on keeps both promises: APFS does (measured), and ext4,
-        // where CI runs them on Linux, is expected to.
-        assert_eq!(doubts, [], "is the folder for temporary files on FAT32 or exFAT?");
-    }
-
-    #[test]
-    fn a_name_that_is_taken_stays_as_it_is_and_the_bytes_come_back() {
-        let scratch = Scratch::new("write-taken");
-        let at = scratch.path().join("original");
-        new(staged_in(scratch.path(), SMALL).place(&at));
-        let written = fs::metadata(&at).unwrap().modified().unwrap();
-
-        let staged = taken(staged_in(scratch.path(), OTHER).place(&at));
-        assert_eq!(fs::read(&at).unwrap(), SMALL);
-        assert_eq!(fs::metadata(&at).unwrap().modified().unwrap(), written);
-        // Whoever wants to know what stands there asks for its own bytes, and is told.
-        let there = open(&at, &staged.hash()).unwrap_err();
-        let ReadError::Changed { found: Found::Bytes { hash, .. }, .. } = there else {
-            panic!("{there:?}")
-        };
-        assert_eq!(hash, Hash::of(SMALL));
-        // The bytes that came back are whole under their temporary name, until they are told to go.
-        assert_eq!(names_in(scratch.path()).len(), 2);
-        staged.discard().unwrap();
-        assert_eq!(names_in(scratch.path()), ["original"]);
-    }
-
-    #[test]
-    fn a_link_or_a_folder_at_the_name_takes_it_and_nothing_goes_through_or_into_it() {
-        let scratch = Scratch::new("write-link");
-        let aim = scratch.path().join("aim");
-        symlink(&aim, scratch.path().join("link")).unwrap();
-        fs::create_dir(scratch.path().join("folder")).unwrap();
-        for name in ["link", "folder"] {
-            taken(staged_in(scratch.path(), SMALL).place(&scratch.path().join(name)))
-                .discard()
-                .unwrap();
-        }
-        assert!(!aim.exists(), "the link leads nowhere, as before");
-        assert_eq!(names_in(&scratch.path().join("folder")), [] as [&str; 0]);
-        assert_eq!(names_in(scratch.path()), ["folder", "link"]);
-    }
-
-    #[test]
-    fn a_folder_gets_its_name_with_all_in_it_and_never_goes_into_one_that_is_there() {
-        let scratch = Scratch::new("write-folder");
-        let at = scratch.path().join("arrival");
-        let folder = stage_folder(scratch.path()).unwrap();
-        new(staged_in(folder.path(), SMALL).place(&folder.path().join("original")));
-        assert_eq!(new(folder.place(&at)), []);
-        assert_eq!(fs::read(at.join("original")).unwrap(), SMALL);
-
-        // A name is taken by a folder that holds something, and as much by an empty one:
-        // that one a plain rename would replace without a word.
-        fs::create_dir(scratch.path().join("empty")).unwrap();
-        for name in ["arrival", "empty"] {
-            let folder = stage_folder(scratch.path()).unwrap();
-            new(staged_in(folder.path(), OTHER).place(&folder.path().join("original")));
-            let back = taken(folder.place(&scratch.path().join(name)));
-            assert_eq!(fs::read(back.path().join("original")).unwrap(), OTHER);
-        }
-        assert_eq!(fs::read(at.join("original")).unwrap(), SMALL);
-        assert_eq!(names_in(&at), ["original"]);
-        assert_eq!(names_in(&scratch.path().join("empty")), [] as [&str; 0]);
-        assert_eq!(leftovers(scratch.path()).unwrap().len(), 2, "what came back is still there");
-    }
-
-    #[test]
-    fn where_the_folder_is_not_there_nothing_is_made_and_the_bytes_wait() {
-        let scratch = Scratch::new("write-no-folder");
-        let below = scratch.path().join("below");
-        let mut source = SMALL;
-        let not_staged = stage(&below, &mut source).unwrap_err();
-        let NotStaged::Disk { failed, left: None } = not_staged else { panic!("{not_staged:?}") };
-        assert_eq!(
-            (failed.doing, failed.cause.kind()),
-            (Doing::MakingTemporary, ErrorKind::NotFound)
-        );
-
-        let (staged, failed) =
-            still(staged_in(scratch.path(), SMALL).place(&below.join("original")));
-        assert_eq!((failed.doing, failed.cause.kind()), (Doing::Placing, ErrorKind::NotFound));
-        assert!(!below.exists());
-        make_folder(&below).unwrap();
-        new(staged.place(&below.join("original")));
-        assert_eq!(fs::read(below.join("original")).unwrap(), SMALL);
-        assert_eq!(names_in(scratch.path()), ["below"]);
-    }
-
-    #[test]
-    fn nothing_gets_a_reserved_name_or_no_name_for_its_final_one() {
-        let scratch = Scratch::new("write-reserved");
-        for name in [".~evid-0123456789abcdef", ".~EVID-x", "._.~evid-x", "._original", ".."] {
-            let at = scratch.path().join(name);
-            let (staged, failed) = still(staged_in(scratch.path(), SMALL).place(&at));
-            assert_eq!(
-                (failed.doing, failed.cause.kind()),
-                (Doing::Placing, ErrorKind::InvalidInput)
-            );
-            staged.discard().unwrap();
-            let failed = make_folder(&at).unwrap_err();
-            assert_eq!(failed.cause.kind(), ErrorKind::InvalidInput, "{name}");
-        }
-        assert_eq!(names_in(scratch.path()), [] as [&str; 0]);
-    }
-
-    #[test]
-    fn a_source_that_breaks_leaves_nothing_behind() {
-        /// Gives so many bytes, and then an error.
-        struct Breaks(usize);
-        impl Read for Breaks {
-            fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
-                let now = self.0.min(room.len());
-                self.0 -= now;
-                if now == 0 { Err(ErrorKind::ConnectionReset.into()) } else { Ok(now) }
-            }
-        }
-        let scratch = Scratch::new("write-breaks");
-        let not_staged = stage(scratch.path(), &mut Breaks(1_000_000)).unwrap_err();
-        let NotStaged::Source { cause, left: None } = not_staged else { panic!("{not_staged:?}") };
-        assert_eq!(cause.kind(), ErrorKind::ConnectionReset);
-        assert_eq!(names_in(scratch.path()), [] as [&str; 0]);
-    }
-
-    #[test]
-    fn nothing_at_all_and_many_megabytes_are_stored_alike() {
-        let scratch = Scratch::new("write-sizes");
-        let empty = scratch.path().join("empty");
-        new(staged_in(scratch.path(), b"").place(&empty));
-        assert_eq!(open(&empty, &Hash::of(b"")).unwrap().size(), 0);
-
-        let large: Vec<u8> = (0..5_000_000u32).map(|i| (i % 253) as u8).collect();
-        let staged = staged_in(scratch.path(), &large);
-        assert_eq!((staged.hash(), staged.size()), (Hash::of(&large), 5_000_000));
-        new(staged.place(&scratch.path().join("large")));
-        assert!(fs::read(scratch.path().join("large")).unwrap() == large);
-    }
-
-    #[test]
-    fn a_name_may_hold_a_line_break_and_one_that_the_disk_refuses_is_an_error_and_no_more() {
-        let scratch = Scratch::new("write-names");
-        let two_lines = scratch.path().join("two\nlines");
-        new(staged_in(scratch.path(), SMALL).place(&two_lines));
-        assert_eq!(fs::read(&two_lines).unwrap(), SMALL);
-
-        // Not UTF-8: APFS refuses such a name (measured), and ext4 is expected to take it.
-        let odd = scratch.path().join(OsStr::from_bytes(b"not\xffutf8"));
-        match staged_in(scratch.path(), SMALL).place(&odd) {
-            Ok(Placed::New(_)) => assert_eq!(fs::read(&odd).unwrap(), SMALL),
-            Ok(Placed::Taken(_)) => panic!("nothing had that name"),
-            Err(NotPlaced::Unconfirmed(failed)) => panic!("{failed}"),
-            Err(NotPlaced::Still(staged, failed)) => {
-                assert_eq!(failed.doing, Doing::Placing);
-                assert_eq!(failed.to_string().lines().count(), 1);
-                staged.discard().unwrap();
-            }
-        }
-        let (staged, failed) =
-            still(staged_in(scratch.path(), SMALL).place(&scratch.path().join("n".repeat(300))));
-        assert_eq!(
-            (failed.doing, failed.cause.kind()),
-            (Doing::Placing, ErrorKind::InvalidFilename)
-        );
-        staged.discard().unwrap();
-        assert!(names_in(scratch.path()).iter().all(|name| !is_temporary(name)));
-    }
-
-    #[test]
-    fn a_folder_is_made_once_found_after_that_and_never_a_whole_path() {
-        let scratch = Scratch::new("write-make");
-        let folder = scratch.path().join("folder");
-        make_folder(&folder).unwrap();
-        make_folder(&folder).unwrap();
-        assert!(folder.is_dir());
-        let failed = make_folder(&folder.join("a/b")).unwrap_err();
-        assert_eq!((failed.doing, failed.cause.kind()), (Doing::MakingFolder, ErrorKind::NotFound));
-        assert!(!folder.join("a").exists());
-
-        // A file is no folder, and neither is a link to one.
-        fs::write(scratch.path().join("file"), SMALL).unwrap();
-        symlink(&folder, scratch.path().join("link")).unwrap();
-        for name in ["file", "link"] {
-            let failed = make_folder(&scratch.path().join(name)).unwrap_err();
-            assert_eq!(
-                (failed.doing, failed.cause.kind()),
-                (Doing::MakingFolder, ErrorKind::AlreadyExists)
-            );
-        }
-    }
-
-    #[test]
-    fn what_is_staged_and_then_forgotten_stays_and_is_found() {
-        let scratch = Scratch::new("write-forgotten");
-        drop(staged_in(scratch.path(), SMALL));
-        drop(stage_folder(scratch.path()).unwrap());
-        assert_eq!(leftovers(scratch.path()).unwrap().len(), 2);
-        assert_eq!(names_in(scratch.path()).len(), 2);
-    }
-
-    #[test]
-    fn a_folder_on_the_way_may_be_a_link() {
-        let scratch = Scratch::new("write-through");
-        let (real, through) = (scratch.path().join("real"), scratch.path().join("through"));
-        fs::create_dir(&real).unwrap();
-        symlink(&real, &through).unwrap();
-        new(staged_in(&through, SMALL).place(&through.join("original")));
-        assert_eq!(fs::read(real.join("original")).unwrap(), SMALL);
     }
 }

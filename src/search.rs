@@ -1,0 +1,565 @@
+//! `evid search`: the lines that have all the words, newest first. One pass over the things
+//! answers one question. If it finds nothing, looser questions are asked in the same way, and
+//! what they find is marked with what was loosened.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use crate::answer::{Answer, Missed, Row, many};
+use crate::args::Asked;
+use crate::day::{Moment, Stretch};
+use crate::name::{Original, Place, join_path};
+use crate::story::{Lies, Story, Thing};
+use crate::surface::{FROM, IN, JSON, WHEN};
+use crate::tell::{bare, lies, row};
+use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json};
+use crate::view;
+use crate::what::{self, Meant};
+use crate::words::{Seen, around, find, folded, lines, parts, phrase, pieces, squeezed};
+use crate::{Exit, each};
+
+/// So many lines are shown, and so many of what a looser question found.
+const SHOWN: usize = 20;
+const NEAR: usize = 5;
+/// So much of a line is shown at most.
+const LONG: usize = 2000;
+/// So many words can be asked for at once: each is one bit of a `Seen`.
+const WORDS: usize = 100;
+
+/// Lines of an original, from and to.
+type Lines = Option<(usize, usize)>;
+
+/// How many parts of a thing were not read, and why what was not found in it may be there all
+/// the same; or why it has no words.
+type Unread = Result<(usize, &'static str), NoWords>;
+
+/// What puts hits in order, the best first.
+type Rank = (Reverse<u32>, Duration, Reverse<Moment>, Lines);
+
+/// What is loosened in a question: one thing at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Loose {
+    Nothing,
+    Version,
+    Border,
+    Time,
+    Whom,
+    Place,
+    Words,
+}
+
+/// One question.
+#[derive(Clone)]
+struct Asks {
+    words: Vec<String>,
+    from: String,
+    when: Option<Stretch>,
+    place: Place,
+    /// Only this thing is meant, and all versions of the name by which it was asked for.
+    only: Option<(Original, String)>,
+    loose: Loose,
+    /// So many lines are given: the best for whoever reads them, all for a program.
+    most: usize,
+}
+
+/// What a message tells of itself: its sender, and its time as it is written there.
+#[derive(Default)]
+struct Own {
+    whom: String,
+    written: String,
+    time: Option<Moment>,
+}
+
+/// A line that was found; or a thing as a whole, by its name and its notes.
+struct Hit {
+    time: Moment,
+    own: Own,
+    /// The hand-over that fits, if it is not the last of its thing.
+    came: String,
+    lines: Lines,
+    text: String,
+    /// How many of the words it has.
+    words: u32,
+}
+
+/// A part of a text: the number of its first line, how it stands there and how it is read, and
+/// the lines of the original that its lines are, if it does not simply have the same.
+struct Part<'t> {
+    first: usize,
+    raw: &'t str,
+    shown: &'t str,
+    names: Vec<Lines>,
+}
+
+/// One line of a text, and the words that it has.
+struct OneLine<'t> {
+    number: usize,
+    lines: Lines,
+    seen: Seen,
+    raw: &'t str,
+    shown: &'t str,
+    units: Units,
+}
+
+/// What one pass found: how many lines in how many things, and the best of them, each with the
+/// number of its thing; and what it could not read.
+#[derive(Default)]
+struct Found<'a, 's> {
+    things: Vec<&'a Thing<'s>>,
+    count: usize,
+    of: usize,
+    hits: Vec<(usize, Hit)>,
+    mute: usize,
+    /// Parts of letters that nothing here reads.
+    unread: usize,
+    missed: Vec<Missed>,
+}
+
+pub fn run(asked: &Asked<'_>) -> Answer {
+    let words = asked.all().into_iter().map(phrase).filter(|word| !word.is_empty());
+    let words: Vec<String> = words.collect();
+    let (what, from, when) = (asked.value(&IN), folded(asked.value(&FROM)), asked.value(&WHEN));
+    let stretch = Stretch::read(when);
+    if stretch.is_none() && !when.is_empty() {
+        let how = "write --when 2031-05-01..2031-05-31, or --when '2031-05-03 09:15'";
+        return Answer::refused(format!("--when is a day, or two with .. between: {how}"));
+    }
+    if words.len() > WORDS {
+        return Answer::refused(format!("these are too many words: write at most {WORDS}"));
+    }
+    let answer = what::about(what, |story, meant, _| {
+        let (place, only) = match meant {
+            Meant::Place(place) => (place, None),
+            Meant::Thing(thing) => {
+                let name = story.name_as(thing, what::name_in(what)).to_owned();
+                (thing.at.place.clone(), Some((thing.at.clone(), name)))
+            }
+            // Where there is no such place, nobody has looked.
+            Meant::Nothing => return Answer { exit: Exit::CouldNot, ..what::nothing(story, what) },
+        };
+        let most = if asked.has(&JSON) { usize::MAX } else { SHOWN };
+        let loose = Loose::Nothing;
+        Asks { words, from, when: stretch, place, only, loose, most }.answer(story)
+    });
+    answer.as_verdict()
+}
+
+impl Asks {
+    /// The same question with one thing loosened, if it has that.
+    fn loosened(&self, loose: Loose) -> Option<Asks> {
+        let has_it = match loose {
+            Loose::Nothing | Loose::Version => true,
+            Loose::Border | Loose::Words => !self.words.is_empty(),
+            Loose::Time => self.when.is_some(),
+            Loose::Whom => !self.from.is_empty(),
+            Loose::Place => !self.place.as_str().is_empty(),
+        };
+        has_it.then(|| Asks { loose, ..self.clone() })
+    }
+
+    fn answer(&self, story: &Story) -> Answer {
+        let found = self.pass(story);
+        let times: Vec<Moment> = found.things.iter().map(|thing| thing.time()).collect();
+        let (first, last) = (times.iter().min(), times.iter().max());
+        let store = &story.shelf.store;
+        let place = match &self.only {
+            Some((at, name)) if name.is_empty() => store.cite(at),
+            Some((_, name)) => store.cite(join_path(self.place.as_str(), name)),
+            None => store.cite(&self.place),
+        };
+        let mut read = format!("read: {} of {place}", many(found.things.len(), "thing"));
+        if let Some((first, last)) = first.zip(last) {
+            read.push_str(&format!(", from {} to {}", first.short(), last.short()));
+        }
+        let older = self.loosened(Loose::Version).map_or(0, |asks| asks.things(story).len());
+        let outside = self.loosened(Loose::Place).map(|asks| asks.pass(story));
+        let (more, unread) = outside.map_or((0, 0), |all| (all.count, all.missed.len()));
+        let wrong = story.things.iter().filter(|thing| thing.is_mistake() && self.is_meant(thing));
+        for (count, what) in [
+            (older, "older versions passed over"),
+            (wrong.count(), "mistakes passed over"),
+            (found.mute, "without words (pictures and the like)"),
+            (found.unread, "attachments not read"),
+            (found.missed.len(), "not read"),
+            (more, "more lines elsewhere in the store"),
+            (unread, "not read elsewhere"),
+        ] {
+            read.push_str(&if count > 0 { format!("; {what}: {count}") } else { String::new() });
+        }
+        let (count, of, asked) = (found.count, found.of, self.asked());
+        if count > 0 {
+            let (lines, of) = (many(count, "line"), many(of, "thing"));
+            let have = if count == 1 { "has" } else { "have" };
+            let first = format!("{lines} in {of} {have} {asked}; {read}");
+            let rows = self.rows(story, &found, self.most);
+            return Answer { rows, missed: found.missed, ..Answer::yes(first) };
+        }
+        let whom = Asks { words: Vec::new(), when: None, ..self.clone() };
+        let control = control(story, &found.things);
+        let (exit, why) = if !self.from.is_empty() && whom.pass(story).count == 0 {
+            (Exit::CouldNot, format!("nothing here ever came from {:?}", self.from))
+        } else if self.when.zip(last).is_some_and(|(when, last)| when.is_after(last)) {
+            (Exit::CouldNot, "that is after the last look".to_owned())
+        } else if let Some((word, cite)) = control {
+            (Exit::No, format!("the same search does find {word:?} in {cite}"))
+        } else {
+            (Exit::CouldNot, "nothing with words is there".to_owned())
+        };
+        let mut answer = Answer::new(exit, Some(format!("no line has {asked}; {read}; {why}")));
+        for loose in [Loose::Version, Loose::Border, Loose::Time, Loose::Whom, Loose::Place] {
+            let Some(asks) = self.loosened(loose) else { continue };
+            answer.rows.extend(asks.rows(story, &asks.pass(story), NEAR));
+        }
+        if let Some(asks) = self.loosened(Loose::Words).filter(|_| answer.rows.is_empty()) {
+            let words = self.words.iter().flat_map(|word| pieces(word)).take(WORDS).collect();
+            let asks = Asks { words, ..asks };
+            answer.rows = asks.rows(story, &asks.pass(story), NEAR);
+        }
+        answer.missing(found.missed, Exit::No)
+    }
+
+    /// The question, as it was understood.
+    fn asked(&self) -> String {
+        let mut asked: Vec<String> = self.words.iter().map(|word| format!("{word:?}")).collect();
+        asked.extend((!self.from.is_empty()).then(|| format!("from {:?}", self.from)));
+        asked.extend(self.when.map(|_| "that time".to_owned()));
+        if asked.is_empty() { "words".to_owned() } else { asked.join(" and ") }
+    }
+
+    /// Whether a thing lies in the place that was asked, and has the name.
+    fn is_meant(&self, thing: &Thing) -> bool {
+        let is_place = thing.at.place.is_in(&self.place);
+        self.only.as_ref().map_or(is_place, |(at, name)| {
+            let has_name = || thing.names().contains(&name.as_str());
+            thing.at == *at || thing.at.place == at.place && has_name()
+        })
+    }
+
+    fn is_in_reach<'s>(&self, story: &Story<'s>, thing: &Thing<'s>) -> bool {
+        let is_place = self.is_meant(thing);
+        let is_current = story.is_current(thing) || self.only.is_some() && is_place;
+        !thing.is_mistake()
+            && thing.lies != Lies::TakenOut
+            && is_place != (self.loose == Loose::Place)
+            && is_current != (self.loose == Loose::Version)
+    }
+
+    fn things<'a, 's>(&self, story: &'a Story<'s>) -> Vec<&'a Thing<'s>> {
+        story.once(story.things.iter().filter(|thing| self.is_in_reach(story, thing)).collect())
+    }
+
+    fn pass<'a, 's>(&self, story: &'a Story<'s>) -> Found<'a, 's> {
+        let mut found = Found { things: self.things(story), ..Found::default() };
+        let read = each(&found.things, |thing| self.read(story, thing));
+        for (number, (count, hits, unread)) in read.into_iter().enumerate() {
+            let Some(thing) = found.things.get(number) else { continue };
+            found.count += count;
+            found.of += usize::from(count > 0);
+            found.hits.extend(hits.into_iter().map(|hit| (number, hit)));
+            match unread {
+                Err(NoWords::Unread(why)) => found.missed.push(Missed::new(story.cite(thing), why)),
+                Err(NoWords::Mute) => found.mute += 1,
+                Ok((parts, doubt)) => {
+                    found.unread += parts;
+                    let missed = || Missed::new(story.cite(thing), doubt);
+                    found.missed.extend((!doubt.is_empty()).then(missed));
+                }
+            }
+        }
+        found.missed.extend(story.shelf.missed.clone());
+        found.hits.sort_by_key(|(number, hit)| (self.order(hit), *number));
+        found
+    }
+
+    /// The best first: what has the most words, what is nearest to the time that was asked
+    /// for, what is newest.
+    fn order(&self, hit: &Hit) -> Rank {
+        (Reverse(hit.words), self.far(&hit.time), Reverse(hit.time), hit.lines)
+    }
+
+    /// How far a time is from the one that was asked for, if another will do.
+    fn far(&self, time: &Moment) -> Duration {
+        let when = self.when.filter(|_| self.loose == Loose::Time);
+        when.map(|when| when.misses_by(time)).unwrap_or_default()
+    }
+
+    /// The best hits, each with what was loosened for it.
+    fn rows(&self, story: &Story, found: &Found, most: usize) -> Vec<Row> {
+        let how = match self.loose {
+            Loose::Nothing => "",
+            Loose::Version => "in an older version",
+            Loose::Border => "inside longer words",
+            Loose::Time => "at another time",
+            Loose::Whom => "from somebody else",
+            Loose::Place => "in another place",
+            Loose::Words => "only some of the words",
+        };
+        let hits = || found.hits.iter().take(most);
+        let numbers: BTreeSet<usize> = hits().map(|(number, _)| *number).collect();
+        let of_things = numbers.into_iter().filter_map(|number| {
+            let thing = found.things.get(number)?;
+            let name = story.name_as(thing, self.only.as_ref().map_or("", |(_, name)| name));
+            Some((number, (row(story, thing, name), story.cite(thing))))
+        });
+        let of_things: BTreeMap<usize, (Row, String)> = of_things.collect();
+        let row = |(number, hit): &(usize, Hit)| {
+            let (mut row, whole) = of_things.get(number)?.clone();
+            let Own { whom, written, time } = &hit.own;
+            let time = if time.is_some() { written.clone() } else { hit.time.text() };
+            let cite = match hit.lines {
+                Some((from, to)) if from == to => format!("{whole}#{from}"),
+                Some((from, to)) => format!("{whole}#{from}-{to}"),
+                None => whole.clone(),
+            };
+            row.text = row.text.replacen(&whole, &cite, 1);
+            for (is_told, more) in [
+                (!written.is_empty(), format!("  written {written}")),
+                (!whom.is_empty(), format!("  by {whom}")),
+                (!hit.came.is_empty(), format!("  {}", hit.came)),
+                (!how.is_empty(), format!("  [{how}]")),
+                (!hit.text.is_empty(), format!("\n    {}", hit.text)),
+            ] {
+                row.text.push_str(if is_told { &more } else { "" });
+            }
+            for (key, value) in [
+                ("cite", cite.as_str()),
+                ("text", &hit.text),
+                ("time", &time),
+                ("whom", whom),
+                ("loosened", how),
+            ] {
+                row.keys.insert(key.to_owned(), value.into());
+            }
+            Some(row)
+        };
+        hits().filter_map(row).collect()
+    }
+
+    /// Reads one thing: how many of its lines fit, the best of them, and what was not read of
+    /// it. Its name and its notes count as standing in each of its lines.
+    fn read(&self, story: &Story, thing: &Thing) -> (usize, Vec<Hit>, Unread) {
+        let mut told = format!("{} {}", thing.at.place, thing.at.file.given());
+        for look in &thing.looks {
+            for key in ["name", "from", "by", "ran", "quote"] {
+                let list = look.line.list(key).join(" ");
+                told.push_str(&format!(" {} {list}", look.line.get(key)));
+            }
+        }
+        let told = find(&told, &[0], &self.words).remove(&0).unwrap_or_default();
+        let (mut count, mut hits) = (0, Vec::new());
+        let mut worst = None;
+        let mut judge = |one: OneLine| {
+            let own = told_by(one.raw, one.units);
+            // Without words, a line that tells neither its time nor its sender is no answer.
+            if self.words.is_empty() && own.whom.is_empty() && own.time.is_none() {
+                return;
+            }
+            let Some(hit) = self.judge(thing, one.seen, told, own) else { return };
+            count += 1;
+            if worst.is_none_or(|worst| self.order(&hit) < worst) {
+                let is_letter = one.units == Units::Letters;
+                let shown = one.shown.replace(CELL, "");
+                let text = if is_letter { squeezed(&shown) } else { shown };
+                let lines = one.lines.filter(|_| one.units != Units::Paragraphs);
+                hits.push(Hit { lines, text: around(&text, &self.words, LONG), ..hit });
+            }
+            if hits.len() == self.most.saturating_mul(2) {
+                worst = self.best(&mut hits);
+            }
+        };
+        let unread = match lies(story, thing).filter(|not| not.exit != Exit::Yes) {
+            Some(not) => Err(NoWords::Unread(not.why)),
+            None => self.lines_of(story, thing, &mut judge),
+        };
+        // It was found out at its end that the bytes are not what they were.
+        if unread.is_err() {
+            (count, hits) = (0, Vec::new());
+        }
+        if count == 0
+            && self.has_words(told, told)
+            && let Some(hit) = self.judge(thing, told, told, Own::default())
+        {
+            (count, hits) = (1, vec![hit]);
+        }
+        self.best(&mut hits);
+        (count, hits, unread)
+    }
+
+    /// Leaves of some hits the best, in their order, and gives the rank of the last of them.
+    fn best(&self, hits: &mut Vec<Hit>) -> Option<Rank> {
+        hits.sort_by_key(|hit| self.order(hit));
+        hits.truncate(self.most);
+        hits.last().map(|hit| self.order(hit))
+    }
+
+    /// Hands over the lines of a thing that could fit, and counts the parts of letters that
+    /// nothing here reads.
+    fn lines_of(&self, story: &Story, thing: &Thing, each: &mut dyn FnMut(OneLine)) -> Unread {
+        let text = view::open(&story.shelf.store, &story.path(thing), &thing.at)?;
+        let (units, doubt) = (text.units, text.doubt);
+        if units == Units::Letters {
+            let text = view::all(text)?;
+            let (starts, names): (Vec<usize>, Vec<Lines>) = letters(&text).into_iter().unzip();
+            let whole = Part { first: 1, raw: &text, shown: &text, names };
+            self.part(&whole, [&starts, &starts], units, each);
+            return Ok((text.lines().filter(|line| line.ends_with(UNREAD)).count(), doubt));
+        }
+        let mut source = text.text;
+        let read = parts(&mut source, &mut |first, again, raw| {
+            let is_hidden = units == Units::Messages && raw.contains('\\');
+            let shown = if is_hidden { json::text(raw) } else { raw.to_owned() };
+            let shown = if units.has_cells() { cells(&shown) } else { shown };
+            let part = Part { first, raw, shown: &shown, names: Vec::new() };
+            // A line that comes again is judged there, with what follows it.
+            self.part(&part, [&lines(raw), &lines(&shown)], units, &mut |one| {
+                if one.number < again {
+                    each(one);
+                }
+            });
+        });
+        read.map(|()| (0, doubt)).map_err(|why| NoWords::Unread(why.to_string()))
+    }
+
+    /// The same for a part of a text; `starts` is where its lines begin, as they stand there
+    /// and as they are read.
+    fn part(
+        &self,
+        part: &Part,
+        starts: [&[usize]; 2],
+        units: Units,
+        each: &mut dyn FnMut(OneLine),
+    ) {
+        let [raws, starts] = starts;
+        let mut seen = find(part.shown, starts, &self.words);
+        if self.words.is_empty() {
+            seen.extend((0..starts.len()).map(|unit| (unit, Seen::default())));
+        }
+        for (unit, seen) in seen {
+            let number = part.first + unit;
+            let lines = part.names.get(unit).copied().unwrap_or(Some((number, number)));
+            let (raw, shown) = (line(part.raw, raws, unit), line(part.shown, starts, unit));
+            each(OneLine { number, lines, seen, raw, shown, units });
+        }
+    }
+
+    /// Whether something that has these words, or is told of a thing with those, has enough.
+    fn has_words(&self, seen: Seen, told: Seen) -> bool {
+        let all = (1_u128 << self.words.len()) - 1;
+        match self.loose {
+            Loose::Words => seen.whole != 0,
+            Loose::Border => seen.inside != 0 && (seen.inside | told.inside) == all,
+            Loose::Nothing | Loose::Version | Loose::Time | Loose::Whom | Loose::Place => {
+                (seen.whole != 0 || all == 0) && (seen.whole | told.whole) == all
+            }
+        }
+    }
+
+    /// Whether a line fits, with the sender and the time that it tells of itself; if it tells
+    /// none, those of a hand-over of its thing are asked, both of the same one.
+    fn judge(&self, thing: &Thing, seen: Seen, told: Seen, own: Own) -> Option<Hit> {
+        if !self.has_words(seen, told) {
+            return None;
+        }
+        let is_from = |whom: &str| folded(whom).contains(&self.from);
+        let holds = |time: &Moment| self.when.is_none_or(|when| when.holds(time));
+        let fits = |(whom, time): &(&str, Moment)| {
+            (is_from(&own.whom) || is_from(whom)) != (self.loose == Loose::Whom)
+                && holds(own.time.as_ref().unwrap_or(time)) != (self.loose == Loose::Time)
+        };
+        let looks = thing.looks.iter().map(|look| (look.line.get("from"), look.time));
+        let none = thing.looks.is_empty().then(|| ("", thing.time()));
+        let looks = looks.chain(none).filter(fits);
+        let (whom, at) = looks.min_by_key(|(_, time)| (self.far(time), Reverse(*time)))?;
+        // What stands in the row of the thing is its last hand-over.
+        let is_other = own.time.is_none() && !at.is_same(&thing.time());
+        let from = if whom.is_empty() { String::new() } else { format!(" from {}", bare(whom)) };
+        let came =
+            if is_other { format!("it came{from} on {}", at.short()) } else { String::new() };
+        let (time, words) = (own.time.unwrap_or(at), (seen.whole | seen.inside).count_ones());
+        Some(Hit { time, own, came, lines: None, text: String::new(), words })
+    }
+}
+
+/// The line that begins at one of these places.
+fn line<'t>(text: &'t str, starts: &[usize], number: usize) -> &'t str {
+    let end = starts.get(number + 1).copied().unwrap_or(text.len());
+    starts.get(number).and_then(|start| text.get(*start..end)).unwrap_or_default()
+}
+
+/// The first word of the newest thing that has one, and where it stands: a search that does
+/// not find it there does not work.
+fn control(story: &Story, things: &[&Thing]) -> Option<(String, String)> {
+    let mut things: Vec<&&Thing> = things.iter().filter(|thing| thing.is_here()).collect();
+    things.sort_by_key(|thing| Reverse(thing.time()));
+    things.into_iter().find_map(|thing| {
+        let words = view::open(&story.shelf.store, &story.path(thing), &thing.at).ok()?;
+        let mut head = Vec::new();
+        words.text.take(1 << 14).read_to_end(&mut head).ok()?;
+        let text = String::from_utf8_lossy(&head).replace('\\', " ");
+        let is_word = |word: &String| {
+            let asks = Asks {
+                words: vec![word.clone()],
+                from: String::new(),
+                when: None,
+                place: Place::default(),
+                only: None,
+                loose: Loose::Nothing,
+                most: 1,
+            };
+            word.chars().count() > 1 && asks.read(story, thing).0 > 0
+        };
+        let word = pieces(&folded(&text)).into_iter().take(NEAR).find(is_word)?;
+        Some((word, story.cite(thing)))
+    })
+}
+
+/// Where the letters of a mailbox begin, each with the lines of the original that it is. The
+/// numbers have to go on from one to the next: a line in a letter that only looks like that
+/// begins none.
+fn letters(text: &str) -> Vec<(usize, Lines)> {
+    let (mut all, mut next) = (Vec::new(), 1);
+    for start in lines(text) {
+        let line = text.get(start..).and_then(|rest| rest.lines().next()).unwrap_or_default();
+        let numbers = line.strip_prefix(LETTER).and_then(|rest| rest.strip_suffix(']'));
+        let numbers = numbers.and_then(|numbers| numbers.split_once('-'));
+        let numbers = numbers.and_then(|(from, to)| Some((from.parse().ok()?, to.parse().ok()?)));
+        if let Some((from, to)) = numbers.filter(|(from, _)| *from == next) {
+            all.push((start, Some((from, to))));
+            next = to + 1;
+        }
+    }
+    if all.is_empty() { vec![(0, None)] } else { all }
+}
+
+/// The sender and the time that a message tells of itself: a letter at its head, a line of
+/// JSON under the names that these commonly have.
+fn told_by(line: &str, units: Units) -> Own {
+    if units == Units::Letters {
+        let head = |name: &str| {
+            let mut head = line.lines().take_while(|line| !line.is_empty());
+            head.find_map(|line| line.strip_prefix(name)).unwrap_or_default()
+        };
+        let (whom, written) = (head("from: ").to_owned(), head("date: ").to_owned());
+        return Own { whom, time: Moment::of_letter(&written), written };
+    }
+    let is_message = units == Units::Messages && line.starts_with('{');
+    let line = if is_message { line.trim_end().trim_end_matches(',') } else { "" };
+    let message: Map<String, Value> = serde_json::from_str(line).unwrap_or_default();
+    let whom = ["from", "sender", "author", "name"].iter().find_map(|key| {
+        let value = message.get(*key)?;
+        value.as_str().or(value.get("name").and_then(Value::as_str))
+    });
+    let time = ["time", "date", "timestamp", "created_at", "at"].iter().find_map(|key| {
+        let value = message.get(*key)?;
+        let text = value.as_str().and_then(|text| Some((Moment::FIRST.told(text)?.0, text)));
+        let text = text.map(|(time, text)| (time, text.to_owned()));
+        text.or_else(|| value.as_i64().and_then(Moment::counted).map(|time| (time, time.text())))
+    });
+    let (time, written) = time.unzip();
+    let whom = whom.unwrap_or_default().to_owned();
+    Own { whom, written: written.unwrap_or_default(), time }
+}

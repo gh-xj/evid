@@ -4,11 +4,11 @@
 //! said and at the disk. Nothing in here knows a command of evid or what evid does inside:
 //! whatever evid becomes, this stays as it is.
 //!
-//! - the world: `World::empty`, `path`, `listing`, `write`, `set_modified` (with `moment`),
-//!   `set_mode`, `flip_bit`, `take_away`, `bring_back`
+//! - the world: `World::empty`, `path`, `listing`, `folder`, `write`, `set_modified` (with
+//!   `moment`), `set_mode`, `flip_bit`, `take_away`, `bring_back`
 //! - a command in it: `World::evid`, `World::sh`
 //! - running one: `run`, `run_with_stdin`, `kill_after`, `kill_at_line`, `at_once`, which give
-//!   what it `Said`: `stdout`, `stderr`, and its `End`
+//!   what it `Said`: `stdout`, `stderr`, and its `End`; and `Said::json`
 //!
 //! Plain functions over the standard library, for macOS and Linux. tests/harness.rs proves each.
 #![cfg(test)]
@@ -32,6 +32,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The evid that this build made.
 const EVID: &str = env!("CARGO_BIN_EXE_evid");
 
+/// Set to a command or a flag, it makes every world one in which evid does not know that word.
+/// So tests/gate.rs finds out which tests go red without it.
+pub const WITHOUT: &str = "EVID_WITHOUT";
+
 /// One computer as a test sees it: a folder with a home (`home`), a place for temporary files
 /// (`tmp`) and a folder to work in (`work`). A command that runs in a world gets the world's
 /// home and nothing of the real one: its whole environment is HOME, TMPDIR, PATH (the built
@@ -45,6 +49,8 @@ const EVID: &str = env!("CARGO_BIN_EXE_evid");
 /// Everything in a world is named from the world's root: `work/letter.txt`, `home`.
 pub struct World {
     root: PathBuf,
+    /// The program that a test calls.
+    evid: PathBuf,
     /// Where what was taken away waits. It lies beside the world, not in it.
     away: PathBuf,
 }
@@ -65,7 +71,9 @@ impl World {
         let thread = thread::current();
         let test = thread.name().expect("a world is made on the thread that its test runs on");
         let number = WORLDS.with(|made| made.replace(made.get() + 1)) + 1;
-        let tests = Path::new(env!("CARGO_TARGET_TMPDIR")).join(env!("CARGO_CRATE_NAME"));
+        let without = std::env::var(WITHOUT).unwrap_or_default();
+        let tests = concat!(env!("CARGO_TARGET_TMPDIR"), "/", env!("CARGO_CRATE_NAME"));
+        let tests = PathBuf::from(tests.to_owned() + &without);
         one_run_at_a_time(&tests);
         let made = tests.join(format!("{test}-{number}"));
         remove(&made);
@@ -74,7 +82,8 @@ impl World {
         }
         // The path as the system itself says it, for a test that compares paths.
         let made = made.canonicalize().unwrap();
-        World { root: made.join("world"), away: made.join("away") }
+        let (root, away) = (made.join("world"), made.join("away"));
+        World { evid: program(&made, &without), root, away }
     }
 
     /// The full path of something in this world. A name that leads out of the world is refused:
@@ -93,7 +102,7 @@ impl World {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut evid = self.command(folder, EVID);
+        let mut evid = self.command(folder, &self.evid);
         evid.args(words);
         evid
     }
@@ -101,13 +110,13 @@ impl World {
     /// A line for the shell, called from a folder of this world: a pipe, another program, a
     /// line that evid printed to be copied. `evid` in the line is the evid that was built.
     pub fn sh(&self, folder: &str, line: &str) -> Command {
-        let mut sh = self.command(folder, "/bin/sh");
+        let mut sh = self.command(folder, Path::new("/bin/sh"));
         sh.args(["-c", line]);
         sh
     }
 
-    fn command(&self, folder: &str, program: &str) -> Command {
-        let built = Path::new(EVID).parent().unwrap();
+    fn command(&self, folder: &str, program: &Path) -> Command {
+        let built = self.evid.parent().unwrap();
         let path = std::env::join_paths([built, Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
         let mut command = Command::new(program);
         command.current_dir(self.path(folder)).env_clear();
@@ -124,6 +133,11 @@ impl World {
         list(&self.path(folder), "", &mut lines);
         lines.sort();
         lines.concat()
+    }
+
+    /// Makes a folder, and those above it when they are not there.
+    pub fn folder(&self, folder: &str) {
+        fs::create_dir_all(self.path(folder)).unwrap_or_else(|error| panic!("{folder}: {error}"));
     }
 
     /// Writes a file with these bytes, and the folders above it when they are not there.
@@ -217,6 +231,11 @@ impl Said {
     /// Standard output as text. Bytes that are no text are read from the field `stdout`.
     pub fn out(&self) -> &str {
         str::from_utf8(&self.stdout).expect("standard output is not UTF-8: read the field stdout")
+    }
+
+    /// Standard output, when it is one JSON value and nothing else.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.stdout).unwrap_or_else(|error| panic!("{error}: {self:?}"))
     }
 
     /// Standard error as text.
@@ -445,9 +464,24 @@ fn move_to(from: &Path, to: &Path) {
     fs::rename(from, to).unwrap_or_else(|error| panic!("{}: {error}", from.display()));
 }
 
+/// The evid that this build made; or one that does not understand a word, and else is the same.
+fn program(made: &Path, without: &str) -> PathBuf {
+    if without.is_empty() {
+        return PathBuf::from(EVID);
+    }
+    let program = made.join("bin/evid");
+    let refuse = "echo \"$word is not understood\" >&2; exit 2";
+    let look = format!("case \"$word\" in --) break;; {without}|{without}=*) {refuse};; esac");
+    let script = format!("#!/bin/sh\nfor word; do {look}; done\nexec '{EVID}' \"$@\"\n");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, Permissions::from_mode(0o700)).unwrap();
+    program
+}
+
 /// Removes the folder of a world with all that is in it, also what a test has locked with
 /// permissions.
-fn remove(made: &Path) {
+pub fn remove(made: &Path) {
     if made.symlink_metadata().is_ok() {
         unlock(made);
         fs::remove_dir_all(made).unwrap_or_else(|error| panic!("{}: {error}", made.display()));

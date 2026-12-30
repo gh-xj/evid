@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 const THE_WRITER: &str = "src/bytes/disk.rs";
 
 /// How a call that changes a disk is written, or the way to one is opened.
-const CHANGES: [&str; 16] = [
+const CHANGES: [&str; 17] = [
     "OpenOptions",
     "File::create",
     "fs::write",
@@ -32,12 +32,13 @@ const CHANGES: [&str; 16] = [
     "set_len",
     "set_times",
     "set_modified",
-    "rustix",
+    "rustix::fs",
+    "rustix::io",
 ];
 
 /// What not even the writer does: remove a folder, open a file that may be there for
 /// writing, cut one short, add to one, copy over one, or change what may be done with one.
-const NEVER: [&str; 11] = [
+const NEVER: [&str; 10] = [
     "remove_dir",
     "File::create",
     "fs::write",
@@ -48,8 +49,11 @@ const NEVER: [&str; 11] = [
     "set_len",
     "set_permissions",
     "set_times",
-    "set_modified",
 ];
+
+/// How the way to a network is opened. evid fetches nothing and tells nobody anything.
+const NET: [&str; 6] =
+    ["std::net", "TcpStream", "UdpSocket", "UnixStream", "UnixListener", "rustix::net"];
 
 /// The places in a source where a word stands as a name of its own, not as the end of a
 /// longer one (`is_symlink(` does not name `symlink(`), each with the number of its line.
@@ -122,10 +126,34 @@ fn the_writer_removes_no_folder_and_changes_no_file_that_is_there() {
     assert_eq!(opened.len(), 1, "{THE_WRITER} opens a file for writing in lines {opened:?}");
     // One line removes, and one moves in a way that could replace: the second step of the
     // two on a disk that has no better, after the look.
-    for (word, what) in [("remove_file", "removes a file"), ("fs::rename(", "moves and replaces")] {
+    for (word, what) in [
+        ("remove_file", "removes a file"),
+        ("fs::rename(", "moves and replaces"),
+        // Only the file into which the shell sent an output, never one of a store.
+        ("set_modified", "dates a file"),
+    ] {
         let lines = named(writer, word);
         assert_eq!(lines.len(), 1, "{THE_WRITER} {what} in lines {lines:?}, one is the ceiling");
     }
+}
+
+#[test]
+fn no_file_opens_a_connection_and_two_run_a_command() {
+    let mut runs = Vec::new();
+    for (file, source) in sources() {
+        for word in NET {
+            let lines = named(&source, word);
+            assert!(
+                lines.is_empty(),
+                "{file} names `{word}` in line {lines:?}: evid fetches nothing"
+            );
+        }
+        if !named(&source, "Command::new").is_empty() {
+            runs.push(file);
+        }
+    }
+    // What stands behind `--`; and the program of the system that gives the text of a PDF.
+    assert_eq!(runs, ["src/command.rs", "src/text.rs"], "nothing else is run");
 }
 
 /// The reader of source itself: it must see a call where one is, or the rule guards nothing.

@@ -113,26 +113,39 @@ pub fn is_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_digit())
 }
 
-/// The questions that docs/not-done.md answers. Its line for a question is
-/// `- E-017: why not. Route: the way that remains.`; lines of other kinds are passed over.
-pub fn not_done(page: &str) -> Result<Vec<String>, String> {
-    let mut ids = Vec::new();
+/// The questions that docs/not-done.md speaks of.
+#[derive(Debug, Default, PartialEq)]
+pub struct NotDone {
+    /// Its line is the answer.
+    pub whole: Vec<String>,
+    /// Its line says which part of the sentence no test holds; the rest needs a test.
+    pub part: Vec<String>,
+}
+
+/// Reads docs/not-done.md. Its line for a question is `- E-017: why not. Route: the way that
+/// remains.`, or `- E-017, in part: ...`; lines of other kinds are passed over.
+pub fn not_done(page: &str) -> Result<NotDone, String> {
+    let mut found = NotDone::default();
     for (number, line) in page.lines().enumerate() {
         let Some(rest) = line.strip_prefix("- E-") else { continue };
         let form = "write `- E-017: why not. Route: the way that remains.`";
         let form = format!("docs/not-done.md line {}: {form}", number + 1);
         let (number, rest) = rest.split_once(": ").ok_or(&form)?;
         let (why, route) = rest.split_once(" Route: ").ok_or(&form)?;
+        let (number, ids) = match number.strip_suffix(", in part") {
+            Some(number) => (number, &mut found.part),
+            None => (number, &mut found.whole),
+        };
         if !is_number(number) || why.trim().is_empty() || route.trim().is_empty() {
             return Err(form);
         }
+        ids.push(format!("E-{number}"));
         let id = format!("E-{number}");
-        if ids.contains(&id) {
+        if found.whole.iter().chain(&found.part).filter(|known| **known == id).count() > 1 {
             return Err(format!("docs/not-done.md has two lines for {id}"));
         }
-        ids.push(id);
     }
-    Ok(ids)
+    Ok(found)
 }
 
 /// An invented question as a line of the list.
@@ -228,19 +241,23 @@ fn a_line_of_not_done_names_its_question_the_reason_and_the_way_that_remains() {
         "\n",
         "- E-002: evid fetches nothing. Route: `curl`, then the file.\n",
         "- another kind\n",
+        "- E-003, in part: not the second half. Route: by hand.\n",
     );
-    assert_eq!(not_done(page), Ok(vec!["E-002".to_owned()]));
+    let found = NotDone { whole: vec!["E-002".to_owned()], part: vec!["E-003".to_owned()] };
+    assert_eq!(not_done(page), Ok(found));
     let form = "docs/not-done.md line 1: write `- E-017: why not. Route: the way that remains.`";
     for wrong in [
         "- E-002: no way\n",
         "- E-002: Route: a way\n",
         "- E-002: why. Route: \n",
         "- E-2x: why. Route: a way\n",
+        "- E-002, partly: why. Route: a way\n",
     ] {
         assert_eq!(not_done(wrong), Err(form.to_owned()), "{wrong}");
     }
+    let twice = "- E-002, in part: why. Route: a way\n";
     assert_eq!(
-        not_done(&format!("{page}{page}")),
+        not_done(&format!("{page}{twice}")),
         Err("docs/not-done.md has two lines for E-002".to_owned())
     );
 }

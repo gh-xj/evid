@@ -1,0 +1,402 @@
+//! It works without the program. `reader.py` was written from docs/format.md alone, by a model
+//! that had seen nothing else of evid, and was mended since only where the page became clearer:
+//! of 40 histories it read 36 as evid does; a second model, with the page as it became by that,
+//! 238 of 240, and the page settles these two now. Here both read the same stores: some hundred
+//! histories thrown together by chance, written by a third hand (the few lines below), with
+//! two computers, clocks that were set back, mistakes and mistakes about mistakes, files that
+//! were moved, renamed, damaged or lost. What the page settles, both have to say alike.
+#![cfg(test)]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use common::{End, World, run};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const DAY: u64 = 86_400;
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Numbers by chance, the same each time for the same seed.
+struct Chance(u64);
+
+impl Chance {
+    fn below(&mut self, end: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % end
+    }
+
+    fn one<'t, T>(&mut self, all: &'t [T]) -> &'t T {
+        all.get(self.below(all.len() as u64) as usize).unwrap()
+    }
+
+    fn is_one_in(&mut self, end: u64) -> bool {
+        self.below(end) == 0
+    }
+}
+
+/// A line of notes as the page says that one is written.
+fn line(keys: &[(&str, Value)]) -> (String, String) {
+    let parts: Vec<String> = keys.iter().map(|(key, value)| format!("\"{key}\":{value}")).collect();
+    let rest = format!("{}}}", parts.join(","));
+    let id: String = hash(rest.as_bytes()).chars().take(16).collect();
+    (format!("{{\"id\":\"{id}\",{rest}"), id)
+}
+
+/// So many seconds after 1970 as a time in UTC, by the days of the calendar.
+fn time(seconds: u64) -> String {
+    let (mut day, clock) = (seconds / DAY, seconds % DAY);
+    let mut year = 1970;
+    let is_leap =
+        |year: u64| year.is_multiple_of(4) && !year.is_multiple_of(100) || year.is_multiple_of(400);
+    while day >= 365 + u64::from(is_leap(year)) {
+        day -= 365 + u64::from(is_leap(year));
+        year += 1;
+    }
+    let february = 28 + u64::from(is_leap(year));
+    let mut month = 1;
+    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if day < length {
+            break;
+        }
+        (day, month) = (day - length, month + 1);
+    }
+    let (hour, minute, second) = (clock / 3600, clock / 60 % 60, clock % 60);
+    format!("{year}-{month:02}-{:02}T{hour:02}:{minute:02}:{second:02}", day + 1)
+}
+
+/// The digits that evid gives this computer.
+fn own_digits(world: &World) -> String {
+    world.write("tmp/a.txt", b"a\n");
+    assert_eq!(run(world.sh("tmp", "mkdir .evid; evid add a.txt")).end, End::Exit(0));
+    let names = world.listing("tmp/.evid/.notes");
+    names.lines().find_map(|name| name.strip_suffix(".jsonl")?.rsplit('-').next()).unwrap().into()
+}
+
+type Keys = Vec<(&'static str, Value)>;
+
+/// A store that comes to be by chance.
+struct Writer<'w> {
+    world: &'w World,
+    /// The digits of this computer.
+    own: &'w str,
+    chance: Chance,
+    now: u64,
+    /// What a line may call a mistake: a path, and the id of a line on it.
+    known: Vec<(String, String)>,
+    /// The originals that were noted, each with its content.
+    files: Vec<(String, &'static str)>,
+}
+
+impl Writer<'_> {
+    /// Notes by chance, then files, then a text that cites what is there and what is not.
+    fn write(&mut self) {
+        for _ in 0..3 + self.chance.below(12) {
+            let ages = [0, 60, 60, DAY / 2, 2 * DAY, 2 * DAY + 60, 5 * DAY, 40 * DAY];
+            let at = self.now - self.chance.one(&ages) - self.chance.below(3);
+            let at = if self.chance.is_one_in(20) { self.now + 3 * DAY } else { at };
+            let at = format!("{}.250+00:00", time(at));
+            let is_wrong = self.chance.is_one_in(4) && !self.known.is_empty();
+            let (place, file, keys) = if is_wrong { self.wrong(&at) } else { self.came(&at) };
+            let (text, id) = line(&keys);
+            self.known.extend((!file.is_empty()).then(|| (file, id.clone())));
+            self.known.extend(self.chance.is_one_in(2).then(|| (format!("{place}/none"), id)));
+            self.note(&place, &text);
+        }
+        for who in ["ben@tower-0bad", &format!("ana@lap-{}", self.own)] {
+            for folder in ["a", "c", ".notes"] {
+                self.befall(&format!("work/.evid/{folder}/notes.{who}"));
+            }
+        }
+        self.originals_and_a_text();
+    }
+
+    /// Some notes files are doubled in themselves, or put together again in another order; or
+    /// a sync service makes a second one of them, and each has what the other lacks.
+    fn befall(&mut self, path: &str) {
+        let file = format!("{path}.jsonl");
+        let Ok(text) = fs::read_to_string(self.world.path(&file)) else { return };
+        let mut lines: Vec<&str> = text.lines().collect();
+        let half = lines.split_off(self.chance.below(lines.len() as u64 + 1) as usize);
+        let write = |file: &str, parts: &[&Vec<&str>]| {
+            let lines = parts.iter().flat_map(|part| part.iter()).map(|line| format!("{line}\n"));
+            self.world.write(file, lines.collect::<String>().as_bytes());
+        };
+        match self.chance.below(12) {
+            0 => write(&file, &[&lines, &half, &lines, &half]),
+            1 => write(&file, &[&half, &lines]),
+            2 => {
+                write(&file, &[&lines]);
+                write(&format!("{path} (ana's conflicted copy 2031-05-03).jsonl"), &[&half]);
+            }
+            _ => {}
+        }
+    }
+
+    fn wrong(&mut self, at: &str) -> (String, String, Keys) {
+        let (file, id) = self.chance.one(&self.known).clone();
+        let place = file.split('/').next().unwrap().to_owned();
+        let about = match self.chance.below(5) {
+            0 => ("file", json!(format!("{place}/"))),
+            1 | 2 => ("file", json!(file)),
+            _ => ("line", json!(id)),
+        };
+        let why = ("why", json!("by chance"));
+        (place, String::new(), vec![("kind", json!("wrong")), ("at", json!(at)), about, why])
+    }
+
+    fn came(&mut self, at: &str) -> (String, String, Keys) {
+        let place = *self.chance.one(&["a", "a/b", "c"]);
+        let name = *self.chance.one(&["x.txt", "y.html", ""]);
+        let contents = [
+            "one\n",
+            "two and\nthree\n",
+            "<p>four</p>\n",
+            "五六，\n七 v2 八\n10.5\n",
+            "",
+            "of \"8\" in C:\\one\n",
+        ];
+        let content = *self.chance.one(&contents);
+        let is_failed = self.chance.is_one_in(8);
+        let (stem, ext) = name.split_once('.').unwrap_or((name, ""));
+        let mark = if is_failed { "EXIT1" } else { "" };
+        let dash = if stem.is_empty() || mark.is_empty() { "" } else { "-" };
+        let digits: String = hash(content.as_bytes()).chars().take(16).collect();
+        let file = [format!("{stem}{dash}{mark}"), digits, ext.to_owned()];
+        let file: Vec<String> = file.into_iter().filter(|part| !part.is_empty()).collect();
+        let file = format!("{place}/{}", file.join("."));
+        // One line in some is of a kind that nobody knows, or has a key like that.
+        let kind = if self.chance.is_one_in(25) { "seen" } else { "came" };
+        let mut keys = vec![("kind", json!(kind)), ("at", json!(at)), ("file", json!(file))];
+        keys.push(("sha256", json!(hash(content.as_bytes()))));
+        keys.push(("size", json!(content.len())));
+        keys.extend((!name.is_empty()).then(|| ("name", json!(name))));
+        let dated = time(self.now - 50 * DAY - self.chance.below(2));
+        let dated = ("dated", json!(format!("{dated}+00:00")));
+        keys.extend(self.chance.is_one_in(2).then_some(dated));
+        keys.extend(is_failed.then(|| ("exit", json!(1))));
+        // A day, a day with a minute, or with a second.
+        let when = time(self.now - self.chance.below(4) * DAY);
+        let when: String = when.chars().take(*self.chance.one(&[10, 16, 19])).collect();
+        keys.extend((!self.chance.is_one_in(3)).then(|| ("when", json!(when))));
+        keys.extend(self.chance.is_one_in(25).then(|| ("mood", json!("good"))));
+        self.files.push((file.clone(), content));
+        (place.to_owned(), file, keys)
+    }
+
+    /// Writes a line down twice, as evid does; or one of the two is damaged or missing.
+    fn note(&mut self, place: &str, text: &str) {
+        let is_other = self.chance.is_one_in(3);
+        let who = if is_other { "ben@tower-0bad" } else { &format!("ana@lap-{}", self.own) };
+        let skipped = self.chance.below(12);
+        for (number, folder) in [place.split('/').next().unwrap(), ".notes"].iter().enumerate() {
+            let damaged = text.replacen("+00:00", "+01:00", 1);
+            let text = if self.chance.is_one_in(15) { &damaged } else { text };
+            let path = format!("work/.evid/{folder}/notes.{who}.jsonl");
+            let before = fs::read_to_string(self.world.path(&path)).unwrap_or_default();
+            if skipped != number as u64 {
+                self.world.write(&path, format!("{before}{text}\n").as_bytes());
+            }
+        }
+    }
+
+    fn originals_and_a_text(&mut self) {
+        let mut cites = String::new();
+        for (file, content) in self.files.clone() {
+            let (folder, name) = file.rsplit_once('/').unwrap();
+            let digits = name.split('.').find(|part| part.len() == 16).unwrap();
+            let (path, bytes) = match self.chance.below(12) {
+                0 | 1 => continue,
+                2 => (format!("{}/{name}", self.chance.one(&["a", "a/b", "c"])), content),
+                3 => (format!("{folder}/renamed"), content),
+                4 => (file.clone(), "damaged"),
+                _ => (file.clone(), content),
+            };
+            let words = [
+                " \"one\"",
+                "` (\n\"two and three\"",
+                " “four”",
+                "#2",
+                "#1-2 \"three\"",
+                "",
+                "`)\n> \"五六， 七v2\"",
+                " 「v2八」",
+                " \"10\"",
+                " \"of \\\"8\\\" in C:\\one\"",
+                " \"C:one\"",
+                "\n\n\"one\"",
+                " \" \"",
+                " “two and\n“three””",
+                "\r\n> \"two and\r\n> three\"",
+                " \"two and\r\n\r\nthree\"",
+                r#" \"two and three\""#,
+                r#" \"two \\\"and\\\" three\""#,
+                r#" \"two \u0061nd three\""#,
+                r#" \"two" and three\""#,
+            ];
+            let words = *self.chance.one(&words);
+            let mark = *self.chance.one(&["", "", "\"", "_"]);
+            let lead = *self.chance.one(&["", "", "", "> ", "+"]);
+            let given = [&file, digits, &file.replace("x.", "z."), &format!("c/{digits}")];
+            let given = self.chance.one(&given);
+            cites.push_str(&format!("{lead}{mark}.evid/{given}{mark}{words}\n"));
+            let path = format!("work/.evid/{path}");
+            if fs::metadata(self.world.path(&path)).is_err() {
+                self.world.write(&path, bytes.as_bytes());
+            }
+        }
+        cites.push_str(".evid/a/0123456789abcdef.txt\n");
+        self.world.write("work/text.md", cites.as_bytes());
+    }
+}
+
+/// What the two readers say of one store, and where they differ.
+struct Compared<'w> {
+    world: &'w World,
+    reader: Value,
+    differ: Vec<String>,
+}
+
+fn things(answer: &Value) -> Vec<Value> {
+    answer["things"].as_array().unwrap().clone()
+}
+
+impl Compared<'_> {
+    fn same(&mut self, what: &str, reader: impl Into<Value>, evid: impl Into<Value>) {
+        let (reader, evid) = (reader.into(), evid.into());
+        if reader != evid {
+            self.differ.push(format!("{what}\n    reader {reader}\n    evid   {evid}"));
+        }
+    }
+
+    fn evid(&self, words: &[&str]) -> Value {
+        let said = run(self.world.evid("work", words.iter().chain(&["--json"])));
+        assert_eq!(said.err(), "", "{words:?}: {said:?}");
+        said.json()
+    }
+
+    /// The digits of the original at this path, by its name or by its bytes: of several with
+    /// the same digits any may be the one that is meant.
+    fn digits(&self, path: &Value) -> String {
+        let path = path.as_str().unwrap_or_default().trim_start_matches(".evid/");
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let of_bytes = || {
+            let bytes = fs::read(self.world.path("work/.evid").join(path)).unwrap_or_default();
+            hash(&bytes).chars().take(16).collect()
+        };
+        name.split('.').find(|part| part.len() == 16).map_or_else(of_bytes, str::to_owned)
+    }
+
+    fn files(&mut self) {
+        let check = self.evid(&["check"]);
+        let lying = |word: &str, key: &str| -> Vec<String> {
+            let rows = things(&check).into_iter().filter(|row| row["bytes"] == word);
+            let rows = rows.filter(|row| row.get("twin") != Some(&json!(true)));
+            let path = |row: Value| Some(row[key].as_str()?.rsplit("/.evid/").next()?.to_owned());
+            let mut paths: Vec<String> = rows.filter_map(path).collect();
+            paths.sort();
+            paths
+        };
+        let originals = self.reader["originals"].as_object().unwrap().clone();
+        let damaged = originals.into_iter().filter(|(_, is)| is == "damaged");
+        self.same(
+            "damaged",
+            damaged.map(|(path, _)| path).collect::<Vec<_>>(),
+            lying("damaged", "file"),
+        );
+        self.same("others", self.reader["others"].clone(), lying("not evid's", "file"));
+        self.same("lines", self.reader["damaged_lines"].clone(), lying("damaged", "line"));
+        for (path, how) in self.reader["gone"].as_object().unwrap().clone() {
+            let row = things(&self.evid(&["check", &format!(".evid/{path}")])).remove(0);
+            let how = how.as_str().unwrap().split(" to ").next().unwrap();
+            self.same(&format!("gone {path}"), how, row["bytes"].clone());
+        }
+    }
+
+    fn versions(&mut self) {
+        let all = self.reader["versions"].as_object().unwrap().clone();
+        for (name, versions) in &all {
+            let led = self.reader["leads"].get(name).and_then(Value::as_str);
+            let versions = led.map_or(versions, |to| &all[to]);
+            let versions = versions.as_array().unwrap().iter().map(|path| self.digits(path));
+            let versions: Vec<String> = versions.collect();
+            // What failed commands printed is listed too, and is no version.
+            let number = |row: &Value| row.get("version").and_then(Value::as_u64);
+            let mut rows = things(&self.evid(&["ls", &format!(".evid/{name}")]));
+            rows.retain(|row| number(row).is_some());
+            rows.sort_by_key(number);
+            let rows: Vec<String> = rows.iter().map(|row| self.digits(&row["cite"])).collect();
+            self.same(&format!("versions of {name}"), versions, rows);
+        }
+    }
+
+    fn citations(&mut self) {
+        let rows = things(&self.evid(&["check", "text.md"]));
+        for cite in self.reader["cites"]["text.md"].as_array().unwrap().clone() {
+            let at = format!("text.md:{}", cite["line"]);
+            let row = rows.iter().find(|row| row["at"] == at.as_str()).unwrap();
+            let means = |cite: &Value| cite.get("means").filter(|means| !means.is_null()).cloned();
+            let means = [&cite, row].map(|cite| means(cite).map(|path| self.digits(&path)));
+            let [reader, evid] = means;
+            self.same(&format!("{at} means"), reader, evid);
+            let holds = match row["words"].as_str().unwrap() {
+                "there" => json!(true),
+                "absent" | "nearly" if !cite["words"].is_null() => json!(false),
+                _ => Value::Null,
+            };
+            self.same(&format!("{at} holds"), cite["holds"].clone(), holds);
+        }
+    }
+}
+
+/// Both read one store. What they say of it differently comes back.
+fn differences(world: &World, own: &str) -> Vec<String> {
+    // Another reader can be put to the same test: `EVID_READER=/path/to/reader.py`.
+    let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reader.py");
+    let script = std::env::var_os("EVID_READER").map_or(ours, PathBuf::from);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let call = format!("'{}' .evid {own} {}+00:00 text.md", script.display(), time(now));
+    let reader = run(world.sh("work", &format!("python3 -I {call}")));
+    assert_eq!(reader.end, End::Exit(0), "{reader:?}");
+    let mut compared = Compared { world, reader: reader.json(), differ: Vec::new() };
+    compared.files();
+    compared.versions();
+    compared.citations();
+    compared.differ
+}
+
+#[test]
+fn the_reader_that_was_made_from_the_page_says_the_same_as_evid() {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    // One store, or some: `EVID_SEED=17` or `EVID_SEED=241-2000`.
+    let seeds = std::env::var("EVID_SEED").unwrap_or("1-240".to_owned());
+    let (from, to) = seeds.split_once('-').unwrap_or((&seeds, &seeds));
+    let seeds: Vec<u64> = (from.parse().unwrap()..=to.parse().unwrap()).collect();
+    // A world is made on the thread of the test.
+    let worlds: Vec<(u64, World)> = seeds.iter().map(|seed| (*seed, World::empty())).collect();
+    let one = |(seed, world): &(u64, World)| {
+        let own = own_digits(world);
+        let chance = Chance(seed * 7919 + 1);
+        let (known, files) = (Vec::new(), Vec::new());
+        Writer { world, own: &own, chance, now, known, files }.write();
+        let differ = differences(world, &own);
+        (!differ.is_empty()).then(|| format!("EVID_SEED={seed}\n  {}", differ.join("\n  ")))
+    };
+    let found: Vec<String> = thread::scope(|scope| {
+        let parts = worlds.chunks(worlds.len().div_ceil(8));
+        let parts: Vec<_> = parts
+            .map(|part| scope.spawn(|| part.iter().filter_map(one).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
+    });
+    assert!(found.is_empty(), "{} of {} stores:\n{}", found.len(), worlds.len(), found.join("\n"));
+}

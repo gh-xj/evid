@@ -1,0 +1,334 @@
+//! What a reader sees of an original: the words of a page, a letter, a table, without what
+//! only a machine reads. One way for all who ask: search, check, cat and the doubts.
+
+mod html;
+pub mod json;
+mod mail;
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::words::squeezed;
+
+/// What stands before each letter of a mailbox, with the lines of the original that it is.
+pub const LETTER: &str = "[lines ";
+/// What ends the line that names a part of a letter which nothing here reads, or not surely.
+pub const UNREAD: &str = ", not read]";
+/// Stands where two parts of a page touch, and nobody can tell whether a reader sees a blank
+/// between them.
+pub const JOINT: char = '\u{1f}';
+/// Stands on both sides of a comma that parts two cells, and not the digits of a number.
+pub const CELL: char = '\u{1e}';
+
+/// How the words are divided, and whether a citation can name one part of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Units {
+    /// Lines, the same as those of the original.
+    Lines,
+    /// The same, those of a table whose cells are parted by commas.
+    Cells,
+    /// The same, but each is JSON, and may hide its words behind escapes.
+    Messages,
+    /// Letters. Where there are several, `LETTER` stands before each.
+    Letters,
+    /// Lines that the original does not have.
+    Paragraphs,
+}
+
+/// The words of an original.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    pub words: String,
+    pub units: Units,
+    /// They were worked out, and are worth keeping as a view.
+    pub is_made: bool,
+    /// Why what is not found in them may be there all the same. Empty: it may not.
+    pub doubt: &'static str,
+}
+
+impl Text {
+    /// Its words, with `CELL` where cells of numbers touch.
+    pub fn marked(&self) -> String {
+        if self.units.has_cells() { cells(&self.words) } else { self.words.clone() }
+    }
+}
+
+impl Units {
+    /// Whether a comma between two digits may part two cells: so it is in a table, and in the
+    /// lists of JSON. There one within a number stands between quotation marks.
+    pub fn has_cells(self) -> bool {
+        matches!(self, Units::Cells | Units::Messages)
+    }
+}
+
+/// Why there are no words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoWords {
+    /// It is a picture, a film, or something else that nothing here reads as text.
+    Mute,
+    /// It should have some, and gave none, for this reason.
+    Unread(String),
+}
+
+impl NoWords {
+    pub fn why(&self) -> &str {
+        match self {
+            NoWords::Mute => "nothing here reads such a thing as text",
+            NoWords::Unread(why) => why,
+        }
+    }
+}
+
+/// What kind of thing hides its words, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hides {
+    Html,
+    Mail,
+    Json,
+    /// Another program knows how to read it.
+    For(&'static str, &'static [&'static str]),
+}
+
+const GUESSED: &str = "it is not UTF-8 and does not say what it is, so it was read by a guess";
+
+const PDF: Hides = Hides::For("pdftotext", &["-q", "-enc", "UTF-8", "FILE", "-"]);
+const OFFICE: Hides = Hides::For("textutil", &["-convert", "txt", "-stdout", "FILE"]);
+/// The first one reads the columns of a page one after the other. As they lie there, the cells
+/// of a table are beside each other: such lines stand behind this one once more.
+const LAID_OUT: &[&str] = &["-q", "-layout", "-enc", "UTF-8", "FILE", "-"];
+const ROWS: &str = "[the rows as they lie on the page]";
+
+/// The words of these bytes, or of some of their lines. `path` is where they lie, for a
+/// program that has to open them, and `ext` how their name ends.
+pub fn of(
+    path: &Path,
+    ext: &str,
+    bytes: &[u8],
+    lines: Option<(usize, usize)>,
+) -> Result<Text, NoWords> {
+    let made = |words, units| Text { words, units, is_made: true, doubt: "" };
+    let mut hides = hides(ext, bytes);
+    let some = match lines {
+        None => bytes,
+        Some(_) if matches!(hides, Some(Hides::For(..))) || is_wide(bytes) => {
+            return Err(NoWords::Unread("it has no lines that could be named".to_owned()));
+        }
+        // What stands before some lines of a page tells how to read them.
+        Some(_) if hides == Some(Hides::Html) => bytes,
+        Some(lines) => some_lines(bytes, lines).0,
+    };
+    // Lines out of the middle of a letter have no head that could be read.
+    hides = hides.filter(|hides| *hides != Hides::Mail || lines.is_none() || is_letter(some));
+    match hides {
+        Some(Hides::For(program, words)) => {
+            let mut words = asked(program, words, path)?;
+            if hides == Some(PDF) {
+                words.push_str(&rows(&asked(program, LAID_OUT, path)?));
+            }
+            return Ok(made(words, Units::Paragraphs));
+        }
+        Some(Hides::Mail) => return Ok(made(mail::text(some), Units::Letters)),
+        Some(Hides::Html | Hides::Json) | None => {}
+    }
+    let (text, doubt) = match decode(some, "") {
+        Some(text) => (text, ""),
+        None if is_mute(some) => return Err(NoWords::Mute),
+        None => (guess(bytes).decode(some).0.into_owned(), GUESSED),
+    };
+    let text = match hides {
+        Some(Hides::Html) => made(page(&text, lines), Units::Paragraphs),
+        Some(Hides::Json) => {
+            let is_made = text.contains('\\');
+            Text { is_made, ..made(json::text(&text), Units::Messages) }
+        }
+        _ if is_wide(bytes) => made(text, Units::Paragraphs),
+        _ => Text { is_made: false, ..made(text, plain(ext, bytes)) },
+    };
+    Ok(Text { is_made: text.is_made && doubt.is_empty(), doubt, ..text })
+}
+
+/// The lines in which something stands apart, as the cells of a table do.
+fn rows(laid_out: &str) -> String {
+    let lines = laid_out.lines().map(|line| line.trim_matches([' ', '\u{c}']));
+    let rows: Vec<String> = lines.filter(|line| line.contains("  ")).map(squeezed).collect();
+    if rows.is_empty() { String::new() } else { format!("\n{ROWS}\n{}\n", rows.join("\n")) }
+}
+
+/// Lines, or those of a table: by its name, and if its first line has more commas than other
+/// signs that part cells.
+fn plain(ext: &str, bytes: &[u8]) -> Units {
+    let line = bytes.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    let count = |sign: u8| line.iter().filter(|byte| **byte == sign).count();
+    let is_table = ext.eq_ignore_ascii_case("csv") && count(b',') > count(b';').max(count(b'\t'));
+    if is_table { Units::Cells } else { Units::Lines }
+}
+
+/// Marks each comma that stands between two digits and parts two cells: it does so where it is
+/// not within quotation marks, of which each line begins anew.
+pub fn cells(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut from, mut is_within) = (0, false);
+    let bytes = text.as_bytes();
+    let is_digit =
+        |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(u8::is_ascii_digit);
+    for at in memchr::memchr3_iter(b',', b'"', b'\n', bytes) {
+        match bytes.get(at) {
+            Some(b'"') => is_within = !is_within,
+            Some(b'\n') => is_within = false,
+            _ if is_within || !is_digit(at.checked_sub(1)) || !is_digit(Some(at + 1)) => {}
+            _ => {
+                out.push_str(text.get(from..at).unwrap_or_default());
+                out.extend([CELL, ',', CELL]);
+                from = at + 1;
+            }
+        }
+    }
+    out + text.get(from..).unwrap_or_default()
+}
+
+/// What a reader sees of a page, or of some of its lines: what stands before these may hide
+/// them, as `<!--` does.
+fn page(text: &str, lines: Option<(usize, usize)>) -> String {
+    let Some((from, to)) = lines else { return html::text(text) };
+    let until = |line: usize| {
+        let some = if line == 0 { &[] } else { some_lines(text.as_bytes(), (1, line)).0 };
+        html::text(&String::from_utf8_lossy(some))
+    };
+    let (before, all) = (until(from.saturating_sub(1)), until(to));
+    let both = before.trim_end().char_indices().zip(all.chars());
+    let same = both.take_while(|((_, a), b)| a == b).last();
+    let own = same.map_or(0, |((at, last), _)| at + last.len_utf8());
+    all.get(own..).unwrap_or_default().trim_start().to_owned()
+}
+
+/// The encoding of a text that tells none: that of China, where what is not ASCII stands in
+/// pairs; else the one that browsers take.
+fn guess(bytes: &[u8]) -> &'static encoding_rs::Encoding {
+    let runs = bytes.split(u8::is_ascii).filter(|run| !run.is_empty());
+    let (pairs, others): (Vec<&[u8]>, Vec<&[u8]>) = runs.partition(|run| run.len() % 2 == 0);
+    let is_broken = encoding_rs::GB18030.decode_without_bom_handling(bytes).1;
+    let is_chinese = !is_broken && pairs.len() > others.len();
+    if is_chinese { encoding_rs::GB18030 } else { encoding_rs::WINDOWS_1252 }
+}
+
+/// Some lines of a file, and how many it has.
+pub fn some_lines(bytes: &[u8], (from, to): (usize, usize)) -> (&[u8], usize) {
+    let mut ends: Vec<usize> = memchr::memchr_iter(b'\n', bytes).map(|at| at + 1).collect();
+    ends.extend((ends.last() != Some(&bytes.len()) && !bytes.is_empty()).then_some(bytes.len()));
+    let start =
+        if from == 1 { Some(0) } else { from.checked_sub(2).and_then(|n| ends.get(n).copied()) };
+    let end = ends.get(to.min(ends.len()).saturating_sub(1)).copied().unwrap_or_default();
+    (start.and_then(|start| bytes.get(start..end)).unwrap_or_default(), ends.len())
+}
+
+/// Whether a letter of a mailbox begins there.
+fn is_letter(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"From ")
+}
+
+/// How the words of a thing are divided, as far as its name and its beginning tell; and
+/// whether they stand in its bytes as they are.
+pub fn units(ext: &str, head: &[u8]) -> Result<(Units, bool), NoWords> {
+    match hides(ext, head) {
+        Some(Hides::Mail) => Ok((Units::Letters, false)),
+        Some(Hides::Json) => Ok((Units::Messages, false)),
+        Some(Hides::Html | Hides::For(..)) => Ok((Units::Paragraphs, false)),
+        None if is_wide(head) => Ok((Units::Paragraphs, false)),
+        None if is_mute(head) => Err(NoWords::Mute),
+        None => Ok((plain(ext, head), is_utf8(head))),
+    }
+}
+
+/// Whether bytes are UTF-8. The last letter may be cut.
+fn is_utf8(bytes: &[u8]) -> bool {
+    str::from_utf8(bytes).map_or_else(|at| at.error_len().is_none(), |_| true)
+}
+
+/// Whether bytes are no text: zeros are among them, and more than a few, or in what is not
+/// UTF-8. A log can have some.
+fn is_mute(bytes: &[u8]) -> bool {
+    let zeros = memchr::memchr_iter(0, bytes).count();
+    zeros > 0 && (zeros * 4 >= bytes.len() || !is_utf8(bytes))
+}
+
+/// Whether two bytes are one letter in it.
+fn is_wide(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")
+}
+
+fn hides(ext: &str, bytes: &[u8]) -> Option<Hides> {
+    let head = bytes.get(..bytes.len().min(1024)).unwrap_or_default();
+    let head = String::from_utf8_lossy(head).to_ascii_lowercase();
+    let head = head.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    match ext.to_ascii_lowercase().as_str() {
+        _ if head.starts_with("%pdf-") => Some(PDF),
+        _ if head.starts_with("{\\rtf") => Some(OFFICE),
+        _ if is_letter(bytes) && mail::begins(bytes) => Some(Hides::Mail),
+        "doc" | "docx" | "odt" => Some(OFFICE),
+        "eml" | "mbox" => Some(Hides::Mail),
+        "html" | "htm" | "xhtml" => Some(Hides::Html),
+        _ if head.starts_with("<!doctype html") || head.starts_with("<html") => Some(Hides::Html),
+        "json" | "jsonl" | "ndjson" | "har" => Some(Hides::Json),
+        _ if is_json(head) => Some(Hides::Json),
+        _ => None,
+    }
+}
+
+/// Whether a text begins as JSON does: a list or a table, and in it no bare word.
+fn is_json(head: &str) -> bool {
+    let next = |sign| head.strip_prefix(sign).and_then(|rest| rest.trim_start().chars().next());
+    matches!(next('{'), Some('"' | '}')) || matches!(next('['), Some('{' | '[' | '"' | ']'))
+}
+
+/// Turns bytes into text: by their mark at the beginning, as UTF-8, or by the name of their
+/// encoding, which a page or a letter tells. `None`: no text.
+fn decode(bytes: &[u8], charset: &str) -> Option<String> {
+    if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(bytes) {
+        return Some(encoding.decode(bytes).0.into_owned());
+    }
+    if is_mute(bytes) {
+        return None;
+    }
+    let told = if charset.is_empty() { html::charset(bytes) } else { charset.to_owned() };
+    let encoding = encoding_rs::Encoding::for_label(told.as_bytes());
+    // This one writes Japanese in the signs of ASCII: only its name tells.
+    let is_hidden = encoding == Some(encoding_rs::ISO_2022_JP) && bytes.is_ascii();
+    match str::from_utf8(bytes) {
+        Ok(text) if !is_hidden => Some(text.to_owned()),
+        Ok(_) | Err(_) => Some(encoding?.decode(bytes).0.into_owned()),
+    }
+}
+
+/// What somebody wrote, as far as it can be read: by the mark at its beginning, or as UTF-8;
+/// `\u5e74` as the letter that it stands for, as many a program writes it. `None`: with a zero
+/// in it, it is no text.
+pub fn written(bytes: &[u8]) -> Option<String> {
+    let text = match encoding_rs::Encoding::for_bom(bytes) {
+        Some((encoding, _)) => encoding.decode(bytes).0.into_owned(),
+        None if bytes.contains(&0) => return None,
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    Some(if text.contains("\\u") { json::letters(&text) } else { text })
+}
+
+fn asked(program: &str, words: &[&str], path: &Path) -> Result<String, NoWords> {
+    let mut command = Command::new(program);
+    for word in words {
+        if *word == "FILE" {
+            command.arg(path)
+        } else {
+            command.arg(word)
+        };
+    }
+    let unread = |why: String| Err(NoWords::Unread(why));
+    match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        Ok(said) if !said.status.success() => {
+            unread(format!("{program} could not read it (a password?)"))
+        }
+        Ok(said) if said.stdout.trim_ascii().is_empty() => {
+            unread(format!("{program} found no text in it (a scan?)"))
+        }
+        Ok(said) => Ok(String::from_utf8_lossy(&said.stdout).into_owned()),
+        Err(_) => unread(format!("it takes {program}, which is not on this computer")),
+    }
+}

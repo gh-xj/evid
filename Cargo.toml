@@ -1,6 +1,6 @@
 [package]
 name = "evid"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 # The Rust that evid is built and tested with. It is true because CI installs exactly this
 # one. An older one may do as well: nobody has tried.
@@ -13,14 +13,21 @@ publish = false
 
 # tests/ceilings.rs holds the ceiling on how many there may be. So far all are for src/bytes.
 [dependencies]
+encoding_rs = ">=0.8.35, <0.8.36"
 # SHA-256, the hash that says which bytes. From RustCrypto; it uses the processor's own
 # instructions for it where there are any.
 sha2 = { version = "0.11", default-features = false }
 # The system calls that std leaves out: a rename that cannot replace what is there, and an open
 # that follows no link. Its wrappers are safe, so evid itself needs no unsafe code.
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "std", "system", "process"] }
 # The Unicode forms of a name, to see that two names differ in nothing else. std has no tables.
 unicode-normalization = { version = "0.1", default-features = false }
+# JSON: the lines of the notes, and the answer for programs.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# Days, times and zones.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Finding bytes in bytes, fast. serde_json brings it anyway.
+memchr = "2"
 
 # Every lint below is at "forbid": no attribute in the code can switch it off. The numbers
 # they work with, and what tests may do, are in clippy.toml.
@@ -72,9 +79,9 @@ disallowed_methods = "forbid"
 [profile.dev]
 panic = "abort"
 
-# Left unoptimised, SHA-256 hashes 100 MB in a second and optimised 3 GB (measured). The tests
-# hash a stream of four gigabytes, and nobody steps through this crate with a debugger.
-[profile.dev.package.sha2]
+# What others wrote is optimised for the tests too: nobody steps through it with a debugger, and
+# SHA-256 hashes 3 GB in a second instead of 100 MB (measured). The tests hash four of them.
+[profile.dev.package."*"]
 opt-level = 3
 
 [profile.release]

@@ -1,6 +1,7 @@
 //! Writers that are killed (SIGKILL) at moments counted out over the whole of a write. After
 //! that, every final name holds the whole of what its writer wrote, and every other name is
-//! a temporary one that `leftovers` lists.
+//! a temporary one. And writers that add lines at the end of a file, killed the same way:
+//! only whole lines are left, but for at most one torn piece for each kill.
 //!
 //! A kill is not a power cut: what a killed process wrote, the system still has. What a
 //! power cut leaves is tried on the disk in memory, in src/bytes/write.rs.
@@ -11,10 +12,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use evid::bytes::{is_temporary, leftovers};
+use evid::bytes::{append_all, is_temporary};
 
-use super::writer::{self, SECOND, Task};
-use super::{SIZE, Scratch, alone, content, is_whole, names_in};
+use super::writer::{self, Task};
+use super::{SIZE, Scratch, alone, content, is_whole, line, lines_in, names_in};
 
 /// How many writers are at work in one folder at a time.
 const AT_A_TIME: u64 = 4;
@@ -22,14 +23,12 @@ const AT_A_TIME: u64 = 4;
 /// What stands in a folder after writers were killed in it.
 #[derive(Debug, Default)]
 pub struct Found {
-    /// The writers whose file or folder stands under its final name, whole.
+    /// The writers whose file stands under its final name, whole.
     pub named: BTreeSet<u64>,
     /// Temporary files that are the beginning of what their writer wrote.
     pub half: usize,
     /// Temporary files that are all of it, and only lack their name.
     pub unnamed: usize,
-    /// Temporary folders.
-    pub folders: usize,
 }
 
 /// The number that a name ends in, if it begins as said.
@@ -56,50 +55,21 @@ fn look_at_half(path: &Path, found: &mut Found) {
     }
 }
 
-/// Looks at a temporary folder. A file in it that has its name already is whole.
-fn look_into_half(folder: &Path, found: &mut Found) {
-    found.folders += 1;
-    for name in names_in(folder) {
-        let path = folder.join(&name);
-        if is_temporary(&name) {
-            look_at_half(&path, found);
-        } else {
-            assert!(name == "a" || name == "b", "{path:?} is no name that a writer gives");
-            let number = writer_of(&fs::read(&path).unwrap()).unwrap();
-            is_whole(&path, number);
-        }
-    }
-}
-
 /// Looks at everything in a folder where writers were at work. It fails unless every final
-/// name holds the whole of what its writer wrote, and every other name is a temporary one
-/// that `leftovers` lists.
+/// name holds the whole of what its writer wrote, and every other name is a temporary one.
 pub fn found_in(folder: &Path) -> Found {
     let mut found = Found::default();
-    let listed: Vec<OsString> =
-        leftovers(folder).unwrap().into_iter().map(|left| left.name).collect();
     for name in names_in(folder) {
         let path = folder.join(&name);
         if is_temporary(&name) {
-            assert!(listed.contains(&name), "{path:?} is not among the leftovers");
-            if path.is_dir() {
-                look_into_half(&path, &mut found);
-            } else {
-                look_at_half(&path, &mut found);
-            }
+            look_at_half(&path, &mut found);
         } else if let Some(number) = numbered(&name, "final-") {
             is_whole(&path, number);
-            found.named.insert(number);
-        } else if let Some(number) = numbered(&name, "arrival-") {
-            assert_eq!(names_in(&path), ["a", "b"], "{path:?}");
-            is_whole(&path.join("a"), number);
-            is_whole(&path.join("b"), number + SECOND);
             found.named.insert(number);
         } else {
             panic!("{path:?} is neither a final name nor a temporary one");
         }
     }
-    assert!(listed.iter().all(|name| is_temporary(name)), "{listed:?}");
     found
 }
 
@@ -133,8 +103,8 @@ fn undisturbed(task: Task, folder: &Path) -> Duration {
 enum Moment {
     /// So long after it said that it starts.
     Started(Duration),
-    /// So long after it began to write its file with this number, of which 0 is the first.
-    Writing(u64, Duration),
+    /// So long after it began to write its file.
+    Writing(Duration),
 }
 
 /// Starts a writer and kills it at a moment. `true`: it had said that it was done.
@@ -143,10 +113,8 @@ fn killed_at(task: Task, folder: &Path, number: u64, moment: Moment) -> bool {
     assert_eq!(writer.next_word(), "go", "writer {number}");
     let delay = match moment {
         Moment::Started(delay) => delay,
-        Moment::Writing(file, delay) => {
-            for _ in 0..=file {
-                assert_eq!(writer.next_word(), "writing", "writer {number}");
-            }
+        Moment::Writing(delay) => {
+            assert_eq!(writer.next_word(), "writing", "writer {number}");
             delay
         }
     };
@@ -165,7 +133,6 @@ fn killed_at(task: Task, folder: &Path, number: u64, moment: Moment) -> bool {
 pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
     let _alone = alone();
     let span = undisturbed(task, folder).mul_f64(2.0);
-    let files = if task == Task::Folder { 2 } else { 1 };
     let first = AT_A_TIME * 2;
     let done = thread::scope(|scope| {
         let workers: Vec<_> = (0..AT_A_TIME)
@@ -175,7 +142,7 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
                     let done = mine.filter(|kill| {
                         let part = (*kill as f64 + 0.5) / kills as f64;
                         let moment = if kill % 2 == 0 {
-                            Moment::Writing(kill / 2 % files, writer::WRITING.mul_f64(1.25 * part))
+                            Moment::Writing(writer::WRITING.mul_f64(1.25 * part))
                         } else {
                             Moment::Started(span.mul_f64(part))
                         };
@@ -187,6 +154,15 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
             .collect();
         workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect::<BTreeSet<u64>>()
     });
+    // On a busy computer all of them may have been too slow: then some are given more time.
+    let (mut done, mut span, mut number) = (done, span, first + kills);
+    while done.is_empty() && number < first + kills + 10 {
+        span *= 2;
+        if killed_at(task, folder, number, Moment::Started(span)) {
+            done.insert(number);
+        }
+        number += 1;
+    }
     let found = found_in(folder);
     let lost: Vec<&u64> = done.difference(&found.named).collect();
     assert!(lost.is_empty(), "writers {lost:?} said done, and their names are not there");
@@ -195,11 +171,10 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
     let named = found.named.len() - first as usize;
     let report = format!(
         "{kills} kills over {span:?}: {} done, {named} named in all, {} half files, {} whole \
-         without a name, {} temporary folders",
+         without a name",
         done.len(),
         found.half,
-        found.unnamed,
-        found.folders
+        found.unnamed
     );
     assert!(found.half > 0 && named > 0 && (done.len() as u64) < kills, "{report}");
     println!("{task:?}: {report}");
@@ -209,7 +184,7 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
 /// The test itself: it has to catch a writer that does it wrong, or it guards nothing.
 /// Costs a quarter of a second.
 #[test]
-#[should_panic(expected = "has changed: it holds")]
+#[should_panic(expected = "it holds something else now")]
 fn a_writer_that_writes_under_the_final_name_is_caught_by_the_kills() {
     let scratch = Scratch::new("kill-careless");
     kill_writers(Task::Careless, scratch.path(), 40);
@@ -222,12 +197,58 @@ fn a_writer_of_files_killed_at_any_of_100_moments_leaves_whole_files_and_tempora
     kill_writers(Task::File, scratch.path(), 100);
 }
 
-/// Costs about 2.5 seconds.
+/// Within so long after it began a writer of lines is killed: some lines are added by then.
+const LINES_FOR: Duration = Duration::from_millis(40);
+
+/// Kills so many writers that add lines, four at a time, each four at a file of their own, one
+/// writer after the other. After all that, the file holds whole lines, at most one torn
+/// piece for each kill, every line that a writer said it had added, and a line added now
+/// stands on a line of its own.
+pub fn kill_writers_of_lines(folder: &Path, kills: u64) {
+    let _alone = alone();
+    thread::scope(|scope| {
+        for worker in 0..AT_A_TIME {
+            scope.spawn(move || {
+                let folder = folder.join(format!("lines-{worker}"));
+                fs::create_dir(&folder).unwrap();
+                let notes = folder.join("notes");
+                // A torn line from before, so that there is one whatever the kills do.
+                fs::write(&notes, "writer 0 li").unwrap();
+                let mut said = Vec::new();
+                for kill in (worker..kills).step_by(AT_A_TIME as usize) {
+                    let mut writer = writer::start(Task::Append, &folder, kill, None);
+                    assert_eq!(writer.next_word(), "go", "writer {kill}");
+                    thread::sleep(LINES_FOR.mul_f64((kill as f64 + 0.5) / kills as f64));
+                    let words = writer.kill();
+                    assert!(words.lines().all(|word| word == "did"), "writer {kill}: {words}");
+                    said.push((kill, words.lines().count() as u64));
+                }
+                let last = line(kills + worker, 0, writer::LONG_LINE);
+                append_all(&folder, &[(notes.clone(), last.clone())]).unwrap();
+                assert!(fs::read_to_string(&notes).unwrap().ends_with(&format!("\n{last}")));
+                let lines = lines_in(&notes, writer::LONG_LINE);
+                assert!(lines.torn <= said.len() + 1, "{} torn after {said:?}", lines.torn);
+                assert_eq!(lines.empty, 0, "empty lines");
+                for (kill, did) in &said {
+                    let own = lines.whole.iter().filter(|(whose, _)| whose == kill);
+                    let own: Vec<u64> = own.map(|(_, at)| *at).collect();
+                    // All that it said it did, and perhaps one that it had no time to say.
+                    let there = own.len() as u64;
+                    assert!(there == *did || there == did + 1, "writer {kill}: {there} of {did}");
+                    assert_eq!(own, (0..there).collect::<Vec<_>>(), "writer {kill}");
+                }
+                assert!(said.iter().any(|(_, did)| *did > 0), "no writer added a line: {said:?}");
+                println!("lines-{worker}: {said:?}, {} torn", lines.torn);
+            });
+        }
+    });
+}
+
+/// Costs about a second.
 #[test]
-fn a_writer_of_folders_killed_at_any_of_100_moments_leaves_whole_folders_and_temporary_names() {
-    let scratch = Scratch::new("kill-folders");
-    let found = kill_writers(Task::Folder, scratch.path(), 100);
-    assert!(found.folders > 0, "no kill fell before a folder had its name: {found:?}");
+fn writers_of_lines_killed_at_any_of_100_moments_leave_whole_lines() {
+    let scratch = Scratch::new("kill-lines");
+    kill_writers_of_lines(scratch.path(), 100);
 }
 
 #[test]
@@ -238,9 +259,8 @@ fn a_writer_of_files_killed_at_any_of_1000_moments_leaves_whole_files_and_tempor
 }
 
 #[test]
-#[ignore = "long: 600 kills, about 15 seconds"]
-fn a_writer_of_folders_killed_at_any_of_600_moments_leaves_whole_folders_and_temporary_names() {
-    let scratch = Scratch::new("kill-folders-long");
-    let found = kill_writers(Task::Folder, scratch.path(), 600);
-    assert!(found.folders > 0, "no kill fell before a folder had its name: {found:?}");
+#[ignore = "long: 600 kills, about 5 seconds"]
+fn writers_of_lines_killed_at_any_of_600_moments_leave_whole_lines() {
+    let scratch = Scratch::new("kill-lines-long");
+    kill_writers_of_lines(scratch.path(), 600);
 }

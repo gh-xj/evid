@@ -1,30 +1,89 @@
 //! evid keeps what reaches an agent from outside exactly as it came, so that it can be found
-//! again, cited in one line and checked later. It is not ready: there are no commands yet.
+//! again, cited in one line and checked later. docs/design.md says how it answers, and
+//! docs/format.md what lies on the disk.
 //!
 //! This library is the inside of the program `evid`. It is no interface for other programs
 //! and promises them nothing.
 
+mod add;
+pub mod answer;
 pub mod args;
 pub mod bytes;
-mod help;
+mod cat;
+mod check;
+pub mod cite;
+mod cited;
+mod command;
+pub mod day;
+mod intake;
+mod ls;
+pub mod name;
+pub mod note;
 mod print;
+mod search;
+pub mod shelf;
+pub mod store;
+pub mod story;
 pub mod surface;
+mod tell;
+pub mod text;
+pub mod view;
+pub mod what;
+pub mod words;
+mod wrong;
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::{iter, thread};
 
-use args::Misuse;
+use answer::Answer;
+use print::Form;
 use surface::Surface;
 
+/// The exact build: the version, and the commit it was made from. A build that was not told its
+/// commit says the hash of the program itself: so no two that differ call themselves the same.
+pub fn build() -> &'static str {
+    static BUILD: OnceLock<String> = OnceLock::new();
+    BUILD.get_or_init(|| {
+        let own = || {
+            let program = std::env::current_exe().and_then(File::open);
+            let hash = program.and_then(|mut file| bytes::hash_stream(&mut file));
+            let hash = hash.map_or("unknown".to_owned(), |(hash, _)| hash.short().to_string());
+            concat!(env!("CARGO_PKG_VERSION"), "+own.").to_owned() + &hash
+        };
+        option_env!("EVID_BUILD").map_or_else(own, str::to_owned)
+    })
+}
+
+/// What a user reads. Compiled in, so that it needs no file at run time.
+const HELP: &str = include_str!("../docs/help.txt");
+
 /// How the program ends. Scripts read these numbers: a number never changes its meaning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Exit {
-    /// What was asked has been answered.
-    Answered = 0,
-    /// It could not be done, for a reason that is not in the command line.
-    Failed = 1,
+    Yes = 0,
+    /// Nothing was found, or something does not hold.
+    No = 1,
     /// The command line was not understood, and nothing was done.
     NotUnderstood = 2,
+    /// Some of it could not be looked at, or could not be stored; or the command that was run
+    /// failed, and what it printed may be no answer.
+    CouldNot = 3,
+}
+
+impl Exit {
+    /// The word that an answer begins with.
+    pub fn word(self) -> &'static str {
+        match self {
+            Exit::Yes => "yes",
+            Exit::No => "no",
+            Exit::NotUnderstood => "not understood",
+            Exit::CouldNot => "could not look",
+        }
+    }
 }
 
 impl From<Exit> for ExitCode {
@@ -35,51 +94,42 @@ impl From<Exit> for ExitCode {
 
 /// Runs a command line as the system hands it over: the first word is the program's own name.
 pub fn run(words: impl IntoIterator<Item = OsString>) -> ExitCode {
-    run_on(&surface::SURFACE, words.into_iter().skip(1)).into()
+    run_on(&surface::SURFACE, words.into_iter().skip(1).collect()).into()
 }
 
-fn run_on(surface: &Surface, words: impl Iterator<Item = OsString>) -> Exit {
+fn run_on(surface: &Surface, words: Vec<OsString>) -> Exit {
+    let is_json = words.iter().take_while(|word| *word != "--").any(|word| *word == "--json");
+    let form = if is_json { Form::Json } else { Form::Text };
     let asked = match args::parse(surface, words) {
         Ok(asked) => asked,
-        Err(misuse) => return print::refuse(&misuse.line(surface)),
+        Err(line) => return print::answer(Answer::refused(line), form),
     };
     if asked.has(&surface::HELP) {
-        print::answer(&help::page(surface, asked.command))
+        print::words(HELP)
     } else if asked.has(&surface::VERSION) {
-        print::answer(concat!("evid ", env!("CARGO_PKG_VERSION"), "\n"))
+        print::words(&format!("evid {}\n", build()))
     } else if let Some(command) = asked.command {
-        (command.run)(&asked)
+        print::answer((command.run)(&asked), form)
     } else {
-        print::refuse(&Misuse::NothingAsked.line(surface))
+        print::answer(Answer::refused("nothing was asked: write evid --help"), form)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::args::Asked;
-    use crate::surface::Command;
-
-    fn fails(_: &Asked<'_>) -> Exit {
-        Exit::Failed
-    }
-
-    static INVENTED: Surface = Surface {
-        flags: &[],
-        commands: &[Command { name: "fail", help: "end as a failure", flags: &[], run: fails }],
+/// Does the same work for each of many things, on all processors at once, and gives what came
+/// of it in their order.
+fn each<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let workers = thread::available_parallelism().map_or(1, usize::from).min(all.len());
+    let taken = || {
+        let number = next.fetch_add(1, Ordering::Relaxed);
+        all.get(number).map(|one| (number, work(one)))
     };
-
-    #[test]
-    fn a_command_is_run_by_the_row_that_names_it() {
-        let words = ["fail", "now"].map(OsString::from).into_iter();
-        assert_eq!(run_on(&INVENTED, words), Exit::Failed);
-    }
-
-    #[test]
-    fn each_way_to_end_has_its_own_number() {
-        assert_eq!(
-            [Exit::Answered as u8, Exit::Failed as u8, Exit::NotUnderstood as u8],
-            [0, 1, 2]
-        );
-    }
+    let run = || {
+        let some: Vec<(usize, R)> = iter::from_fn(taken).collect();
+        done.lock().unwrap_or_else(|stopped| stopped.into_inner()).extend(some);
+    };
+    thread::scope(|scope| (0..workers).for_each(|_| drop(scope.spawn(run))));
+    let mut done = done.into_inner().unwrap_or_else(|stopped| stopped.into_inner());
+    done.sort_by_key(|(number, _)| *number);
+    done.into_iter().map(|(_, result)| result).collect()
 }

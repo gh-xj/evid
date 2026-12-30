@@ -1,0 +1,253 @@
+//! The words of a page: its text without tags, scripts and styles, a line for each block.
+
+use super::JOINT;
+use crate::words::is_money;
+
+/// Tags that begin a new line, and those that end up beside each other in one.
+const BLOCKS: &str = " address article aside blockquote body br button caption center dd details \
+    dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr \
+    html li legend main menu nav ol option p pre section select summary table tbody textarea \
+    text tfoot thead title tr ul ";
+const CELLS: &str = " td th ";
+/// What stands in these is no text.
+const SILENT: &str = " script style template ";
+/// What stands in these is set higher or lower: `100` and the `1` of a footnote are not 1001.
+const RAISED: &str = " sup sub ";
+
+/// The names of the letters from 160 to 255, in their order.
+const LATIN: &str = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy \
+    reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 \
+    frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml \
+    Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave \
+    Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil \
+    egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde \
+    ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+const OTHERS: &str = "amp & lt < gt > quot \" apos ' ndash – mdash — lsquo ‘ rsquo ’ sbquo ‚ \
+    ldquo “ rdquo ” bdquo „ hellip … bull • euro € trade ™ larr ← uarr ↑ rarr → darr ↓ prime ′ \
+    Prime ″ minus − ne ≠ le ≤ ge ≥ asymp ≈ infin ∞ check ✓ star ☆ lsaquo ‹ rsaquo › dagger † \
+    permil ‰ OElig Œ oelig œ Scaron Š scaron š Yuml Ÿ fnof ƒ circ ˆ tilde ˜ num # percnt % \
+    lpar ( rpar ) lsqb [ rsqb ] comma , period . colon : semi ; excl ! quest ? dollar $ plus + \
+    equals = sol / bsol \\ lowbar _ ast * commat @ grave ` vert | NewLine \u{a0} Tab \u{a0} \
+    ensp \u{2002} emsp \u{2003} thinsp \u{2009} zwnj \u{200c} zwj \u{200d}";
+
+/// What has to come before the next word.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Gap {
+    Nothing,
+    Blank,
+    Line,
+}
+
+struct Page {
+    text: String,
+    gap: Gap,
+    /// How many `pre` are open: in one, blanks and lines count.
+    kept: usize,
+    tags: Tags,
+}
+
+/// The tags since the last letter: those that ended something, and then one that began it; or
+/// among them one that raises or lowers what stands in it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tags {
+    Nothing,
+    Ended,
+    Joint,
+    Raised,
+}
+
+/// Where in a tag something stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tag {
+    Name,
+    /// Behind a `=`.
+    Value,
+    /// In a value without quotes, or in one with them.
+    Bare,
+    Within(u8),
+}
+
+pub(super) fn text(html: &str) -> String {
+    let text = String::new();
+    let mut page = Page { text, gap: Gap::Nothing, kept: 0, tags: Tags::Nothing };
+    let mut rest = html;
+    while let Some((before, behind)) = rest.split_once('<') {
+        page.words(before);
+        rest = match behind.chars().next() {
+            Some('!') if behind.starts_with("!--") => after(behind, "-->"),
+            Some('!' | '?') => after(behind, ">"),
+            Some(sign) if sign == '/' || sign.is_ascii_alphabetic() => page.tag(behind),
+            _ => {
+                page.words("<");
+                behind
+            }
+        };
+    }
+    page.words(rest);
+    page.text.push('\n');
+    page.text
+}
+
+impl Page {
+    /// Takes one tag, from behind its `<`, and gives what follows it.
+    fn tag<'h>(&mut self, tag: &'h str) -> &'h str {
+        let (name, is_end) = tag.strip_prefix('/').map_or((tag, false), |name| (name, true));
+        let end = name.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(name.len());
+        let name = format!(" {} ", name.get(..end).unwrap_or_default().to_ascii_lowercase());
+        let (inside, rest) = tag.split_at(tag_end(tag));
+        let gap = match () {
+            () if BLOCKS.contains(&name) => Gap::Line,
+            () if CELLS.contains(&name) => Gap::Blank,
+            () => Gap::Nothing,
+        };
+        self.gap = self.gap.max(gap);
+        self.tags = match (self.tags, is_end) {
+            _ if RAISED.contains(&name) => Tags::Raised,
+            (Tags::Nothing, true) => Tags::Ended,
+            (Tags::Ended, false) => Tags::Joint,
+            (tags, _) => tags,
+        };
+        if name == " pre " {
+            self.kept = if is_end { self.kept.saturating_sub(1) } else { self.kept + 1 };
+        }
+        if name == " img " {
+            self.words(attribute(inside, "alt"));
+        }
+        let rest = rest.get(1..).unwrap_or_default();
+        // A template is there for a program, unless a browser shows it as the root of a shadow.
+        let is_shown = is_end || !SILENT.contains(&name) || inside.contains("shadowroot");
+        if is_shown { rest } else { after_silent(rest, name.trim()) }
+    }
+
+    fn words(&mut self, text: &str) {
+        let mut rest = text;
+        while let Some((before, behind)) = rest.split_once('&') {
+            before.chars().for_each(|c| self.letter(c));
+            let (letter, taken) = entity(behind).unwrap_or(('&', 0));
+            self.letter(letter);
+            rest = behind.get(taken..).unwrap_or_default();
+        }
+        rest.chars().for_each(|c| self.letter(c));
+    }
+
+    fn letter(&mut self, letter: char) {
+        if self.kept > 0 && letter != '\r' && self.gap != Gap::Line {
+            self.text.push(letter);
+        } else if letter.is_whitespace() {
+            self.gap = self.gap.max(Gap::Blank);
+        } else {
+            match self.gap {
+                Gap::Line if !self.text.is_empty() => self.text.push('\n'),
+                Gap::Blank if !self.text.is_empty() => self.text.push(' '),
+                Gap::Nothing | Gap::Blank | Gap::Line => {}
+            }
+            let mut last = self.text.chars().rev();
+            let (last, before) = (last.next().unwrap_or(' '), last.next().unwrap_or(' '));
+            match self.tags {
+                Tags::Raised if last.is_numeric() && letter.is_numeric() => self.text.push(' '),
+                Tags::Joint | Tags::Raised if is_apart(before, last, letter) => {
+                    self.text.push(JOINT);
+                }
+                Tags::Nothing | Tags::Ended | Tags::Joint | Tags::Raised => {}
+            }
+            (self.gap, self.tags) = (Gap::Nothing, Tags::Nothing);
+            self.text.push(letter);
+        }
+    }
+}
+
+/// Whether how two parts look that touch may set them apart: `Annual fee` and `45`, `Fee:` and
+/// `$45`. Not `$` and `45`, nor `12.` and `50`, nor what may be one word.
+fn is_apart(before: char, last: char, letter: char) -> bool {
+    let is_end = |c: char| ")]}”»:;,.!?%".contains(c);
+    let is_begin = |c: char| is_money(c) || "([{“«+#".contains(c);
+    if last.is_alphanumeric() && letter.is_alphanumeric() {
+        return last.is_lowercase() && letter.is_uppercase()
+            || last.is_alphabetic() && letter.is_numeric()
+            || last.is_numeric() && letter.is_alphabetic();
+    }
+    let is_number = before.is_numeric() && letter.is_numeric() && ".,:".contains(last)
+        || last.is_numeric() && is_money(letter);
+    let ends = last.is_alphanumeric() || is_end(last);
+    ends && (letter.is_alphanumeric() || is_begin(letter)) && !is_number
+}
+
+fn after<'h>(text: &'h str, end: &str) -> &'h str {
+    text.split_once(end).map_or("", |(_, rest)| rest)
+}
+
+/// Where the `>` of a tag is. One within quotes is not it, and quotes are only what follows a
+/// `=`: a page is full of others that stray there.
+fn tag_end(tag: &str) -> usize {
+    let mut at = Tag::Name;
+    let end = tag.bytes().position(|byte| {
+        let is_blank = byte.is_ascii_whitespace();
+        at = match at {
+            Tag::Within(quote) if byte != quote => return false,
+            Tag::Name if byte == b'=' => Tag::Value,
+            Tag::Value if is_blank => Tag::Value,
+            Tag::Value if byte == b'"' || byte == b'\'' => Tag::Within(byte),
+            Tag::Value | Tag::Bare if !is_blank => Tag::Bare,
+            Tag::Name | Tag::Value | Tag::Bare | Tag::Within(_) => Tag::Name,
+        };
+        byte == b'>'
+    });
+    end.or(tag.find('>')).unwrap_or(tag.len())
+}
+
+fn after_silent<'h>(text: &'h str, name: &str) -> &'h str {
+    let mut ends = text.match_indices("</").map(|(at, _)| at);
+    let is_end = |at: &usize| {
+        let word = text.get(at + 2..at + 2 + name.len());
+        word.is_some_and(|word| word.eq_ignore_ascii_case(name))
+    };
+    ends.find(is_end).and_then(|at| text.get(at..)).unwrap_or_default()
+}
+
+/// What an attribute of a tag says.
+fn attribute<'h>(tag: &'h str, name: &str) -> &'h str {
+    let is_whole =
+        |at: &usize| tag.get(..*at).is_some_and(|all| all.ends_with(char::is_whitespace));
+    let mut found = tag.match_indices(name).map(|(at, _)| at).filter(is_whole);
+    let behind = found.find_map(|at| tag.get(at + name.len()..)?.trim_start().strip_prefix('='));
+    let behind = behind.unwrap_or_default().trim_start();
+    match behind.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        Some(quote) => behind.split(quote).nth(1).unwrap_or_default(),
+        None => behind.split_whitespace().next().unwrap_or_default(),
+    }
+}
+
+/// The letter that a name or number behind `&` stands for, and how many signs it takes.
+fn entity(text: &str) -> Option<(char, usize)> {
+    let end = text.find(|c: char| !c.is_ascii_alphanumeric() && c != '#')?;
+    let (word, rest) = text.split_at(end);
+    let taken = end + usize::from(rest.starts_with(';'));
+    if let Some(number) = word.strip_prefix('#') {
+        let hex = number.strip_prefix(['x', 'X']);
+        let number = hex.map_or(number.parse(), |hex| u32::from_str_radix(hex, 16)).ok()?;
+        // What is written as 128 to 159 is meant as the bytes of windows-1252.
+        let old = u8::try_from(number)
+            .ok()
+            .map(|byte| encoding_rs::WINDOWS_1252.decode(&[byte]).0.into_owned());
+        let letter = old.and_then(|old| old.chars().next()).or(char::from_u32(number));
+        return Some((letter?, taken));
+    }
+    if let Some(at) = LATIN.split_whitespace().position(|name| name == word) {
+        return Some((char::from(u8::try_from(at + 160).ok()?), taken));
+    }
+    let mut others = OTHERS.split(' ').filter(|part| !part.is_empty());
+    while let (Some(name), Some(letter)) = (others.next(), others.next()) {
+        if name == word && rest.starts_with(';') {
+            return Some((letter.chars().next()?, taken));
+        }
+    }
+    None
+}
+
+/// The encoding that a page names at its head: `<meta charset="gbk">` and its kin.
+pub(super) fn charset(page: &[u8]) -> String {
+    let head = String::from_utf8_lossy(page.get(..page.len().min(2048)).unwrap_or_default());
+    let behind = head.split_once("charset=").map_or("", |(_, behind)| behind);
+    let behind = behind.trim_start_matches(['"', '\'']);
+    behind.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').take(1).collect()
+}

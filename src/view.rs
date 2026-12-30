@@ -1,0 +1,88 @@
+//! The words of an original, for whoever asks: from a copy of its text under `.text-1`, which
+//! is made when it is wanted first; or from the original itself, there and then.
+
+use std::io::{self, Cursor, Read};
+use std::path::Path;
+
+use crate::bytes::{self, NotRead, open_plain, open_proving};
+use crate::name::Original;
+use crate::store::{Store, TEXT, put_all};
+use crate::text::{self, JOINT, NoWords, Text, Units};
+
+/// So much of an original is looked at to see what it is.
+const HEAD: u64 = 8 << 10;
+
+/// The words of an original, to be read from the beginning. Those of messages may still have
+/// their escapes, as the original has them. If the bytes are not what they were, the read
+/// that reaches the end says so: nothing of it counts then.
+pub struct Words {
+    pub text: Box<dyn Read>,
+    pub units: Units,
+    /// Why what is not found in them may be there all the same, as `Text` has it.
+    pub doubt: &'static str,
+}
+
+/// Opens the words of an original that lies at this path, from the view if there is one. Of
+/// those that hide their words a view is made, unless the disk takes none: then the words are
+/// worked out each time.
+pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords> {
+    let unread = |refused: io::Error| NoWords::Unread(refused.to_string());
+    let plain = || {
+        let plain = open_proving(path, &at.file.prefix());
+        plain.map_err(|why| NoWords::Unread(why.to_string()))
+    };
+    let mut head = Vec::new();
+    plain()?.take(HEAD).read_to_end(&mut head).map_err(unread)?;
+    let (units, is_plain) = text::units(&at.file.ext, &head)?;
+    let view = store.root.join(TEXT).join(format!("{at}.txt"));
+    let kept = open_plain(&view).ok();
+    let is_message = units == Units::Messages;
+    let is_ready = is_plain || kept.is_some() || is_message && !has_escapes(path);
+    let (mut words, mut doubt) = (None, "");
+    if !is_ready {
+        let mut text = fresh(path, at, None)?;
+        text.words = text.words.replace(JOINT, " ");
+        doubt = text.doubt;
+        if text.is_made {
+            let made = bytes::make_folder(&store.root, view.parent().unwrap_or(&store.root));
+            drop(made.and_then(|_| put_all(&store.root, vec![(view, &text.words)])));
+        }
+        words = Some(text.words);
+    }
+    let text: Box<dyn Read> = match (words, kept) {
+        (Some(words), _) if !is_message => Box::new(Cursor::new(words)),
+        (None, Some(view)) if !is_plain && !is_message => Box::new(view),
+        (Some(_) | None, _) => Box::new(plain()?),
+    };
+    Ok(Words { text, units, doubt })
+}
+
+/// Whether there is a backslash in a file, or a sign that is no text at all.
+fn has_escapes(path: &Path) -> bool {
+    let (mut found, mut part) = (false, vec![0; HEAD as usize * 32]);
+    let Ok(mut file) = open_plain(path) else { return true };
+    while let Ok(read) = file.read(&mut part)
+        && read > 0
+        && !found
+    {
+        found = memchr::memchr2(b'\\', 0, part.get(..read).unwrap_or_default()).is_some();
+    }
+    found
+}
+
+/// The words as the original has them now, after its bytes were compared; of some of its
+/// lines only, if these are named.
+pub fn fresh(path: &Path, at: &Original, lines: Option<(usize, usize)>) -> Result<Text, NoWords> {
+    let bytes = bytes::read(path, &at.file.prefix());
+    let bytes = bytes.map_err(|why: NotRead| NoWords::Unread(why.to_string()))?;
+    text::of(path, &at.file.ext, &bytes, lines)
+}
+
+/// All of it at once.
+pub fn all(mut words: Words) -> Result<String, NoWords> {
+    let mut bytes = Vec::new();
+    let read = words.text.read_to_end(&mut bytes);
+    read.map_err(|refused| NoWords::Unread(refused.to_string()))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(if words.units == Units::Messages { text::json::text(&text) } else { text })
+}

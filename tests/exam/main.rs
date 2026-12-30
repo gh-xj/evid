@@ -16,7 +16,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use list::{Question, Weight};
+use list::{NotDone, Question, Weight};
 
 /// While evid is being built the count only reports. With this variable set to 1, as the
 /// release workflow is to set it, the test is red as long as a question that must hold has
@@ -93,8 +93,9 @@ fn gate(complete: Result<&str, &VarError>, count: &Count) -> Result<(), String> 
 }
 
 /// Counts. A question with a line in docs/not-done.md is not done, whatever tests carry its
-/// number: they may hold the way that remains.
-fn count(questions: &[Question], not_done: &[String], tests: &[Tied]) -> Count {
+/// number: they may hold the way that remains. One of which a line says that a part is not
+/// done needs a test for the rest, like any other.
+fn count(questions: &[Question], not_done: &NotDone, tests: &[Tied]) -> Count {
     let question = |id: &str| questions.iter().find(|question| question.id == id);
     let mut count = Count::default();
     let mut tested = Vec::new();
@@ -108,12 +109,13 @@ fn count(questions: &[Question], not_done: &[String], tests: &[Tied]) -> Count {
             None => tested.push(test.id.as_str()),
         }
     }
-    for id in not_done.iter().filter(|id| question(id).is_none()) {
+    let lines = not_done.whole.iter().chain(&not_done.part);
+    for id in lines.filter(|id| question(id).is_none()) {
         count.loose.push(format!("docs/not-done.md: {id} is no question of docs/exam.jsonl"));
     }
     for question in questions.iter().filter(|question| question.weight == Weight::Must) {
         count.must += 1;
-        if not_done.contains(&question.id) {
+        if not_done.whole.contains(&question.id) {
             count.not_done += 1;
         } else if tested.contains(&question.id.as_str()) {
             count.tested += 1;
@@ -265,7 +267,11 @@ fn the_count_says_what_is_tested_what_is_not_done_and_what_is_left() {
         test("e004_should", "// It holds;\n#[test]"),
         test("e005_of_no_question", "// It holds;\n#[test]"),
     ];
-    let count = count(&questions, &["E-002".to_owned(), "E-006".to_owned()], &tests);
+    let not_done = NotDone {
+        whole: vec!["E-002".to_owned()],
+        part: vec!["E-001".to_owned(), "E-003".to_owned(), "E-006".to_owned()],
+    };
+    let count = count(&questions, &not_done, &tests);
     let not_the_sentence =
         "the comment above it is not the sentence of E-003, or a part of it, word for word";
     let loose = vec![

@@ -1,0 +1,529 @@
+#![cfg(test)]
+//! Which words stand in an original, and where in a text words are taken for what a citation
+//! relies on.
+
+mod common;
+
+use common::{End, Said, World, run};
+
+/// "年费", as GBK writes it.
+const YEARLY: &[u8] = b"\xc4\xea\xb7\xd1";
+
+fn evid(world: &World, line: &str) -> Said {
+    run(world.sh("work", &format!("evid {line}")))
+}
+
+fn world() -> World {
+    let world = World::empty();
+    world.folder("work/.evid");
+    world
+}
+
+/// Stores these words, and gives their citation.
+fn stored(world: &World, name: &str, words: &str) -> String {
+    world.write(&format!("work/{name}"), words.as_bytes());
+    let said = evid(world, &format!("add {name} --in T-1"));
+    assert_eq!(said.end, End::Exit(0), "{said:?}");
+    said.out().trim().to_owned()
+}
+
+/// What `check` says of the words behind each citation in a text.
+fn judged(world: &World, text: &str) -> Vec<String> {
+    world.write("work/text.md", text.as_bytes());
+    let json = evid(world, "check text.md --json").json();
+    let words = json["things"].as_array().unwrap().iter().filter(|one| !one["cite"].is_null());
+    words.map(|one| one["words"].as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn words_are_there_if_a_reader_sees_them_and_whole() {
+    let world = world();
+    let cite = stored(
+        &world,
+        "zh.txt",
+        "发布 版本v2 了\n第二行说，\n然后结束。The end.\n下一句。\nIt costs 10.\nThe fee\n  is 40.\n",
+    );
+    let cases = [
+        // Where a line of Chinese ends, nobody reads a blank; beside a Chinese letter, neither.
+        ("第二行说，然后结束。", "there"),
+        ("第二行说， 然后结束", "there"),
+        ("然后结束。The end.", "there"),
+        ("下一句。 It costs", "there"),
+        ("发布版本 v2", "there"),
+        ("The fee is 40", "there"),
+        ("The feeis 40", "absent"),
+        ("the fee is 40", "nearly"),
+        ("costs 1", "absent"),
+        ("版本v", "absent"),
+        ("第三行说", "absent"),
+    ];
+    let text: String = cases.iter().map(|(words, _)| format!("{cite} \"{words}\"\n")).collect();
+    let expected: Vec<&str> = cases.iter().map(|(_, expected)| *expected).collect();
+    assert_eq!(judged(&world, &text), expected);
+}
+
+#[test]
+fn words_belong_to_a_citation_if_only_marks_and_one_line_end_are_between() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "one two three\n");
+    for (text, expected) in [
+        ("C \"one two\"", "there"),
+        ("`C` \"one two\"", "there"),
+        ("[it](C) “one two”", "there"),
+        ("(**C**)\n\"one two\"", "there"),
+        ("_C_ \"one two\"", "there"),
+        ("__C#1__ \"one two\"", "there"),
+        ("> C\r\n> 「one two」", "there"),
+        ("\"C\" \"one two\"", "there"),
+        ("“C”“one two”", "there"),
+        ("C\n\n\"one two\"", "none given"),
+        ("C says \"one two\"", "none given"),
+        // Quotation marks around a path open no words behind it.
+        ("{\"cite\": \"C\", \"next\": \"four\"}", "none given"),
+        ("[\"C\",\n \"four\"]", "none given"),
+        ("C \"four\"", "absent"),
+        ("C \"one two", "could not look"),
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
+    }
+}
+
+#[test]
+fn a_program_gets_every_line_that_is_found_and_a_reader_the_newest() {
+    let world = world();
+    let day = |n: usize| format!("2026-{:02}-{:02}", n / 28 + 1, n % 28 + 1);
+    let said = |n: usize| format!("{{\"time\":\"{}T08:00:00Z\",\"text\":\"fee {n}\"}}\n", day(n));
+    stored(&world, "chat.jsonl", &(0..90).map(said).collect::<String>());
+    stored(&world, "table.csv", &(0..45).map(|n| format!("fee,{n}\n")).collect::<String>());
+
+    let all = evid(&world, "search fee --json").json();
+    let things = all["things"].as_array().unwrap();
+    assert_eq!(things.len(), 135);
+    let times: Vec<&str> = things.iter().map(|hit| hit["time"].as_str().unwrap()).collect();
+    // The table came today, after all that was said in the chat.
+    assert!(times.iter().take(45).all(|time| *time == times[0]));
+    assert!(times.iter().skip(45).is_sorted_by(|a, b| a > b), "{times:?}");
+
+    let shown = evid(&world, "search fee --in T-1/chat.jsonl");
+    let first = shown.out().lines().next().unwrap();
+    assert!(first.starts_with("yes: 90 lines in 1 thing have"), "{first}");
+    let newest: Vec<String> = (70..90).rev().map(|n| format!("\"text\":\"fee {n}\"")).collect();
+    let lines: Vec<&str> = shown.out().lines().filter(|line| line.contains("fee ")).collect();
+    assert_eq!(lines.len(), 20, "{shown:?}");
+    assert!(lines.iter().zip(&newest).all(|(line, text)| line.contains(text)), "{shown:?}");
+}
+
+#[test]
+fn a_text_that_does_not_name_its_encoding_is_read_by_a_guess_that_claims_no_absence() {
+    let world = world();
+    world.write("work/crc.csv", b"Name,Note\nAffiliated,don\x92t know\n");
+    // "日期,金额" and "年费 45" as a bank in China writes them.
+    let table = b"\xc8\xd5\xc6\xda,\xbd\xf0\xb6\xee\n2031-05-03,\xc4\xea\xb7\xd1 45\n";
+    world.write("work/bank.csv", table);
+    let said = evid(&world, "add crc.csv bank.csv --in T-1");
+    let cites: Vec<&str> = said.out().lines().collect();
+
+    let text = |at: usize, words: &str| format!("{} \"{words}\"\n", cites[at]);
+    let text =
+        text(0, "Affiliated") + &text(0, "don’t know") + &text(1, "年费 45") + &text(1, "月费");
+    assert_eq!(judged(&world, &text), ["there", "there", "there", "could not look"]);
+
+    let found = evid(&world, "search 年费 --json");
+    assert_eq!((found.end, found.json()["things"].as_array().unwrap().len()), (End::Exit(0), 1));
+    let not = evid(&world, "search 月费 --json");
+    assert_eq!((not.end, not.json()["missed"].as_array().unwrap().len()), (End::Exit(3), 2));
+}
+
+#[test]
+fn what_stands_apart_on_a_page_is_apart_in_its_words() {
+    let world = world();
+    let page = "<p>see <a href='1'>the fees</a>, <b>n</b>ow</p><p><a href='2'>Privacy</a><a href='3'>\
+                Terms</a></p><p><span>Annual fee</span><span class='x'>45</span><span>USD</span></p>\
+                <p><code><i>x</i><i>.</i><i>foo</i><i>()</i></code> H<sub>2</sub>O</p>\
+                <svg><text x='1'>cites</text><text x='2'>reads</text></svg>";
+    let cite = stored(&world, "page.html", page);
+    for (words, expected) in [
+        ("see the fees, now", "there"),
+        ("Privacy Terms", "there"),
+        // Two parts that touch: whether a reader sees them apart, the page does not tell.
+        ("Annual fee 45 USD", "there"),
+        ("Annual fee45USD", "there"),
+        ("PrivacyTerms", "there"),
+        ("Priv acyTerms", "absent"),
+        ("see thefees", "absent"),
+        ("45", "there"),
+        ("x.foo()", "there"),
+        ("H2O", "there"),
+        ("cites", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+}
+
+#[test]
+fn a_letter_that_is_cut_or_too_deep_or_wrongly_labelled_hides_nothing_silently() {
+    let world = world();
+    let parts = "--b\n\nthe first part\n--b\n\nthe annual fee is 45\n";
+    let cut = format!("Subject: s\nContent-Type: multipart/mixed; boundary=b\n\n{parts}");
+    let deep = "Content-Type: message/rfc822\n\n".repeat(20) + "Subject: s\n\nthe deep fee\n";
+    let mut label = b"Subject: s\nContent-Type: text/plain; charset=unknown-8bit\n\n".to_vec();
+    label.extend(b"\xc4\xea\xb7\xd1 45, the fee\n");
+    world.write("work/label.eml", &label);
+    let label = evid(&world, "add label.eml --in T-1");
+    let (cut, deep) = (stored(&world, "cut.eml", &cut), stored(&world, "deep.eml", &deep));
+    for (cite, words, expected) in [
+        (cut.as_str(), "the first part", "there"),
+        (cut.as_str(), "the annual fee is 45", "there"),
+        (cut.as_str(), "the fee is waived", "absent"),
+        (deep.as_str(), "the deep fee", "could not look"),
+        (label.out().trim(), "the fee", "there"),
+        (label.out().trim(), "年费 45", "there"),
+        (label.out().trim(), "waived", "could not look"),
+    ] {
+        let said = judged(&world, &format!("{cite} \"{words}\"\n"));
+        assert_eq!(said, [expected], "{cite} {words}");
+    }
+}
+
+#[test]
+fn a_letter_in_several_forms_is_read_in_each_of_them() {
+    let world = world();
+    let part = |kind: &str, text: &str| format!("--b\nContent-Type: {kind}\n\n{text}\n");
+    let forms = part("text/plain", "the plain form")
+        + &part("text/html", "<p>the <b>shown</b> form</p>")
+        + &part("text/calendar", "SUMMARY:the visit");
+    let hung = part("application/pdf; name=\"fees.pdf\"", "%PDF")
+        + &part("image/png; name=\"logo.png\"", "-");
+    let letter = |kind: &str, parts: &str| {
+        format!("Subject: s\nContent-Type: multipart/{kind}; boundary=b\n\n{parts}--b--\nend\n")
+    };
+    let invited = stored(&world, "a.eml", &letter("alternative", &forms));
+    let sent = stored(&world, "b.eml", &letter("mixed", &(part("text/plain", "see it") + &hung)));
+    let signed = part("text/plain", "see it") + &part("image/png; name=\"logo.png\"", "-");
+    let signed = stored(&world, "c.eml", &letter("mixed", &signed));
+    for (cite, words, expected) in [
+        // Which form a reader saw, nobody knows; and one may say what the others leave out.
+        (&invited, "the plain form", "there"),
+        (&invited, "the shown form", "there"),
+        (&invited, "the visit", "there"),
+        (&invited, "end", "absent"),
+        // It may stand in the page that hangs on it, but not in a picture that signs it.
+        (&sent, "the fee is 45", "could not look"),
+        (&signed, "the fee is 45", "absent"),
+        (&sent, "fees.pdf", "there"),
+    ] {
+        let said = judged(&world, &format!("{cite} \"{words}\"\n"));
+        assert_eq!(said, [expected], "{cite} {words}");
+    }
+}
+
+#[test]
+fn a_mark_that_strays_into_a_tag_takes_no_text_with_it() {
+    let world = world();
+    let page = "<p>one <a href=https://example.org/f?H=x\"no-style:y\">two</a> <i w='2'0' a='>'>three</i>\
+                <b a = '>' b>four</b> <u a=it's>five</u> <s title='>'>six</s>\
+                <img\n alt='seven eight'><img alt=nine> <em \"b'>ten</em> it's 5\" or less</p><p>end</p>";
+    let cite = stored(&world, "page.html", page);
+    let said = evid(&world, &format!("cat {cite} --text"));
+    let seen = "one two threefour five sixseven eightnine ten it's 5\" or less\nend\n";
+    assert_eq!(said.out(), seen);
+}
+
+#[test]
+fn a_backslash_in_words_is_itself_and_only_before_a_mark_it_makes_that_a_letter() {
+    let world = world();
+    let path = r"C:\temp\new";
+    let with = stored(&world, "with.txt", &format!("the folder {path}\\ is \"full\"\n"));
+    let without = stored(&world, "without.txt", "the folder C:tempnew is full\n");
+    for (cite, words, expected) in [
+        (&with, format!("the folder {path}"), "there"),
+        (&with, r#"is \"full\""#.to_owned(), "there"),
+        (&with, r"\d+".to_owned(), "absent"),
+        (&without, path.to_owned(), "absent"),
+        (&without, "C:tempnew".to_owned(), "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+    // What evid itself writes is read as it was meant, also with such a sign at its end.
+    for quote in [r"folder C:\temp\new\", r#"is "full""#, r#"\ is "full""#] {
+        let mut add = world.evid("work", ["add", "with.txt", "--in", "T-2", "--quote"]);
+        add.arg(quote);
+        let said = run(add);
+        assert_eq!(said.end, End::Exit(0), "{quote} {said:?}");
+        assert_eq!(judged(&world, said.out()), ["there"], "{quote} {said:?}");
+    }
+}
+
+#[test]
+fn a_line_of_a_page_has_the_words_that_a_reader_sees_of_it() {
+    let world = world();
+    let page = "<html><head><meta charset=gbk></head><body>\n<p>The fee is 50.</p>\n<!-- old:\n\
+                <p>The fee is waived.</p>\n--><p>And <b\n class='x'>more</b></p>\n<script>\n\
+                fee(75)\n</script>\n<p>";
+    let bytes = [page.as_bytes(), YEARLY, b"</p>\n<p>The end</p></body></html>\n"].concat();
+    world.write("work/page.html", &bytes);
+    let cite = evid(&world, "add page.html --in T-1").out().trim().to_owned();
+    for (lines, words, expected) in [
+        ("#2", "The fee is 50.", "there"),
+        ("#4", "The fee is waived.", "absent"),
+        ("#5-6", "And more", "there"),
+        ("#6", "more", "there"),
+        ("#6", "class", "absent"),
+        ("#8", "fee(75)", "absent"),
+        ("#10", "年费", "there"),
+        ("#11", "The end", "there"),
+        ("#11", "年费", "absent"),
+        ("", "The fee is waived.", "absent"),
+    ] {
+        let said = judged(&world, &format!("{cite}{lines} \"{words}\"\n"));
+        assert_eq!(said, [expected], "{lines} {words}");
+    }
+}
+
+#[test]
+fn a_letter_from_japan_is_read_by_the_encoding_that_it_names() {
+    let world = world();
+    // "会議は金曜日です" in ISO-2022-JP: signs of ASCII, and nothing but its name tells.
+    let words = b"\x1b$B2q5D$O6bMKF|$G$9\x1b(B";
+    let subject = "Subject: =?ISO-2022-JP?B?GyRCMnE1RBsoQg==?=\n";
+    let head =
+        format!("From: b@example.org\n{subject}Content-Type: text/plain; charset=ISO-2022-JP\n\n");
+    world.write("work/j.eml", &[head.as_bytes(), words, b"\n"].concat());
+    let cite = evid(&world, "add j.eml --in T-1").out().trim().to_owned();
+    for words in ["会議は金曜日です", "subject: 会議"] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), ["there"], "{words}");
+    }
+    assert_eq!(evid(&world, "search 金曜日").end, End::Exit(0));
+}
+
+#[test]
+fn a_log_with_a_few_zeros_in_it_is_a_text_and_a_film_is_not() {
+    let world = world();
+    let lines: String = (0..400).map(|n| format!("09:{:02} payment {n} taken\n", n % 60)).collect();
+    let log = [lines.as_bytes(), b"\0\0\0\n09:17 payment 555 declined\n"].concat();
+    world.write("work/app.log", &log);
+    world.write("work/zeros.img", &[&[0; 9000][..], b"payment\n"].concat());
+    world.write("work/film.mp4", b"\0\0\0\x20ftypisom\xff\xfe\0\0payment declined");
+    let said = evid(&world, "add app.log zeros.img film.mp4 --in T-1");
+    let cite = said.out().lines().next().unwrap().to_owned();
+    let found = evid(&world, "search payment declined --json").json();
+    let things = found["things"].as_array().unwrap();
+    assert_eq!((things.len(), things[0]["cite"].as_str().unwrap()), (1, &*format!("{cite}#402")));
+    assert_eq!(judged(&world, &format!("{cite} \"payment 555 declined\"\n")), ["there"]);
+}
+
+#[test]
+fn marks_that_make_another_letter_are_no_accents_and_a_minus_belongs_to_its_number() {
+    let world = world();
+    stored(&world, "a.txt", "バスは来た\nハスの花\nकी\nCafe\u{301} Zoe\u{308}\n");
+    let lines = |words: &str| {
+        let said = evid(&world, &format!("search {words} --json")).json();
+        said["things"].as_array().unwrap().iter().filter(|hit| hit["loosened"] == "").count()
+    };
+    let counts = ["バス", "ハス", "का", "की", "cafe", "zoe"].map(lines);
+    assert_eq!(counts, [1, 1, 0, 1, 1, 1]);
+
+    let cite = stored(&world, "b.html", "<p>Balance: &minus;500 USD, 3\u{2013}7 days</p>");
+    let text = format!("{cite} \"500 USD\"\n{cite} \"\u{2212}500 USD\"\n");
+    assert_eq!(judged(&world, &text), ["absent", "there"]);
+}
+
+#[test]
+fn a_number_is_whole_only_with_all_that_belongs_to_it() {
+    let world = world();
+    let text = "营收3000亿元，成本1万3000元，重3千克。\nBalance -$5 today, or 5‰.\n1’000 CHF, ３％\n\
+                １，０００ yen; 1，2 and 3\nWithin 5–7 days.\nT-12 is $9.\n";
+    let cite = stored(&world, "a.txt", text);
+    for (words, expected) in [
+        ("营收3000", "absent"),
+        ("营收3000亿", "there"),
+        ("成本1万", "absent"),
+        ("3000元", "absent"),
+        ("成本1万3000", "there"),
+        ("重3", "there"),
+        ("$5 today", "absent"),
+        ("-$5", "there"),
+        ("or 5", "absent"),
+        ("1", "there"),
+        ("000 CHF", "absent"),
+        ("1’000", "there"),
+        ("000 yen", "absent"),
+        ("Within 5", "absent"),
+        ("7 days", "absent"),
+        ("$9", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+}
+
+#[test]
+fn a_word_is_whole_only_with_the_marks_on_its_letters() {
+    let world = world();
+    let text = "Dr Mu\u{308}ller. कर्म\nمی\u{200c}خواهم Donau\u{ad}dampf\nค่าธรรมเนียมรายปี\n";
+    let cite = stored(&world, "a.txt", text);
+    for (words, expected) in [
+        ("Dr Mu", "absent"),
+        ("Dr Mu\u{308}ller", "there"),
+        ("कर", "absent"),
+        ("می", "absent"),
+        ("Donau", "absent"),
+        // Thai sets no blanks between its words.
+        ("ค่าธรรมเนียม", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+}
+
+#[test]
+fn quotation_marks_in_pairs_are_a_part_of_the_words() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "The fee is “waived” for members only.\n他说「好」了。\n");
+    for (words, expected) in [
+        ("“The fee is “waived” for members”", "there"),
+        ("“The fee is “waived” for everybody”", "absent"),
+        ("「他说「好」了」", "there"),
+        ("“The fee is “waived for members”", "could not look"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} {words}\n\nMore.\n")), [expected], "{words}");
+    }
+}
+
+#[test]
+fn the_marks_that_begin_each_line_of_a_quotation_or_a_comment_are_no_words() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "one two three four\n");
+    for text in [
+        "> C \"one two\n> three\"",
+        "> > C\n> > \"one two\n> > three\"",
+        "  // C \"one two\n  // three\"",
+        "// C\n// \"one two\n// three\"",
+        " * C \"one two\n * three\"",
+        "# C \"one\n# two\n# three\"",
+        "+C \"one two\n+three\"",
+        "- C \"one two\n  three\"",
+        "C \"one two\r\nthree\"",
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), ["there"], "{text}");
+    }
+    // An empty line ends the paragraph, also where it is marked, and where it ends in CRLF.
+    for text in ["> C \"one two\n>\n> three\"", "C \"one two\r\n\r\nthree\"", "C \"one\n \nthree\""]
+    {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), ["could not look"], "{text}");
+    }
+}
+
+/// What a program writes that keeps a citation with its words in a string of JSON or YAML.
+#[test]
+fn words_in_a_string_of_json_are_read_as_the_string_says() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "The \"fee\" is 40 \\ a year.\n年费免了。\nThe end\n");
+    for (words, expected) in [
+        ("is 40", "there"),
+        ("is 45", "absent"),
+        ("The \"fee\" is 40", "there"),
+        ("The \"fee\" is 45", "absent"),
+        ("40 \\ a year", "there"),
+        ("年费免了。\nThe end", "there"),
+    ] {
+        let quoted = words.replace('"', "\\\"");
+        let string = serde_json::to_string(&format!("see {cite} \"{quoted}\", and more")).unwrap();
+        for string in [string.replace('年', "\\u5e74"), string] {
+            assert_eq!(judged(&world, &format!("{{\"why\": {string}}}\n")), [expected], "{string}");
+        }
+    }
+    for (text, expected) in [
+        ("x: \"\\\"C\\\" \\\"is 40\\\"\"", "there"),
+        ("x: \"C \\\"is\n    40\\\"\"", "there"),
+        ("x: \"C\", y: \"is \\\"45\\\"\"", "none given"),
+        ("x: \"C \\\"is 40\", y: \"\\\"\"", "could not look"),
+        ("x: \"C \\\"is 40", "could not look"),
+        ("x: \"C \\\"\\\"\"", "none given"),
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
+    }
+}
+
+/// Tables and lists without blanks: whether a comma parts two cells or stands in a number shows
+/// in the kind of the file, and else in the digits between the commas.
+#[test]
+fn a_cell_of_a_table_is_whole_and_a_number_with_a_comma_too() {
+    let world = world();
+    let csv = "date,amount,balance,\"with, comma\"\n2031-05-01,95,1200\n\
+               2031-05-02,-30.50,\"1,169.50\"\n2031-05-03,5,100\n";
+    let csv = stored(&world, "b.csv", csv);
+    let semicolons = stored(&world, "e.csv", "date;amount\n2031-05-01;3,50\n");
+    let list = stored(&world, "l.json", "[1,95,1200]\n[\"1,200\",7]\n");
+    let plain = stored(&world, "p.txt", "sum 1,95,1200 of 1,200,300 or 12,00,000 and 3,50\n");
+    let judge = |cite: &str, cases: &[(&str, &str)]| {
+        for (words, expected) in cases {
+            let said = judged(&world, &format!("{cite} \"{words}\"\n"));
+            assert_eq!(said, [*expected], "{cite} {words}");
+        }
+    };
+    judge(&csv, &[("95", "there"), ("1200", "there"), ("2031-05-01,95", "there")]);
+    judge(&csv, &[("95,1200", "there"), ("5", "there"), ("100", "there"), ("5,100", "there")]);
+    judge(&csv, &[("-30.50", "there"), ("30.50", "absent"), ("1,169.50", "there")]);
+    judge(&csv, &[("169.50", "absent"), ("1", "absent"), ("20", "absent")]);
+    judge(&semicolons, &[("3,50", "there"), ("3", "absent"), ("50", "absent")]);
+    judge(&list, &[("95", "there"), ("[1,95", "there"), ("1,200", "there"), ("200", "absent")]);
+    judge(&plain, &[("95", "there"), ("1,95", "there"), ("200", "absent"), ("3", "absent")]);
+    judge(&plain, &[("1,200", "absent"), ("12,00,000", "there"), ("12", "absent")]);
+    for (word, count) in [("95", 3), ("1200", 3), ("30.50", 0), ("200", 0), ("\"95,1200\"", 3)] {
+        let said = evid(&world, &format!("search '{word}' --json")).json();
+        let hits = said["things"].as_array().unwrap().iter();
+        let hits = hits.filter(|hit| hit["loosened"] == "").count();
+        assert_eq!(hits, count, "{word}: {said}");
+    }
+}
+
+/// How a price list is set on a page: tags that touch, and a small number for a footnote.
+#[test]
+fn what_touches_on_a_page_is_read_apart_if_it_looks_so() {
+    let world = world();
+    let page = "<div><span>Annual fee</span><span>$95</span></div>\
+                <p>Price $100<sup>1</sup> per year</p>\
+                <p><span>Balance:</span><span>40</span></p>\
+                <p><span>Total</span><span>(USD)</span></p>\
+                <p><span>$</span><span>12.</span><span>50</span> a month</p>\
+                <p>10<sup>6</sup> m<sup>2</sup>, the 1<sup>st</sup></p>\
+                <p><b>W</b><b>ord</b></p><template>unseen words</template>\
+                <div><template shadowrootmode=\"open\"><p>shown words</p></template></div>\n";
+    let cite = stored(&world, "p.html", page);
+    for (words, expected) in [
+        ("Annual fee $95", "there"),
+        ("Price $100", "there"),
+        ("Price $1001", "absent"),
+        ("Balance: 40", "there"),
+        ("Total (USD)", "there"),
+        ("$12.50 a month", "there"),
+        ("12", "absent"),
+        ("106", "absent"),
+        ("m2", "there"),
+        ("the 1st", "there"),
+        ("Word", "there"),
+        ("unseen words", "absent"),
+        ("shown words", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+    assert_eq!(evid(&world, "search '\"annual fee $95\"'").end, End::Exit(0));
+    assert_eq!(evid(&world, "search '$12.50'").end, End::Exit(0));
+}
+
+#[test]
+fn words_behind_wide_brackets_in_yaml_and_in_escaped_letters_are_seen() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "年费 100 元\nit's free\n");
+    for (text, expected) in [
+        ("（见 C）「年费 100 元」", "there"),
+        ("【C】「年费 999 元」", "absent"),
+        ("《C》\n「年费 999 元」", "absent"),
+        ("why: 'C \"it''s free\"'", "there"),
+        ("why: 'C \"it''s dear\"'", "absent"),
+        ("{\"why\": \"C \\u300c\\u5e74\\u8d39 100 \\u5143\\u300d\"}", "there"),
+        ("{\"why\": \"C \\u300c\\u5e74\\u8d39 999 \\u5143\\u300d\"}", "absent"),
+        ("{\"why\": \"\\u89c1C\\uff1a\\\"\"}", "none given"),
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
+    }
+}

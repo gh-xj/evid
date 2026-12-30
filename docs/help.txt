@@ -1,3 +1,25 @@
-evid is not ready: it has no commands yet and keeps nothing.
-It will keep what reaches an agent from outside as it came, to be found, cited and checked.
-For now it understands only what is listed here.
+evid keeps originals (pages, letters, exports, what a command printed) as they came; none is changed
+or deleted. Each gets a citation that leads back to it: the path where it lies, with 16 digits of
+its SHA-256.      .evid/T-12/fee-table.0000000000000000.html "words you rely on"
+
+  evid add THING...    a file, folder, - (stdin), or at the end -- COMMAND ARGS; prints its citation
+      --in PLACE       what it belongs to, such as T-12       --from TEXT  where, or whom, from
+      --quote "WORDS"  what you rely on in it                 --when DAY   if not read today; or now
+      --name NAME      as in fee-RETOLD.txt, page-CUT.html: say so if it is not the thing itself
+  evid ls [WHAT]       the places; of a place its files; of a file its versions and their story
+  evid cat WHAT        its bytes, compared first; with --text as a reader sees it
+  evid search [WORDS]  the lines that have all these words, newest first: citation, when, from whom
+      --in PLACE or NAME (all its versions)  --from WHOM  --when DAY or DAY..DAY; a time is a DAY
+      None? Older versions, one condition less, some of the words, so marked. Many? The newest 20.
+  evid check TEXT...   your text or folder: does each citation open, and hold the words behind it?
+  evid check           whole store: all there, unchanged?  A place: --in PLACE [--every 31d: late?]
+WHAT is a citation or its 16 digits; a place; or a name, T-12/fee-table.html: its newest version.
+
+  What happened around 09:15?    evid search --when "2031-05-03 09:05..2031-05-03 09:25"
+  Stored by mistake?             evid add WHAT --wrong "WHY"             it stays, and says so
+  Looked at PLACE: nothing new?  echo none | evid add - --in PLACE --name look.txt
+  Found nothing, to be cited?    evid search WORDS | evid add - --name none.txt
+  Too big, too private to copy?  evid add --in PLACE --name FILE.sha256 -- shasum -a 256 "$PWD/FILE"
+Exit 0 yes, 1 no, 2 not understood, 3 could not look. --json for programs, --dry-run to see it first
+The store is the nearest .evid above you (mkdir .evid makes one), else ~/.evid; rg WORD .evid works.
+evid does not fetch, is no backup, looks for no secrets. EVID_BY=NAME: who you are. evid --version

@@ -21,14 +21,13 @@ use std::time::Duration;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 
 use evid::bytes::{
-    Differs, Doing, Doubt, Namesake, NotPlaced, NotStaged, Placed, Staged, leftovers, make_folder,
-    namesakes, stage, stage_folder,
+    Doubt, NotStaged, Placed, Staged, adopt, is_temporary, make_folder, stage, stage_once,
 };
 
-use super::kill::kill_writers;
-use super::race::{race_for_a_file, race_for_a_folder};
+use super::kill::{kill_writers, kill_writers_of_lines};
+use super::race::{race_for_a_file, race_for_the_end};
 use super::writer::Task;
-use super::{Scratch, content, is_whole, names_in};
+use super::{Scratch, content, is_whole, names_in, place, staged_in};
 
 /// `é` as one character and as two.
 const ONE: &str = "caf\u{e9}";
@@ -138,12 +137,17 @@ impl Drop for Image {
 
 /// Stores the bytes of a writer under a name. `Err`: the name was taken, and here they are.
 fn stored(folder: &Path, name: &str, number: u64) -> Result<Vec<Doubt>, Staged> {
-    let staged = stage(folder, &mut content(number).as_slice()).unwrap();
-    match staged.place(&folder.join(name)) {
-        Ok(Placed::New(doubts)) => Ok(doubts),
-        Ok(Placed::Taken(staged)) => Err(staged),
-        Err(not_placed) => panic!("{not_placed}"),
+    match place(staged_in(folder, &content(number)), &folder.join(name)) {
+        Placed::New(doubts) => Ok(doubts),
+        Placed::Taken(staged) => Err(staged),
+        other @ (Placed::Not(..) | Placed::Unconfirmed(_)) => panic!("{other:?}"),
     }
+}
+
+/// Fails if a temporary file is left in the folder.
+fn no_temporary_in(folder: &Path) {
+    let names = names_in(folder);
+    assert!(!names.iter().any(|name| is_temporary(name)), "{names:?}");
 }
 
 /// Whether the disk has a rename that cannot replace, tried on two files of its own.
@@ -169,52 +173,37 @@ fn a_file_is_stored_once_and_the_doubts_are_said(store: &Path, does: &Does) {
     is_whole(&store.join("original"), 1);
     lost.discard().unwrap();
     assert_eq!(names_in(store), ["original"]);
-    assert_eq!(leftovers(store).unwrap(), []);
 }
 
-fn a_folder_is_stored_once_and_goes_into_no_other(store: &Path) {
-    let one_step = renames_in_one_step(store);
-    let arrival = |number| {
-        let folder = stage_folder(store).unwrap();
-        stored(folder.path(), "who", number).unwrap();
-        folder
-    };
-    let Ok(Placed::New(doubts)) = arrival(3).place(&store.join("arrival")) else {
-        panic!("the folder was not given its name")
-    };
-    // A folder is never read-only, so of the doubts only the one about the step is left.
-    let of_the_step: Vec<Doubt> = (!one_step).then_some(Doubt::NotInOneStep).into_iter().collect();
-    assert_eq!(doubts, of_the_step);
-
-    // Taken is taken: by a folder with something in it, by an empty one (which a plain
-    // rename replaces without a word, on every disk measured), and by a file.
-    make_folder(&store.join("empty")).unwrap();
-    for taken in ["arrival", "empty", "original"] {
-        let Ok(Placed::Taken(back)) = arrival(4).place(&store.join(taken)) else {
-            panic!("{taken} was replaced or mixed into")
-        };
-        is_whole(&back.path().join("who"), 4);
+/// Taken is taken: by a folder with something in it and by an empty one, which a plain rename
+/// could replace.
+fn a_folder_at_the_name_takes_it(store: &Path) {
+    for folder in ["empty", "full"] {
+        assert!(make_folder(store, &store.join(folder)).unwrap());
     }
-    assert_eq!(names_in(&store.join("arrival")), ["who"]);
-    is_whole(&store.join("arrival/who"), 3);
+    stored(&store.join("full"), "who", 3).unwrap();
+    for taken in ["empty", "full"] {
+        let back = stored(store, taken, 4).unwrap_err();
+        is_whole(back.path(), 4);
+        back.discard().unwrap();
+    }
     assert_eq!(names_in(&store.join("empty")), [] as [&str; 0]);
-    is_whole(&store.join("original"), 1);
+    assert_eq!(names_in(&store.join("full")), ["who"]);
+    is_whole(&store.join("full/who"), 3);
 }
 
-fn names_that_differ_in_case_or_form_are_found_and_said_to(store: &Path, does: &Does) {
-    let namesake = |name: &str, differs| Namesake { name: name.into(), differs };
+/// Which names a disk takes for one, and in which form it hands a name back.
+fn names_that_differ_in_case_or_form(store: &Path, does: &Does) {
     stored(store, "Notes.txt", 5).unwrap();
-    let found = |asked: &str| namesakes(store, OsStr::new(asked)).unwrap();
+    let has = |name: &str| names_in(store).iter().any(|there| there == name);
     match does.case {
         Case::Folded => {
             stored(store, "NOTES.TXT", 6).unwrap_err().discard().unwrap();
-            assert_eq!(found("NOTES.TXT"), [namesake("Notes.txt", Differs::InCase)]);
+            assert!(has("Notes.txt") && !has("NOTES.TXT"), "{:?}", names_in(store));
         }
         Case::ToldApart => {
             stored(store, "NOTES.TXT", 6).unwrap();
-            let both =
-                [namesake("NOTES.TXT", Differs::InNothing), namesake("Notes.txt", Differs::InCase)];
-            assert_eq!(found("NOTES.TXT"), both);
+            assert!(has("Notes.txt") && has("NOTES.TXT"), "{:?}", names_in(store));
             is_whole(&store.join("NOTES.TXT"), 6);
         }
     }
@@ -224,10 +213,10 @@ fn names_that_differ_in_case_or_form_are_found_and_said_to(store: &Path, does: &
     stored(store, ONE, 7).unwrap();
     stored(store, TWO, 8).unwrap_err().discard().unwrap();
     let kept = match does.form {
-        Form::AsGiven => namesake(ONE, Differs::InForm),
-        Form::InTwo => namesake(TWO, Differs::InNothing),
+        Form::AsGiven => ONE,
+        Form::InTwo => TWO,
     };
-    assert_eq!(found(TWO), [kept]);
+    assert!(has(kept), "{:?}", names_in(store));
     is_whole(&store.join(TWO), 7);
 }
 
@@ -242,8 +231,8 @@ fn the_system_takes_whatever_is_named_as_a_companion_is(store: &Path, does: &Doe
     assert_eq!(still_mine, does.keeps_read_only, "what stood at ._beside");
 
     // So evid gives nobody such a name, on any disk.
-    let staged = stage(store, &mut content(11).as_slice()).unwrap();
-    let Err(NotPlaced::Still(staged, failed)) = staged.place(&store.join("._original")) else {
+    let staged = staged_in(store, &content(11));
+    let Placed::Not(staged, failed) = place(staged, &store.join("._original")) else {
         panic!("a name of the system's companions was given")
     };
     assert_eq!(failed.cause.kind(), ErrorKind::InvalidInput, "{failed}");
@@ -256,14 +245,20 @@ fn the_system_takes_whatever_is_named_as_a_companion_is(store: &Path, does: &Doe
 /// where they are, whole, and nothing of them is copied over.
 fn nothing_is_placed_from_another_disk(store: &Path) {
     let elsewhere = Scratch::new("another-disk");
-    let staged = stage(elsewhere.path(), &mut content(12).as_slice()).unwrap();
-    let Err(NotPlaced::Still(staged, failed)) = staged.place(&store.join("from-afar")) else {
+    let staged = staged_in(elsewhere.path(), &content(12));
+    let Placed::Not(staged, failed) = place(staged, &store.join("from-afar")) else {
         panic!("bytes were placed from one disk on another")
     };
-    assert_eq!((failed.doing, failed.cause.kind()), (Doing::Placing, ErrorKind::CrossesDevices));
+    assert_eq!((failed.doing, failed.cause.kind()), ("giving the name", ErrorKind::CrossesDevices));
     assert_eq!(names_in(store), [] as [&str; 0]);
     let [left] = names_in(elsewhere.path()).try_into().unwrap();
     is_whole(&elsewhere.path().join(left), 12);
+
+    // Staged once more on the disk of the name, they get it, and the first copy is still there.
+    let again = staged.again_in(store).unwrap();
+    assert!(matches!(place(again, &store.join("from-afar")), Placed::New(_)));
+    is_whole(&store.join("from-afar"), 12);
+    assert_eq!(names_in(elsewhere.path()).len(), 1);
     staged.discard().unwrap();
 }
 
@@ -274,46 +269,46 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     let Some(image) = Image::attach(name, 34, format) else { return };
     let folder = |name: &str| {
         let folder = image.mount.join(name);
-        make_folder(&folder).unwrap();
+        make_folder(&image.mount, &folder).unwrap();
         folder
     };
     let store = folder("store");
     a_file_is_stored_once_and_the_doubts_are_said(&store, does);
-    a_folder_is_stored_once_and_goes_into_no_other(&store);
-    names_that_differ_in_case_or_form_are_found_and_said_to(&store, does);
+    a_folder_at_the_name_takes_it(&store);
+    names_that_differ_in_case_or_form(&store, does);
     the_system_takes_whatever_is_named_as_a_companion_is(&folder("beside"), does);
     nothing_is_placed_from_another_disk(&folder("afar"));
 
     let barrier = image.mount.join("barrier");
     race_for_a_file(&folder("race-files"), &barrier);
-    race_for_a_folder(&folder("race-folders"), &barrier);
+    race_for_the_end(&folder("race-lines"), &barrier);
     kill_writers(Task::File, &folder("kill-files"), 40);
-    kill_writers(Task::Folder, &folder("kill-folders"), 40);
+    kill_writers_of_lines(&folder("kill-lines"), 20);
 }
 
 #[test]
-#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+#[ignore = "long: a disk image, 72 writers that race and 60 that are killed, about 8 seconds"]
 fn fat32_keeps_nothing_read_only_and_evid_says_what_the_disk_cannot_do() {
     let does = Does { keeps_read_only: false, case: Case::Folded, form: Form::InTwo };
     on_an_image("fat32", "MS-DOS FAT32", &does);
 }
 
 #[test]
-#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+#[ignore = "long: a disk image, 72 writers that race and 60 that are killed, about 8 seconds"]
 fn exfat_keeps_nothing_read_only_and_evid_says_what_the_disk_cannot_do() {
     let does = Does { keeps_read_only: false, case: Case::Folded, form: Form::InTwo };
     on_an_image("exfat", "ExFAT", &does);
 }
 
 #[test]
-#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+#[ignore = "long: a disk image, 72 writers that race and 60 that are killed, about 8 seconds"]
 fn apfs_that_tells_case_apart_keeps_both_spellings_and_every_promise() {
     let does = Does { keeps_read_only: true, case: Case::ToldApart, form: Form::AsGiven };
     on_an_image("apfs-case", "Case-sensitive APFS", &does);
 }
 
 #[test]
-#[ignore = "long: a disk image, 48 writers that race and 80 that are killed, about 8 seconds"]
+#[ignore = "long: a disk image, 72 writers that race and 60 that are killed, about 8 seconds"]
 fn hfs_keeps_every_promise_and_hands_names_back_in_another_form() {
     let does = Does { keeps_read_only: true, case: Case::Folded, form: Form::InTwo };
     on_an_image("hfs", "HFS+", &does);
@@ -323,7 +318,7 @@ fn hfs_keeps_every_promise_and_hands_names_back_in_another_form() {
 fn fills_up(name: &str, format: &str) {
     let Some(image) = Image::attach(name, 2, format) else { return };
     let store = image.mount.join("store");
-    make_folder(&store).unwrap();
+    make_folder(&image.mount, &store).unwrap();
     stored(&store, "before", 1).unwrap();
 
     let mut too_much = io::repeat(7).take(4 << 20);
@@ -331,12 +326,12 @@ fn fills_up(name: &str, format: &str) {
     let NotStaged::Disk { failed, left: None } = &not_staged else { panic!("{not_staged:?}") };
     assert_eq!(failed.cause.kind(), ErrorKind::StorageFull, "{failed}");
     // Every disk measured says so while the bytes are written, not when they are flushed.
-    assert_eq!(failed.doing, Doing::Writing, "{failed}");
+    assert_eq!(failed.doing, "writing", "{failed}");
     assert!(not_staged.to_string().ends_with(": the disk is full"), "{not_staged}");
 
     // Nothing has a final name that had none before, and half a file is not left either.
     assert_eq!(names_in(&store), ["before"]);
-    assert_eq!(leftovers(&store).unwrap(), []);
+    no_temporary_in(&store);
     is_whole(&store.join("before"), 1);
     // The room that the half file took is free again.
     stored(&store, "after", 2).unwrap();
@@ -365,4 +360,65 @@ fn exfat_that_fills_up_in_the_middle_of_a_write_keeps_no_part_of_the_file() {
 #[ignore = "long: a disk image of 2 MB, about 2 seconds"]
 fn hfs_that_fills_up_in_the_middle_of_a_write_keeps_no_part_of_the_file() {
     fills_up("full-hfs", "HFS+");
+}
+
+/// Bytes that come once, more of them than a small disk has room for.
+fn once() -> impl Read {
+    io::repeat(7).take(3 << 20).chain(io::repeat(9).take(1 << 20))
+}
+
+#[test]
+#[ignore = "long: a disk image of 2 MB, about 2 seconds"]
+fn what_comes_once_lands_whole_in_the_second_folder_when_the_first_fills_up_half_way() {
+    let Some(image) = Image::attach("once", 2, "APFS") else { return };
+    let other = Scratch::new("once-other");
+    let at_home = || Some(other.path().to_owned());
+    let (staged, why) = stage_once(&image.mount, &at_home, &mut once()).unwrap();
+    let Some(NotStaged::Disk { failed, .. }) = &why else { panic!("{why:?}") };
+    assert_eq!((failed.doing, failed.cause.kind()), ("writing", ErrorKind::StorageFull));
+    assert!(staged.path().starts_with(other.path()));
+    let mut expected = Vec::new();
+    once().read_to_end(&mut expected).unwrap();
+    assert!(fs::read(staged.path()).unwrap() == expected, "not the bytes that came");
+    assert_eq!(staged.size(), expected.len() as u64);
+    // The half that the first disk took is gone.
+    let left = names_in(&image.mount);
+    assert!(!left.iter().any(|name| is_temporary(name)), "{left:?}");
+    staged.discard().unwrap();
+}
+
+#[test]
+#[ignore = "long: a disk image of 2 MB, about 2 seconds"]
+fn when_both_folders_fail_the_answer_names_where_the_first_half_lies() {
+    let Some(image) = Image::attach("once-both", 2, "APFS") else { return };
+    let (first, second) = (image.mount.join("first"), image.mount.join("second"));
+    for folder in [&first, &second] {
+        assert!(make_folder(&image.mount, folder).unwrap());
+    }
+    let other = || Some(second.clone());
+    let said = stage_once(&first, &other, &mut once()).unwrap_err();
+    let [half] = names_in(&first).try_into().unwrap();
+    let half = first.join(half);
+    assert!(said.contains(&format!("the first part of it lies in {half:?}")), "{said}");
+    assert!(said.contains("; and "), "{said}");
+    // It holds the beginning of what came.
+    let half = fs::read(half).unwrap();
+    assert!(!half.is_empty() && half.iter().all(|byte| *byte == 7), "{} bytes", half.len());
+    assert_eq!(names_in(&second), [] as [&str; 0]);
+}
+
+/// What a storing left that was cut short gets its name as anything does: what the disk
+/// cannot promise of it is the same.
+#[test]
+#[ignore = "long: a disk image, about 2 seconds"]
+fn on_fat32_what_is_adopted_comes_with_the_same_doubts_as_what_is_staged() {
+    let Some(image) = Image::attach("adopt-fat32", 34, "MS-DOS FAT32") else { return };
+    let new = stored(&image.mount, "staged", 1).unwrap();
+    let left = staged_in(&image.mount, &content(2)).path().to_owned();
+    let adopted = adopt(&left).unwrap();
+    let Placed::New(doubts) = place(adopted, &image.mount.join("adopted")) else {
+        panic!("the name was not given")
+    };
+    is_whole(&image.mount.join("adopted"), 2);
+    assert_eq!(doubts, new);
 }

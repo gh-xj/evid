@@ -1,0 +1,225 @@
+//! `evid check`: whether all that a store or a place has is there and is what it was;
+//! whether somebody looked into a place in time; and, in `cited`, whether a text holds.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+
+use serde_json::json;
+
+use crate::answer::{Answer, Missed, Row, many, once};
+use crate::args::Asked;
+use crate::day::{Due, Moment};
+use crate::name::Place;
+use crate::note::Line;
+use crate::story::{Lies, Story, Thing};
+use crate::surface::{EVERY, IN, TEXT};
+use crate::tell::{elsewhere, facts, harm, row, size};
+use crate::what::{self, Meant, shell_path};
+use crate::{Exit, cited, each};
+
+/// So many things that were cut short are named one by one.
+const CUT: usize = 5;
+
+pub fn run(asked: &Asked<'_>) -> Answer {
+    let (texts, place, due) = (asked.all(), asked.value(&IN), Due::read(asked.value(&EVERY)));
+    let refused = if !texts.is_empty() && (asked.has(&IN) || asked.has(&EVERY)) {
+        "a text or a place, one at a time: write evid check TEXT, or evid check --in PLACE"
+    } else if !texts.is_empty() {
+        return cited::run(asked).as_verdict();
+    } else if asked.has(&TEXT) {
+        "--text shows what a text relies on: write evid check --text FILE"
+    } else if asked.has(&EVERY) && due.is_none() {
+        "--every is a span of time: write --every 31d, or --every 1d/7d for something new too"
+    } else if asked.has(&EVERY) && !asked.has(&IN) {
+        "--every is asked of a place: write evid check --in PLACE --every 31d"
+    } else {
+        ""
+    };
+    if !refused.is_empty() {
+        return Answer::refused(refused);
+    }
+    let answer = what::about(place, |story, meant, _| match (meant, due) {
+        (Meant::Place(place), Some(due)) => in_time(story, &place, due),
+        (Meant::Place(place), None) => whole(story, &place),
+        (Meant::Thing(thing), _) => {
+            let path = shell_path(&story.path(thing));
+            Answer::refused(format!("this is a thing: write evid check {path}"))
+        }
+        // Into a place that is not there nobody ever looked: it is late, whatever is asked.
+        (Meant::Nothing, Some(_)) => what::nothing(story, place),
+        (Meant::Nothing, None) => Answer { exit: Exit::CouldNot, ..what::nothing(story, place) },
+    });
+    answer.as_verdict()
+}
+
+/// Reads all originals again, and says what else in the store is worth a look.
+fn whole(story: &Story, place: &Place) -> Answer {
+    let things = story.things.iter().filter(|thing| thing.at.place.is_in(place));
+    let things: Vec<&Thing> = things.collect();
+    let seen = each(&things, |thing| {
+        let not = harm(story, thing);
+        let elsewhere = if not.is_none() { elsewhere(story, thing) } else { Vec::new() };
+        (not, elsewhere)
+    });
+    let (mut rows, mut missed, mut said) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut count, mut taken, mut bytes, mut files) = (0, 0, 0, BTreeSet::new());
+    for (thing, (not, elsewhere)) in things.iter().zip(seen) {
+        let (cite, is_there) = (story.cite(thing), not.is_none());
+        let is_out = not.as_ref().is_some_and(|not| not.word == "taken out");
+        taken += usize::from(is_out);
+        // A file counts once, however many paths lead to it.
+        if !is_out && (!is_there || files.insert(story.lies_at(thing))) {
+            (count, bytes) = (count + 1, bytes + if is_there { thing.size() } else { 0 });
+        }
+        let not = not.map(|not| (cite.clone(), not)).into_iter();
+        let elsewhere = elsewhere.into_iter();
+        let elsewhere = elsewhere.filter_map(|(path, not)| Some((format!("{cite}: {path}"), not?)));
+        for (what, not) in not.chain(elsewhere) {
+            if is_out {
+                continue;
+            } else if not.exit == Exit::CouldNot {
+                missed.push(Missed::new(what, not.why));
+            } else {
+                let mut row = row(story, thing, thing.name());
+                row.text = format!("{what}  {}: {}", not.word, not.why);
+                row.keys.insert("bytes".to_owned(), not.word.into());
+                row.keys.insert("why".to_owned(), not.why.into());
+                rows.push(row);
+            }
+        }
+        // What was called a mistake raises no doubts any more, but its bytes are looked at.
+        if is_there && !thing.is_mistake() {
+            let facts = facts(story, thing, story.name_as(thing, ""));
+            let facts = facts.into_iter().filter(|fact| fact.key != "newer");
+            said.extend(facts.map(|fact| (fact.said, cite.clone())));
+        }
+    }
+    let of = story.shelf.store.cite(place);
+    let bad = rows.len();
+    let taken = if taken > 0 { format!("; taken out: {taken}") } else { String::new() };
+    let all = many(count, "original");
+    let (exit, first) = match (count, bad, missed.len()) {
+        (0, ..) => (Exit::CouldNot, format!("there is nothing in {of} to check{taken}")),
+        (_, 0, 0) => {
+            let bytes = size(bytes);
+            (Exit::Yes, format!("{of}: {all}, there and unchanged, {bytes}{taken}"))
+        }
+        (_, _, unseen) => {
+            let first = format!("{of}: {all}, {bad} not as they came, {unseen} not seen");
+            (if bad > 0 { Exit::No } else { Exit::Yes }, first + &taken)
+        }
+    };
+    let aside = once(said).into_iter().chain(of_the_store(story, place)).collect();
+    missed.extend(story.shelf.missed.clone());
+    let mut answer = Answer { rows, aside, ..Answer::new(exit, Some(first)) };
+    for (paths, what) in [(&story.shelf.cut, "cut short"), (&story.shelf.strays, "not evid's")] {
+        let paths = paths.iter().filter(|path| is_in(path, place));
+        answer.also(paths.map(|path| json!({"file": path, "bytes": what})));
+    }
+    let damaged = story.shelf.damaged.iter();
+    answer.also(damaged.map(|(at, twin)| json!({"line": at, "bytes": "damaged", "twin": twin})));
+    answer.missing(missed, Exit::Yes)
+}
+
+/// Whether the file at this path of the store lies in a place.
+fn is_in(path: &str, place: &Place) -> bool {
+    Place::there(path.rsplit_once('/').map_or("", |(folder, _)| folder)).is_in(place)
+}
+
+/// What is worth knowing of the store around the things: files that are not evid's, or were
+/// cut short, and lines of notes that are damaged, strange, or stand there only once.
+fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
+    let (shelf, mut lines, mut said) = (story.shelf, Vec::new(), Vec::new());
+    let root = &shelf.store.root;
+    let cut: Vec<&String> = shelf.cut.iter().filter(|path| is_in(path, place)).collect();
+    let (cut, unnamed) = if shelf.is_in_work { (Vec::new(), cut) } else { (cut, Vec::new()) };
+    for path in cut.iter().take(CUT).map(|path| root.join(path)) {
+        let Ok(seen) = fs::metadata(&path) else { continue };
+        let when = seen.modified().ok().and_then(Moment::of).map(|when| when.short());
+        let (when, big) = (when.unwrap_or_default(), size(seen.len()));
+        let (folder, path) = (shell_path(path.parent().unwrap_or(root)), shell_path(&path));
+        let store = format!("to store what came: evid add {path} --in {folder}");
+        lines.push(format!("cut short, last written {when}, {big}; {store}"));
+    }
+    lines.extend((cut.len() > CUT).then(|| format!("{} more were cut short", cut.len() - CUT)));
+    let why = "an evid is at work and will name it, or it was cut short: check again later";
+    said.extend(unnamed.into_iter().map(|path| (why.to_owned(), path.clone())));
+    // A thing that lost its digits lies in such a file, and that was said of the thing.
+    let lost = story.things.iter().filter_map(|thing| match &thing.lies {
+        Lies::Moved(path) => Some(path),
+        Lies::Here | Lies::TakenOut | Lies::NotHereYet | Lies::Lost | Lies::Unseen => None,
+    });
+    let lost: BTreeSet<&String> = lost.collect();
+    let strays = shelf.strays.iter().filter(|path| is_in(path, place) && !lost.contains(path));
+    said.extend(strays.map(|path| ("not evid's, and left alone".to_owned(), path.clone())));
+    for (at, has_twin) in &shelf.damaged {
+        let twin = if *has_twin { "its twin is whole" } else { "and no whole twin is there" };
+        said.push((format!("a line of the notes is damaged, {twin}"), at.clone()));
+    }
+    for line in &story.ahead {
+        let why = "a line is ahead of now, and counts as the oldest";
+        said.push((why.to_owned(), line.id.clone()));
+    }
+    let strange = story.strange.iter();
+    said.extend(
+        strange.map(|(line, what)| (format!("a newer evid wrote {what}"), line.id.clone())),
+    );
+    for (path, lacking) in shelf.lacking.iter().filter(|_| !shelf.is_in_work) {
+        let count = many(lacking.lines().count(), "line");
+        let why = format!("its twin has {count} that it lacks; the next add mends that");
+        said.push((why, path.display().to_string()));
+    }
+    lines.extend(once(said));
+    lines
+}
+
+/// Whether the last look into a place, and the last new thing in it, are recent enough.
+fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
+    let now = Moment::now();
+    let last = |place: &Place| {
+        let (mut look, mut firsts) = (Moment::FIRST, BTreeMap::<&str, Moment>::new());
+        for thing in story.things.iter().filter(|thing| thing.at.place.is_in(place)) {
+            for one in thing.looks.iter().filter(|one| !one.line.is_no_look()) {
+                look = look.max(one.time);
+                let first = firsts.entry(&thing.at.file.digits).or_insert(one.time);
+                *first = one.time.min(*first);
+            }
+        }
+        (look, firsts.into_values().max().unwrap_or(Moment::FIRST))
+    };
+    let told = |time: Moment| {
+        let ago = format!("{}, {}", time.short(), time.ago(&now));
+        if time == Moment::FIRST { "never".to_owned() } else { ago }
+    };
+    let (of, (look, new)) = (story.shelf.store.cite(place), last(place));
+    let (mut exit, mut first) = (Exit::Yes, of);
+    let spans = [("last look", look, Some(due.look)), ("last new thing", new, due.new)];
+    for (what, time, span) in spans {
+        let Some(span) = span else { continue };
+        let is_late = time == Moment::FIRST || time.age(&now) > span;
+        exit = if is_late { Exit::No } else { exit };
+        let late = if is_late { "too long ago" } else { "in time" };
+        first.push_str(&format!("; {what} {}: {late}", told(time)));
+    }
+    let names = story.names().into_iter().filter(|(at, _)| at.is_in(place));
+    let is_empty = |thing: &&Thing| thing.last().is_some_and(Line::is_no_look);
+    let tried = names.filter_map(|(place, name)| {
+        let last = story.versions(place, name).last().copied().filter(is_empty);
+        story.failed_last(place, name).or(last)
+    });
+    let tried: Vec<String> = tried.map(|tried| story.cite(tried)).collect();
+    if !tried.is_empty() {
+        exit = Exit::No;
+        first.push_str(&format!("; tried since, and not got: {}", tried.join("  ")));
+    }
+    let below = story.shelf.places.iter().filter(|below| below.is_in(place) && *below != place);
+    let mut below: Vec<_> = below.map(|below| (last(below), below)).collect();
+    below.sort();
+    let row = |((look, new), below): &((Moment, Moment), &Place)| {
+        let text = format!("{below}  last look {}  last new {}", told(*look), told(*new));
+        Row::new(text, json!({"place": below.as_str(), "look": look.text(), "new": new.text()}))
+    };
+    let answer = Answer { rows: below.iter().map(row).collect(), ..Answer::new(exit, Some(first)) };
+    let answer = answer.missing(story.shelf.torn(), Exit::NotUnderstood);
+    answer.missing(story.shelf.missed.clone(), Exit::No)
+}

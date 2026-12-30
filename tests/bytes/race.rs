@@ -1,5 +1,6 @@
 //! Two dozen writers, each a process of its own, that try for one name in the same instant.
 //! One is given it. All the others learn that it is taken, and still have their own bytes.
+//! And as many that add lines to one file at once: every line lands whole.
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use evid::bytes::is_temporary;
 
 use super::writer::{self, Task, Writer};
-use super::{Scratch, alone, is_whole, names_in};
+use super::{Scratch, alone, is_whole, lines_in, names_in};
 
 pub const WRITERS: u64 = 24;
 
@@ -66,24 +67,24 @@ pub fn race_for_a_file(folder: &Path, barrier: &Path) {
     assert_eq!(names_in(folder).len(), expected.len() + 1, "{:?}", names_in(folder));
 }
 
-/// One race of folders for the name `final` in a folder that is empty.
-pub fn race_for_a_folder(folder: &Path, barrier: &Path) {
-    let winner = winner(&race(Task::RaceForFolder, folder, barrier));
-    // Nothing of another writer was mixed into the folder that got the name.
-    assert_eq!(names_in(&folder.join("final")), ["who"]);
-    is_whole(&folder.join("final/who"), winner);
-    // Those that lost are where they were, each with its own file in it.
-    let mut lost = Vec::new();
-    for name in names_in(folder).iter().filter(|name| is_temporary(name)) {
-        let who = folder.join(name).join("who");
-        let number = writer_of(&who);
-        is_whole(&who, number);
-        lost.push(number);
+/// One race for the end of the file `notes` in a folder that is empty: every writer adds its
+/// lines, and all of them are there, whole, each writer's in its order, and nothing else.
+pub fn race_for_the_end(folder: &Path, barrier: &Path) {
+    race_of_lines(Task::RaceForTheEnd, folder, barrier);
+}
+
+fn race_of_lines(task: Task, folder: &Path, barrier: &Path) {
+    let said = race(task, folder, barrier);
+    assert!(said.iter().all(|(_, said)| said == "done\n"), "{said:?}");
+    let lines = lines_in(&folder.join("notes"), writer::SHORT_LINE);
+    assert_eq!((lines.torn, lines.empty), (0, 0), "torn and empty lines");
+    for number in 0..WRITERS {
+        let own = lines.whole.iter().filter(|(whose, _)| *whose == number);
+        let own: Vec<u64> = own.map(|(_, at)| *at).collect();
+        assert_eq!(own, (0..writer::LINES).collect::<Vec<_>>(), "writer {number}");
     }
-    lost.sort();
-    let expected: Vec<u64> = (0..WRITERS).filter(|lost| *lost != winner).collect();
-    assert_eq!(lost, expected);
-    assert_eq!(names_in(folder).len(), expected.len() + 1, "{:?}", names_in(folder));
+    assert_eq!(lines.whole.len() as u64, WRITERS * writer::LINES);
+    assert_eq!(names_in(folder), ["notes"]);
 }
 
 /// So many races, each in a folder of its own.
@@ -111,20 +112,22 @@ fn of_24_writers_that_race_for_one_name_one_is_given_it_and_23_find_it_taken() {
     races("race-files", 3, race_for_a_file);
 }
 
-/// Costs about a second.
+/// The test of the lines has to catch writers that mix them. Costs about a second.
 #[test]
-fn of_24_folders_that_race_for_one_name_one_is_given_it_and_none_is_mixed_into_it() {
-    races("race-folders", 3, race_for_a_folder);
+#[should_panic(expected = "has a")]
+fn writers_that_add_a_line_in_two_writes_are_caught_by_the_race() {
+    let scratch = Scratch::new("race-careless-lines");
+    race_of_lines(Task::CarelessLines, scratch.path(), &scratch.path().join("barrier"));
+}
+
+#[test]
+#[ignore = "long: 960 lines, each flushed on its own, about 13 seconds"]
+fn of_24_writers_that_add_40_lines_each_at_once_every_line_lands_whole() {
+    races("race-lines", 1, race_for_the_end);
 }
 
 #[test]
 #[ignore = "long: 40 races of 24 writers, about 6 seconds"]
 fn of_24_writers_that_race_for_one_name_one_is_given_it_40_times_over() {
     races("race-files-long", 40, race_for_a_file);
-}
-
-#[test]
-#[ignore = "long: 40 races of 24 writers, about 9 seconds"]
-fn of_24_folders_that_race_for_one_name_one_is_given_it_40_times_over() {
-    races("race-folders-long", 40, race_for_a_folder);
 }
