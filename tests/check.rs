@@ -1233,3 +1233,64 @@ fn e912_one_file_handed_over_under_two_spellings_is_one_thing() {
     assert_eq!(said.out().lines().count(), 1, "{said:?}");
     assert_eq!(things(&evid(&world, "ls T-1 --json")).len(), 1);
 }
+
+/// The first sentence counts those that hold with a doubt, and only those: 762 citations without
+/// words behind them were all counted as doubtful.
+#[test]
+fn a_doubt_is_counted_and_a_citation_without_words_is_none() {
+    let world = world();
+    let old = keep(&world, "T-1", "fees.txt", b"the fee is 40\n");
+    let sound = keep(&world, "T-1", "rule.txt", b"no refund\n");
+    let mistake = keep(&world, "T-1", "slip.txt", b"seat 12\n");
+    let plain = format!("{sound}\n{sound} \"no refund\"\n");
+    let first = |text: &str| {
+        let said = checked(&world, text);
+        (said.json()["say"][0].as_str().unwrap().to_owned(), things(&said))
+    };
+    let (said, _) = first(&plain);
+    assert!(said.ends_with("words there: 1, no words given: 1"), "{said}");
+
+    keep(&world, "T-1", "fees.txt", b"the fee is 45\n");
+    let wrong = run(world.evid("work", ["add", &mistake, "--wrong", "another seat"]));
+    assert_eq!(wrong.end, End::Exit(0), "{wrong:?}");
+    let (said, rows) = first(&format!("{plain}{old} \"fee is 40\"\n{mistake} \"seat 12\"\n"));
+    assert!(said.ends_with("words there: 3, no words given: 1, with a doubt: 2"), "{said}");
+    let doubts =
+        |cite: &str| rows.iter().find(|row| row["cite"] == *cite).unwrap()["doubts"].clone();
+    assert_eq!(doubts(&old), json!(["what is relied on is not in the newest version"]));
+    assert_eq!(doubts(&sound), json!([]));
+}
+
+/// Which citations have no words behind them is said while they are few; 762 of them were as
+/// many lines.
+#[test]
+fn few_citations_without_words_are_named_and_many_are_counted() {
+    let world = world();
+    let cite = keep(&world, "T-1", "rule.txt", b"no refund\n");
+    for (count, lines) in [(20, 21), (300, 1)] {
+        world.write("work/doc.md", format!("{cite}\n").repeat(count).as_bytes());
+        let said = evid(&world, "check doc.md");
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+        assert!(said.out().contains(&format!("no words given: {count}")), "{said:?}");
+        assert_eq!(said.err().lines().count(), lines, "{said:?}");
+        let rows = things(&evid(&world, "check doc.md --json"));
+        assert_eq!(rows.iter().filter(|row| row["words"] == "none given").count(), count);
+    }
+}
+
+/// Bytes that were a mistake in one place raise a doubt wherever else they lie, until they have
+/// come to that place soundly: a logo stands on wrong pages and on right ones.
+#[test]
+fn bytes_that_came_soundly_after_a_mistake_raise_no_doubt_elsewhere() {
+    let world = world();
+    let wrong = keep(&world, "T-1", "logo.png", b"a logo");
+    let other = keep(&world, "T-2", "logo.png", b"a logo");
+    let doubts = || {
+        let said = checked(&world, &format!("{other}\n"));
+        things(&said)[0]["doubts"].as_array().unwrap().len()
+    };
+    let marked = run(world.evid("work", ["add", &wrong, "--wrong", "of another page"]));
+    assert_eq!((marked.end, doubts()), (End::Exit(0), 1));
+    let again = evid(&world, "add in/logo.png --in T-1 --when now");
+    assert_eq!((again.end, doubts()), (End::Exit(0), 0));
+}

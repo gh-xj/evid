@@ -23,6 +23,8 @@ use crate::text::{UNREAD, Units, some_lines, written};
 use crate::words::{Quote, quote};
 use crate::{Exit, each, view, what};
 
+/// So many citations without words are named to a person; more are only counted.
+const NAMED: usize = 20;
 /// A file that is longer is not read as a text.
 const LONG: u64 = 512 << 20;
 
@@ -159,13 +161,23 @@ fn verdict(
     } else {
         let (there, none) = (held("there"), held("none given"));
         let words = format!("words there: {there}, no words given: {none}");
-        let doubtful = count(&|one| one.facts.iter().any(|fact| !fact.said.is_empty()));
+        let doubtful = count(&|one| one.facts.iter().any(Fact::is_doubt));
         let doubt =
             if doubtful > 0 { format!(", with a doubt: {doubtful}") } else { String::new() };
         let all = many(all, "citation");
         let first = format!("{names}, {files}: {all}; open: {open}, {words}{doubt}");
         (if bad > 0 { Exit::No } else { Exit::Yes }, first)
     };
+    let mute = followed.iter().filter(|(.., one)| one.words.word == "none given");
+    let mute: Vec<&String> = mute.map(|(at, ..)| at).collect();
+    if mute.len() <= NAMED {
+        said.extend(mute.into_iter().map(|at| ("no words stand behind it".to_owned(), at.clone())));
+    } else {
+        said.push((
+            "no words stand behind them (--json names each)".to_owned(),
+            many(mute.len(), "citation"),
+        ));
+    }
     let (mut rows, mut missed) = (Vec::new(), Vec::new());
     for (at, cite, one) in followed {
         let facts = one.facts.iter().filter(|fact| !fact.said.is_empty());
@@ -325,8 +337,12 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
     // Whether its bytes are there is the answer itself, and no fact beside it.
     let mut facts = facts(story, thing, story.name_as(thing, ""));
     facts.retain(|fact| fact.key != "bytes");
-    for fact in facts.iter_mut().filter(|fact| fact.key == "newer") {
-        fact.said.push_str(still(story, thing, cite, words).unwrap_or_default());
+    if let Some(newer) = facts.iter_mut().find(|fact| fact.key == "newer") {
+        let still = still(story, thing, cite, words);
+        newer.said.push_str(still.map_or("", |(said, _)| said));
+        let is_gone = still.is_some_and(|(_, stands)| !stands);
+        let gone = "what is relied on is not in the newest version";
+        facts.extend(is_gone.then(|| Fact::new("doubt", gone, "")));
     }
     let there = match opened(story, thing) {
         Ok(one) => one.path,
@@ -335,7 +351,7 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
     let (means, way) = way(story, &original, &there);
     facts.push(Fact::new("means", story.shelf.store.cite(&there), means));
     match words {
-        Words::None => facts.push(Fact::new("", Value::Null, "no words stand behind it")),
+        Words::None => {}
         Words::Some(words) => {
             let echo = thing.last().and_then(|line| echo(line, words));
             let echo = echo.map(|echo| Fact::new("doubt", echo.as_str(), format!("doubt: {echo}")));
@@ -426,13 +442,14 @@ pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &s
     }
 }
 
-/// Whether what a citation relies on still stands in the newest version.
+/// Whether what a citation relies on still stands in the newest version: in words, and as a yes
+/// or no.
 fn still<'s>(
     story: &Story<'s>,
     thing: &Thing<'s>,
     cite: &Cite,
     words: &Words,
-) -> Option<&'static str> {
+) -> Option<(&'static str, bool)> {
     let of = |thing: &Thing, lines| view::fresh(&story.path(thing), &thing.at, lines).ok();
     let newer = story.newer(thing, story.name_as(thing, ""))?;
     let (new, old) = (of(newer, None)?, of(thing, None)?.words);
@@ -442,9 +459,11 @@ fn still<'s>(
         (Words::None | Words::Open, None) => old.clone(),
     };
     Some(match quote(&new, &relied) {
-        _ if new.words == old => ", and a reader sees the same in it",
-        Quote::There(..) => ", and what is relied on still stands in it",
-        Quote::Nearly(_) | Quote::Absent(_) => ", and what is relied on no longer stands in it",
+        _ if new.words == old => (", and a reader sees the same in it", true),
+        Quote::There(..) => (", and what is relied on still stands in it", true),
+        Quote::Nearly(_) | Quote::Absent(_) => {
+            (", and what is relied on no longer stands in it", false)
+        }
     })
 }
 

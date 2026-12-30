@@ -187,6 +187,11 @@ impl Fact {
     pub fn new(key: &'static str, value: impl Into<Value>, said: impl Into<String>) -> Fact {
         Fact { key, value: value.into(), said: said.into() }
     }
+
+    /// Whether this speaks against relying on the thing without another look.
+    pub fn is_doubt(&self) -> bool {
+        matches!(self.key, "wrong" | "exit" | "strange" | "doubt")
+    }
 }
 
 /// Facts as a program gets them. There may be several doubts.
@@ -294,7 +299,7 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
     }
     for twin in story.with_digits(&thing.at.file.digits).filter(|twin| twin.at != thing.at) {
         let cite = story.cite(twin);
-        if let Some((_, wrong)) = twin.wrong.last() {
+        if let Some((_, wrong)) = twin.wrong.last().filter(|_| twin.is_mistake()) {
             all.push(format!("the same bytes are a mistake at {cite}: {}", wrong.get("why")));
         } else if twin.failed() && !thing.failed() && thing.size() > 0 {
             all.push(format!("the same bytes were printed by a command that failed: {cite}"));

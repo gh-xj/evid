@@ -101,7 +101,7 @@ what `format.md` says already is not said again.
   only behind the `--` was meant for evid: nothing is run (2). A failed one is no version of its name, and is
   told wherever that name is asked for. Files given before the `--` are stored too and stand in its note under
   `with`: the script, and what it read. A file that is named as an original is, with its own digits, gets the
-  name before them.
+  name before them; one that is called by them alone, as a picture in some archives, keeps them as its name.
 - `--name` gives the name of the one thing handed over, for a file too (when its own name should not show);
   with several it is not understood. Where a command or `-` is among them it is the name of that one, and the
   files keep theirs; the errors of a command take it with `-STDERR`. Without a name (a command, standard
@@ -215,15 +215,15 @@ what `format.md` says already is not said again.
   read, with what it is): a string with `.evid/` in it is taken for a citation, a line of a diff (`+.evid/…`)
   too; so are 16 digits that stand alone, if an original here has them. One that is not whole, as with too few
   digits, is listed apart as not checked, with its line. The first sentence names what was read and counts:
-  files; citations; how many open; how many hold their words; how many have none; and how many hold, but with a
-  doubt (called a mistake since, words that the newest version lacks). Then a line for each that does not hold,
-  `FILE:LINE`, what and why. `--text` also prints the text: for absent words the passage of the original that is
-  nearest, for words that hold the whole sentence and in how many places they stand. Then what is worth knowing
-  of the others: which have no words behind them; moved; wrong; a newer version, and whether the words, or the
-  cited line, still stand in it (if a reader sees the same in both, that is said instead); printed by a command
-  that failed; its doubts. Then the texts without a citation, by name, and how many files are no text; and the
-  web addresses in the texts that nothing stored came from, all of them: one that only begins like a stored one
-  is another page.
+  files; citations; how many open; how many hold their words; how many have none; and how many have a doubt
+  (called a mistake since, printed by a command that failed, gone from the newest version). Then a line for each
+  that does not hold, `FILE:LINE`, what and why. `--text` also prints the text: for absent words the passage of
+  the original that is nearest, for words that hold the whole sentence and in how many places they stand. Then
+  what is worth knowing of the others: which have no words behind them (more than 20 are only counted); moved;
+  wrong; a newer version, and whether the words, or the cited line, still stand in it (if a reader sees the same
+  in both, that is said instead); printed by a command that failed; its doubts. Then the texts without a
+  citation, by name, and how many files are no text; and the web addresses in the texts that nothing stored came
+  from, all of them: one that only begins like a stored one is another page.
 - A text, or a folder, without any citation: `could not look: nothing to check` (3). An argument that is
   itself a citation, alone or with its words, is checked as if it stood in a text; `-` is a text from standard
   input.

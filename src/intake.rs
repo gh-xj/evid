@@ -168,7 +168,9 @@ pub fn file(store: &Store, path: &Path, place: &Place, name: &str) -> Result<Han
     }
     let own: String = own.to_string_lossy().nfc().collect();
     // An original that is handed over again is taken by the name before its digits.
-    let old = FileName::read(&own).filter(|old| old.prefix().fits(&staged.hash()));
+    // A picture that is called by its digits alone is called so: without them it had no name.
+    let old = FileName::read(&own).filter(|old| !old.stem.is_empty());
+    let old = old.filter(|old| old.prefix().fits(&staged.hash()));
     let own = old.map_or(own, |old| old.given());
     let own = if is_cut { "" } else { own.as_str() };
     let name = if name.is_empty() { own } else { name }.to_owned();

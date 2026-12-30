@@ -793,3 +793,23 @@ fn a_path_that_lies_in_no_store_is_no_place() {
     let whole = format!("{}/.evid/T-1", world.path("work").display());
     assert_eq!(run(world.evid("work", ["add", "a.txt", "--in", &whole])).end, End::Exit(0));
 }
+
+/// Some archives call a picture by the first digits of its own hash. Of such a name nothing was
+/// left, so that all pictures of a page became versions of one thing called `png`.
+#[test]
+fn a_file_that_is_called_by_its_own_digits_keeps_them_as_its_name() {
+    let world = world();
+    for bytes in [&b"one picture"[..], b"another picture"] {
+        let cite = keep(&world, "T-9", "x.png", bytes);
+        let digits = cite.split('.').nth(2).unwrap();
+        let name = format!("{digits}.png");
+        let cite = keep(&world, "T-1/img", &name, bytes);
+        assert_eq!(cite, format!(".evid/T-1/img/{digits}.{name}"));
+        assert_eq!(evid(&world, &["cat", &format!("T-1/img/{name}")]).stdout, bytes);
+        let again = evid(&world, &["add", &cite, "--in", "T-2"]);
+        assert_eq!(again.out().trim(), format!(".evid/T-2/{digits}.{name}"), "{again:?}");
+    }
+    let listed = things(&evid(&world, &["ls", "T-1/img", "--json"]));
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.iter().all(|thing| thing.get("newer").is_none()), "{listed:?}");
+}
