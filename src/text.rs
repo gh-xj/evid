@@ -412,33 +412,36 @@ fn hides(ext: &str, bytes: &[u8]) -> Option<Hides> {
         _ if head.starts_with("<!doctype html") || head.starts_with("<html") => Some(Hides::Html),
         "json" | "jsonl" | "ndjson" | "har" => Some(Hides::Json),
         _ if is_json(head) => Some(Hides::Json),
+        // A table may begin with a title in quotation marks, or have but one column.
+        "csv" | "tsv" => None,
+        _ if has_values(head) => Some(Hides::Json),
         _ => None,
     }
 }
 
-/// Whether a text begins as JSON does: a table, or a list, and in it no bare word. A string or a
-/// list of numbers has to end with its line: `"No," she said` and `[1] Done` are no JSON.
+/// Whether a text begins as JSON does: a table, or a list of tables, lists or strings.
 fn is_json(head: &str) -> bool {
     let next = |sign| head.strip_prefix(sign).and_then(|rest| rest.trim_start().chars().next());
-    if matches!(next('{'), Some('"' | '}')) || matches!(next('['), Some('{' | '[' | '"' | ']')) {
-        return true;
-    }
-    if !head.starts_with(['[', '"']) {
-        return false;
-    }
+    matches!(next('{'), Some('"' | '}')) || matches!(next('['), Some('{' | '[' | '"' | ']'))
+}
+
+/// Whether a text begins with other lists of JSON, or with strings, and with nothing else: each
+/// ends with its line. `"No," she said` and `[1] Done` are none.
+fn has_values(head: &str) -> bool {
     let mut values = serde_json::Deserializer::from_str(head).into_iter::<&RawValue>();
-    match values.next() {
-        Some(Ok(_)) => {
-            let behind = head.get(values.byte_offset()..).unwrap_or_default();
-            behind
-                .trim_start_matches([' ', '\t', '\r'])
-                .chars()
-                .next()
-                .is_none_or(|sign| sign == '\n')
+    let mut is_one = head.starts_with(['[', '"']);
+    while is_one {
+        match values.next() {
+            Some(Ok(_)) => {
+                let behind = head.get(values.byte_offset()..).unwrap_or_default();
+                let behind = behind.trim_start_matches([' ', '\t', '\r']);
+                is_one = behind.is_empty() || behind.starts_with('\n');
+            }
+            Some(Err(wrong)) => return wrong.is_eof(),
+            None => return true,
         }
-        Some(Err(wrong)) => wrong.is_eof(),
-        None => false,
     }
+    false
 }
 
 /// Turns bytes into text: by their mark at the beginning, as UTF-8, or by the name of their

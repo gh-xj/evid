@@ -405,7 +405,8 @@ fn the_signs_of_a_string_that_was_not_read_are_all_there_for_a_search() {
 }
 
 /// Output of a command has no name that says what it is: a list may begin with anything, and a
-/// string may stand alone. A text that begins with a bracket or a quotation mark is none.
+/// string may stand alone. A text that begins with a bracket or a quotation mark is none, nor is
+/// a table with a title in such marks: its rows may go over several lines.
 #[test]
 fn data_without_a_name_that_says_so_is_read_as_data_and_a_text_is_not() {
     let world = world();
@@ -414,16 +415,28 @@ fn data_without_a_name_that_says_so_is_read_as_data_and_a_text_is_not() {
         ("null", format!("[null,{{\"body\": \"{packed}\"}}]")),
         ("number", format!("[1.5, \"{packed}\"]\n")),
         ("string", format!("\"{packed}\"\n")),
+        ("strings", format!("\"one\"\n\"{packed}\"\n")),
     ] {
         let cite = keep(&world, "out", name, line.as_bytes());
         four_agree(&world, name, &cite);
     }
-    for (name, line) in
-        [("log", "[1] C:\\new done\n"), ("said", "\"No,\" said Ann of C:\\new, \"not I\"\n")]
-    {
+    for (name, line) in [
+        ("log", "[1] C:\\new done\n"),
+        ("said", "\"No,\" said Ann of C:\\new, \"not I\"\n"),
+        ("title", "\"What Ann has\"\nC:\\new and more\n"),
+        ("column.csv", "\"C:\\old\"\n\"C:\\new\"\n"),
+    ] {
         let cite = keep(&world, "text", name, line.as_bytes());
         assert_eq!(checked(&world, &cite, "C:\\new").0, "there", "{name}");
         assert!(search(&world, "C:\\new").out().contains(&cite), "{name}");
+    }
+    for (name, title) in [("a.csv", "\"What Ann has\"\n"), ("b.csv", "\"What Ann has, 2031\"\n")] {
+        let table = format!("{title}what,fee,left\n\"an old\nred door\",12,30\n");
+        let cite = keep(&world, "table", name, table.as_bytes());
+        for words in ["an old red door", "door 30"] {
+            let said = evid(&world, &["search", words, "--in", "table"]);
+            assert!(said.out().contains(&format!("{cite}#3-4 ")), "{name}: {said:?}");
+        }
     }
 }
 
