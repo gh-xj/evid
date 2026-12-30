@@ -251,7 +251,8 @@ pub fn put(store: &Store, handed: Vec<Handed>, told: &Told) -> Put {
         noted.push(Stored { at, name, size, is_new });
     }
     match note(store, &lines) {
-        Ok(()) => put.stored = noted,
+        // What stands there only once is mended next, or that is said.
+        Ok(_) => put.stored = noted,
         Err(failed) => {
             let why = format!("it lies there, but its note could not be written: {failed}");
             put.unsure.extend(noted.iter().map(|one| Missed::new(store.cite(&one.at), &why)));
@@ -260,9 +261,10 @@ pub fn put(store: &Store, handed: Vec<Handed>, told: &Told) -> Put {
     put
 }
 
-/// Writes lines into the notes of the folders that they speak of, and into the second copy: one
-/// evid after the other, so that no other one finds them in one file only, and mends that.
-pub fn note(store: &Store, lines: &[(String, String)]) -> Result<(), Failed> {
+/// Writes lines into the second copy, and into the notes of the folders that they speak of: one
+/// evid after the other, so that no other one finds them in one file only, and mends that. It
+/// gives why they stand in the second copy alone, if they do: they count all the same.
+pub fn note(store: &Store, lines: &[(String, String)]) -> Result<Option<Failed>, Failed> {
     let (own, mut files) = (own_notes(), BTreeMap::<PathBuf, String>::new());
     for (folder, line) in lines {
         for folder in [folder.as_str(), NOTES] {
@@ -274,19 +276,37 @@ pub fn note(store: &Store, lines: &[(String, String)]) -> Result<(), Failed> {
         // One of these files that is gone gets its old lines back first: they belong above the new.
         if folders.iter().any(|folder| is_gone(store, folder, &own)) {
             let mut lacking = Shelf::read(store, &Scope::default()).lacking;
-            lacking.retain(|(path, _)| files.contains_key(path) && !path.exists());
-            bytes::append_all(&store.root, &lacking)?;
+            lacking.retain(|(path, _)| files.contains_key(path) && !has_notes(path));
+            bytes::append_all(&store.root, &lacking).map_err(|(_, failed)| failed)?;
         }
-        bytes::append_all(&store.root, &files.into_iter().collect::<Vec<_>>())
+        let second = store.root.join(NOTES).join(&own);
+        let mut files: Vec<(PathBuf, String)> = files.into_iter().collect();
+        files.sort_by_key(|(path, _)| *path != second);
+        match bytes::append_all(&store.root, &files) {
+            Ok(()) => Ok(None),
+            Err((0, failed)) => Err(failed),
+            Err((_, failed)) => Ok(Some(failed)),
+        }
     })
 }
 
-/// Whether one of the two files with the notes of a folder is gone: the other one tells of it.
+/// What is said where one of the two files does not take its lines.
+pub fn only_once(failed: &Failed) -> String {
+    format!("some notes are there only once: {failed}")
+}
+
+fn has_notes(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|notes| notes.len() > 0)
+}
+
+/// Whether one of the two files with the notes of a folder is gone: others tell of it.
 fn is_gone(store: &Store, folder: &str, own: &str) -> bool {
-    let is_there = store.root.join(folder).join(own).exists();
+    let is_there = has_notes(&store.root.join(folder).join(own));
     let twin = store.root.join(NOTES).join(own);
-    if fs::metadata(&twin).map_or(0, |twin| twin.len()) == 0 {
-        return is_there;
+    if !has_notes(&twin) {
+        // It had the notes of all folders, also if this one is new.
+        let folders = fs::read_dir(&store.root).into_iter().flatten().flatten();
+        return folders.map(|folder| folder.path().join(own)).any(|notes| has_notes(&notes));
     }
     // Only for a new place, or one whose notes are gone, all of the second copy is read.
     let told = format!("\"file\":\"{folder}/");
@@ -311,7 +331,7 @@ pub fn mend(shelf: &Shelf) -> Result<(), Failed> {
         };
         let mut lacking: Vec<(PathBuf, String)> = shelf.lacking.iter().map(still).collect();
         lacking.retain(|(_, lines)| !lines.is_empty());
-        bytes::append_all(root, &lacking)
+        bytes::append_all(root, &lacking).map_err(|(_, failed)| failed)
     })
 }
 

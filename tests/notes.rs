@@ -73,6 +73,50 @@ fn a_notes_file_that_comes_back_by_an_add_elsewhere_changes_no_answer() {
     assert!(sh(&world, "evid check").out().starts_with("yes: .evid: 5 originals"));
 }
 
+/// The second copy has the notes of all places. It gets them back above the first line of a new
+/// one: a line is never later than those below it, and else this one would seem as old as they.
+#[test]
+fn the_second_copy_comes_back_above_the_first_line_of_a_new_place() {
+    for harm in ["rm", "cp /dev/null"] {
+        let world = world();
+        sh(&world, "sleep 1.1");
+        sh(&world, &format!("{harm} .evid/.notes/notes.*.jsonl"));
+        sh(&world, "echo 30 | evid add - --in U --name fee.txt");
+        sh(&world, "echo 20 | evid add - --in U --name fee.txt --when 2020-05-03");
+        let told = |world: &World| {
+            let rows = sh(world, "evid ls U/fee.txt --json").json()["things"].clone();
+            let rows = rows.as_array().unwrap().iter().filter(|row| row.get("version").is_some());
+            rows.map(|row| (row["file"].clone(), row["time"].clone())).collect::<Vec<_>>()
+        };
+        let before = told(&world);
+        assert_eq!(before.len(), 2);
+
+        sh(&world, "rm .evid/U/notes.*.jsonl");
+        assert_eq!(told(&world), before, "after {harm}");
+    }
+}
+
+/// A line goes to two files. If one of them takes none, what it says is in force all the same, and
+/// the answer says so.
+#[test]
+fn a_note_that_only_one_of_the_two_files_takes_is_not_called_unwritten() {
+    let world = world();
+    sh(&world, "chmod 400 .evid/T/notes.*.jsonl");
+    let three = sh(&world, "evid ls T/fee.txt").out().split_whitespace().next().unwrap().to_owned();
+    let three = three.trim_start_matches(".evid/").trim_end_matches(',');
+    let said = sh(&world, &format!("evid add .evid/{three} --wrong typo 2>&1")).out().to_owned();
+    assert!(said.contains(&format!("noted as a mistake: {three}")), "{said}");
+    assert!(said.contains("only once"), "{said}");
+    assert_eq!(newest(&world), "two");
+    let said = sh(&world, "echo four | evid add - --in T --name fee.txt 2>&1").out().to_owned();
+    assert!(said.starts_with(".evid/T/fee.") && said.contains("only once"), "{said}");
+    assert_eq!(newest(&world), "four");
+
+    sh(&world, "chmod 600 .evid/T/notes.*.jsonl; echo five | evid add - --in T --name fee.txt");
+    let count = "cat .evid/T/notes.*.jsonl | grep -c -e typo -e '\"size\":5'";
+    assert_eq!(sh(&world, count).out().trim(), "3", "the mistake, four and five");
+}
+
 #[test]
 fn a_notes_file_that_is_written_twice_into_itself_changes_no_answer() {
     let world = world();

@@ -359,7 +359,7 @@ impl<'a> Ask<'a> {
         let has_siblings = self.stored.len() <= EACH;
         let shelf = Shelf::read(&self.store, &Scope { digits, has_siblings, ..Scope::default() });
         if let Err(failed) = intake::mend(&shelf) {
-            answer.aside.push(format!("some notes are there only once: {failed}"));
+            answer.aside.push(intake::only_once(&failed));
         }
         let story = Story::of(&shelf);
         for place in new {

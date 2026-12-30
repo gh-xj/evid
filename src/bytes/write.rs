@@ -281,14 +281,19 @@ fn name<D: Disk>(disk: &D, staged: Staged, at: &Path) -> Placed {
 
 /// Adds lines at the end of files that only grow, each made if it is not there, and returns
 /// when they are safe. The lines of one file land together, whoever else writes to it. What
-/// a power cut left of a line before stays behind a line end of its own.
-pub fn append_all(root: &Path, lines: &[(PathBuf, String)]) -> Result<(), Failed> {
+/// a power cut left of a line before stays behind a line end of its own. Where it fails it says
+/// how many of the files, from the first, have their lines all the same.
+pub fn append_all(root: &Path, lines: &[(PathBuf, String)]) -> Result<(), (usize, Failed)> {
     append_on(&Real, root, lines)
 }
 
-fn append_on<D: Disk>(disk: &D, root: &Path, lines: &[(PathBuf, String)]) -> Result<(), Failed> {
-    for (path, lines) in lines {
-        let failed = |doing| move |cause| Failed { doing, path: path.clone(), cause };
+fn append_on<D: Disk>(
+    disk: &D,
+    root: &Path,
+    lines: &[(PathBuf, String)],
+) -> Result<(), (usize, Failed)> {
+    for (number, (path, lines)) in lines.iter().enumerate() {
+        let failed = |doing| move |cause| (number, Failed { doing, path: path.clone(), cause });
         let opened = may_stay(path).and_then(|()| disk.end_of(path));
         let (mut file, last) = opened.map_err(failed("opening"))?;
         let torn = last.is_some_and(|last| last != b'\n');
@@ -300,7 +305,9 @@ fn append_on<D: Disk>(disk: &D, root: &Path, lines: &[(PathBuf, String)]) -> Res
         }
         disk.hand_over(&file).map_err(failed("flushing"))?;
     }
+    // Without that a power cut may take the files away again.
     settle(disk, &with_folders_above(root, lines.iter().map(|(path, _)| path)))
+        .map_err(|why| (0, why))
 }
 
 /// Makes a folder with those above it that are missing, but none above `root`: a whole path

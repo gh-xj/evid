@@ -73,8 +73,9 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         let folders: BTreeSet<Place> =
             named.iter().map(|(folder, _, _)| Place::there(folder)).collect();
         let made = store.make(&folders.into_iter().collect::<Vec<_>>());
-        if let Err(failed) = made.and_then(|_| intake::note(&store, &lines)) {
-            return Answer::unseen(format!("nothing was noted: {failed}"));
+        match made.and_then(|_| intake::note(&store, &lines)) {
+            Ok(once) => answer.aside.extend(once.as_ref().map(intake::only_once)),
+            Err(failed) => return Answer::unseen(format!("nothing was noted: {failed}")),
         }
         let at = Original::read(&file);
         let digits = at.iter().map(|at| at.file.digits.clone()).collect();

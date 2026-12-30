@@ -172,7 +172,7 @@ fn no_file_of_lines_is_made_under_a_reserved_name() {
     let scratch = Scratch::new("lines-reserved");
     for name in RESERVED {
         let lines = [(scratch.path().join(name), "a line\n".to_owned())];
-        let failed = append_all(scratch.path(), &lines).expect_err(name);
+        let (_, failed) = append_all(scratch.path(), &lines).expect_err(name);
         assert_eq!(failed.cause.kind(), ErrorKind::InvalidInput, "{failed}");
     }
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
@@ -424,9 +424,10 @@ fn lines_are_added_through_no_link_and_to_no_file_that_is_read_only() {
             // Whoever runs the tests may write everywhere (root).
             continue;
         }
-        let lines = [(path.clone(), "a line\n".to_owned())];
-        let failed = append_all(scratch.path(), &lines).unwrap_err();
-        assert_eq!(failed.doing, "opening", "{failed}");
+        let lines = [scratch.path().join("other"), path.clone()];
+        let lines = lines.map(|path| (path, "a line\n".to_owned()));
+        let (done, failed) = append_all(scratch.path(), &lines).unwrap_err();
+        assert_eq!((done, failed.doing), (1, "opening"), "{failed}");
     }
     assert_eq!(fs::read(&aim).unwrap(), "as it was\n".as_bytes());
     assert_eq!(fs::read(&original).unwrap(), SMALL);
