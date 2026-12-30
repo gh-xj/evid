@@ -159,7 +159,11 @@ fn verdict(
     } else {
         let (there, none) = (held("there"), held("none given"));
         let words = format!("words there: {there}, no words given: {none}");
-        let first = format!("{names}, {files}: {}; open: {open}, {words}", many(all, "citation"));
+        let doubtful = count(&|one| one.facts.iter().any(|fact| !fact.said.is_empty()));
+        let doubt =
+            if doubtful > 0 { format!(", with a doubt: {doubtful}") } else { String::new() };
+        let all = many(all, "citation");
+        let first = format!("{names}, {files}: {all}; open: {open}, {words}{doubt}");
         (if bad > 0 { Exit::No } else { Exit::Yes }, first)
     };
     let (mut rows, mut missed) = (Vec::new(), Vec::new());

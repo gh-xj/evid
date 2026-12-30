@@ -172,12 +172,13 @@ what `format.md` says already is not said again.
   capitals, width and accents do not matter; a word or a number does not match inside a longer one, but Chinese
   needs no blanks. A comma parts two numbers in a table (`.csv`, if its rows agree on their commas more than on
   `;` or tabs) and in a list of JSON, but not between quotation marks; and where the digits between more than
-  one are not grouped as those of a number are. Of several versions it takes the newest, and of a place that was
-  asked the newest there; `--in T-12/fee-table.html` looks into every version of that name, each with its time.
-  For each line: the citation with its `#`, the line (at most 2,000 characters round the words; what was cut is
-  marked, and `cat` of the citation gives all), when, from whom. A letter in a mailbox is a line here, and so is
-  a row of a table whose cell goes over lines: its `#` names the lines from its first to its last. Newest first,
-  by the time that the line tells, else that of the thing. Without words it lists what fits the conditions.
+  one are not grouped as those of a number are. Of several versions it takes the newest, of a place that was
+  asked the newest there, and with `--when` also the newest of those that came then; `--in T-12/fee-table.html`
+  looks into every version of that name, each with its time. For each line: the citation with its `#`, the line
+  (at most 2,000 characters round the words; what was cut is marked, and `cat` of the citation gives all), when,
+  from whom. A letter in a mailbox is a line here, and so is a row of a table whose cell goes over lines: its
+  `#` names the lines from its first to its last. Newest first, by the time that the line tells, else that of
+  the thing. Without words it lists what fits the conditions.
 - `--from` and `--when` go by the notes, and by the sender and the time that a message tells: in a mail `From`
   and `Date`; in a JSON line `from`, `sender`, `author` or `name`, and `time`, `date`, `timestamp`, `created_at`
   or `at`. Asked for both, the notes answer with one and the same hand-over; if that is not the last, the line
@@ -214,14 +215,15 @@ what `format.md` says already is not said again.
   read, with what it is): a string with `.evid/` in it is taken for a citation, a line of a diff (`+.evid/…`)
   too; so are 16 digits that stand alone, if an original here has them. One that is not whole, as with too few
   digits, is listed apart as not checked, with its line. The first sentence names what was read and counts:
-  files; citations; how many open; how many hold their words; how many have none. Then a line for each that does
-  not hold, `FILE:LINE`, what and why. `--text` also prints the text: for absent words the passage of the
-  original that is nearest, for words that hold the whole sentence and in how many places they stand. Then what
-  is worth knowing of the others: which have no words behind them; moved; wrong; a newer version, and whether
-  the words, or the cited line, still stand in it (if a reader sees the same in both, that is said instead);
-  printed by a command that failed; its doubts. Then the texts without a citation, by name, and how many files
-  are no text; and the web addresses in the texts that nothing stored came from, all of them: one that only
-  begins like a stored one is another page.
+  files; citations; how many open; how many hold their words; how many have none; and how many hold, but with a
+  doubt (called a mistake since, words that the newest version lacks). Then a line for each that does not hold,
+  `FILE:LINE`, what and why. `--text` also prints the text: for absent words the passage of the original that is
+  nearest, for words that hold the whole sentence and in how many places they stand. Then what is worth knowing
+  of the others: which have no words behind them; moved; wrong; a newer version, and whether the words, or the
+  cited line, still stand in it (if a reader sees the same in both, that is said instead); printed by a command
+  that failed; its doubts. Then the texts without a citation, by name, and how many files are no text; and the
+  web addresses in the texts that nothing stored came from, all of them: one that only begins like a stored one
+  is another page.
 - A text, or a folder, without any citation: `could not look: nothing to check` (3). An argument that is
   itself a citation, alone or with its words, is checked as if it stood in a text; `-` is a text from standard
   input.

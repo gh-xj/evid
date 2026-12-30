@@ -584,3 +584,27 @@ fn a_row_of_a_table_in_a_pdf_is_found_and_so_is_a_sentence_over_two_lines() {
     let found = sh("evid search gold '$95' --json");
     assert_eq!((found.end, list(&found, "things").len()), (End::Exit(0), 1), "{found:?}");
 }
+
+/// Who asks what happened on a day means the version of that day, not only what is the newest
+/// now: an export that came every day was left out of the answer.
+#[test]
+fn a_day_that_is_asked_for_finds_the_version_of_that_day() {
+    let world = world();
+    for (day, fee) in [("03", "41"), ("04", "42"), ("04", "43"), ("05", "44")] {
+        world.write("work/fees.txt", format!("the fee is {fee}\n").as_bytes());
+        let when = format!("2025-05-{day}");
+        let said = evid(&world, &["add", "fees.txt", "--in", "T-1", "--when", &when]);
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+    }
+    let lines = |words: &[&str]| -> Vec<String> {
+        let said = evid(&world, words);
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+        list(&said, "things").iter().map(|thing| text(thing, "text").to_owned()).collect()
+    };
+    let of = |when| lines(&["search", "fee", "--when", when, "--json"]);
+    assert_eq!(of("2025-05-03"), ["the fee is 41"]);
+    assert_eq!(of("2025-05-04"), ["the fee is 43"], "of two on that day the newer one");
+    assert_eq!(of("2025-05-03..2025-05-04"), ["the fee is 43"]);
+    assert_eq!(of("2025-05-05"), ["the fee is 44"]);
+    assert_eq!(lines(&["search", "fee", "--json"]), ["the fee is 44"], "no day: the newest");
+}

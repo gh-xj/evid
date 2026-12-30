@@ -241,11 +241,23 @@ impl Asks {
 
     fn is_in_reach<'s>(&self, story: &Story<'s>, thing: &Thing<'s>) -> bool {
         let is_place = self.is_meant(thing);
-        let is_current = story.is_current(thing, &self.place) || self.only.is_some() && is_place;
+        let is_current = story.is_current(thing, &self.place)
+            || self.only.is_some() && is_place
+            || self.is_of_then(story, thing);
         !thing.is_mistake()
             && thing.lies != Lies::TakenOut
             && is_place != (self.loose == Loose::Place)
             && is_current != (self.loose == Loose::Version)
+    }
+
+    /// Whether a thing came at the time that was asked for, and nothing newer of its name did
+    /// then: who asks what happened on a day means the version of that day.
+    fn is_of_then<'s>(&self, story: &Story<'s>, thing: &Thing<'s>) -> bool {
+        let Some(when) = self.when.filter(|_| self.loose != Loose::Time) else { return false };
+        let came = |thing: &Thing| thing.looks.iter().any(|look| when.holds(&look.time));
+        let versions = story.versions(&thing.at.place, story.name_as(thing, ""));
+        let mut newer = versions.iter().rev().take_while(|one| one.at != thing.at);
+        came(thing) && !newer.any(|one| came(one))
     }
 
     fn things<'a, 's>(&self, story: &'a Story<'s>) -> Vec<&'a Thing<'s>> {

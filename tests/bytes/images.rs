@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -287,6 +287,8 @@ fn on_an_image(name: &str, format: &str, does: &Does) {
     the_system_takes_whatever_is_named_as_a_companion_is(&folder("beside"), does);
     nothing_is_placed_from_another_disk(&folder("afar"));
 
+    a_run_does_not_wait_for_itself(&folder("run"));
+
     let barrier = image.mount.join("barrier");
     race_for_a_file(&folder("race-files"), &barrier);
     race_for_the_end(&folder("race-lines"), &barrier);
@@ -320,6 +322,26 @@ fn apfs_that_tells_case_apart_keeps_both_spellings_and_every_promise() {
 fn hfs_keeps_every_promise_and_hands_names_back_in_another_form() {
     let does = Does { keeps_read_only: true, case: Case::Folded, form: Form::InTwo };
     on_an_image("hfs", "HFS+", &does);
+}
+
+/// A run says that it is at work by a lock on `.evid`, and gives names in that folder meanwhile:
+/// on a disk where a name takes a lock of its own it waited for itself, for ever.
+fn a_run_does_not_wait_for_itself(folder: &Path) {
+    fs::create_dir(folder.join(".evid")).unwrap();
+    fs::write(folder.join("note.txt"), "one line\n").unwrap();
+    let mut evid = Command::new(env!("CARGO_BIN_EXE_evid"));
+    evid.args(["add", "note.txt", "--in", "T-1"]).current_dir(folder).env("HOME", folder);
+    let mut run = evid.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    for _ in 0..200 {
+        if let Some(end) = run.try_wait().unwrap() {
+            assert!(end.success(), "evid add in a new store: {end}");
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    run.kill().unwrap();
+    run.wait().unwrap();
+    panic!("evid add in a new store at {folder:?} was not done after 20 seconds");
 }
 
 /// A disk of two megabytes is given four to write.

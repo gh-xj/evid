@@ -157,11 +157,7 @@ fn settle_one(folder: &File) -> io::Result<()> {
 /// name. The lock goes when the handle does, also when this process is killed.
 fn in_two_steps(from: &Path, to: &Path) -> io::Result<Option<Doubt>> {
     let folder = File::open(folder_of(to))?;
-    if let Err(unlocked) = folder.lock()
-        && !cannot(&unlocked)
-    {
-        return Err(unlocked);
-    }
+    lock_soon(&folder)?;
     match fs::symlink_metadata(to) {
         Ok(_) => Err(ErrorKind::AlreadyExists.into()),
         Err(free) if free.kind() == ErrorKind::NotFound => {
@@ -170,6 +166,20 @@ fn in_two_steps(from: &Path, to: &Path) -> io::Result<Option<Doubt>> {
         }
         Err(unseen) => Err(unseen),
     }
+}
+
+/// Locks a folder, or goes on without after half a second. Whoever is at work holds `.evid` until
+/// it ends, this run too (`begin_work`): to wait for that is to wait for oneself. What gets a
+/// name there has the same bytes, whoever writes it.
+fn lock_soon(folder: &File) -> io::Result<()> {
+    for _ in 0..100 {
+        match folder.try_lock() {
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::Error(refused)) if !cannot(&refused) => return Err(refused),
+            Ok(()) | Err(TryLockError::Error(_)) => return Ok(()),
+        }
+    }
+    Ok(())
 }
 
 /// Whether the system says that this disk cannot do what was asked of it. It is known by its
