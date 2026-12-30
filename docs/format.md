@@ -52,9 +52,8 @@ reader takes each `notes.*@*.jsonl` that is no original; a line found twice is o
   file's own date); of a command `ran` (its words), `exit` (of a signal 128 more; of a piece -1),
   `errors` (the `file` of these), `with` (`file`s that came along). Told: `from`, `when` (read there
   then: a day, or a day and a time), `quote` (words relied on). Lists: `ran`, `with`, `quote`.
-- `wrong`: what came as `file` up to this `at` was a mistake (all below it, if it ends in `/`), or
-  the one line with the id in `line`, of whatever kind; `why`.
-- A missing key was not given. A key or kind that you do not know is of a newer evid: name it.
+- `wrong`: what came as `file` up to this `at` was a mistake (all below it, if it ends in `/`); with
+  `line`, only the one with that id in its folder; `why`. Name a key or kind that you do not know.
 
 ## A citation
 is the path of an original in a text. Behind it may follow a line of it, and the words relied on.
@@ -79,16 +78,17 @@ is the path of an original in a text. Behind it may follow a line of it, and the
   last moment of what `when` tells (that day, minute or second; in the zone of `at` if it has none),
   or else `at`; never later than `at`, nor than a millisecond before the earliest `at` below it in
   its file (of several, where that is latest or none is below). One without `when` is an old copy if
-  earlier ones that count have its `file`, `name`, `dated`: it keeps their latest time. More than a
+  earlier ones that count have its path, `name`, `dated`: it keeps their latest time. More than a
   day ahead is the oldest, and named. Of equal ones the later `at` wins, then the greater `id`.
 - The **versions** of a name are what the counting lines with that `name` in one folder tell of,
   there or gone, each digits once (an `exit` but 0 makes none); the **newest** has the latest time.
   If none lies there any more and the last was moved, a newer one where it lies now is meant.
-- **Gone**: at `file` nothing lies. The first that fits: *moved*, its bytes lie in another original,
-  or in a file that is not evid's; *taken out*, no line on it counts; *not here yet*, only other
-  computers wrote those that do, in the last three days; *lost*.
-- A folder that was renamed or copied has its notes in it: a line there tells of the same path below
-  it too. An original without a line has those of all gone ones with its digits; these keep them.
+- **Gone**: a line tells of it, and nothing lies there. The first that fits: *moved*, its bytes lie
+  in another file (a mistake, if it is one wherever it lies); *taken out*, no line on it counts;
+  *not here yet*, only other computers wrote those that do, in the last three days; *lost*.
+- Notes tell of the folder they lie in: if it was renamed or copied, of the same path below it where
+  something lies; then the old path, empty, leads there. An original without a line has those of the
+  gone ones with its digits, or else those of copies with its name, mistakes too.
 
 ## Without evid
     rg WORD .evid                          originals, notes and views; rg needs the path
