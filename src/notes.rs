@@ -331,7 +331,7 @@ impl Notes {
 
     /// Holds some lines whole, and says so if one of them was changed since it was seen.
     pub fn hold(&mut self, lines: &[u32]) -> Vec<Noted> {
-        let (mut held, mut changed) = (Vec::new(), BTreeSet::new());
+        let (mut held, mut changed) = (Vec::with_capacity(lines.len()), BTreeSet::new());
         for (number, line) in lines.iter().zip(self.lines(lines)) {
             let Some(known) = self.known.get(*number as usize) else { continue };
             let folders = self.standing(*number).iter().map(|(_, folder, _)| *folder as usize);

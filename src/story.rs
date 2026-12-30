@@ -16,6 +16,8 @@ use crate::shelf::Shelf;
 use crate::words::folded;
 
 const DAY: Duration = Duration::from_secs(86_400);
+/// So many lines are judged at a time.
+const SOME: usize = 4096;
 
 /// Where the bytes of an original are, as far as names and notes tell. They are not read here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,8 +180,11 @@ impl<'s> Story<'s> {
         let marks = marks(shelf, &void);
         let came = shelf.lines.iter().filter(|noted| noted.line.kind == Kind::Came);
         let came: Vec<&Noted> = came.collect();
-        let told = each(&came, |noted| (time(noted), judged(shelf, noted, &void, &marks)));
-        for (noted, (time, told)) in came.into_iter().zip(told) {
+        // Some at a time: what is judged of all of them at once is as big as all of the notes.
+        let told = came.chunks(SOME).flat_map(|some| {
+            each(some, |noted| (time(noted), judged(shelf, noted, &void, &marks)))
+        });
+        for (noted, (time, told)) in came.iter().zip(told) {
             let line = &noted.line;
             let is_ahead = now.age(&time) > DAY;
             ahead.extend(is_ahead.then_some(line));
