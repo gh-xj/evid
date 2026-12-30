@@ -21,6 +21,7 @@ pub mod name;
 pub mod note;
 pub mod notes;
 mod print;
+mod room;
 pub mod scope;
 mod search;
 pub mod shelf;

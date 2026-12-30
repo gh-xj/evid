@@ -8,6 +8,8 @@ use std::io::{self, ErrorKind, Read, Seek};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 
+use crate::room;
+
 use super::disk;
 use super::hash::{Hash, Hashing, Prefix, hash_stream};
 
@@ -72,7 +74,7 @@ pub fn open(path: &Path, expected: &Prefix) -> Result<Checked, NotRead> {
     let mut file = open_plain(path)?;
     let (hash, size) = hash_stream(&mut file).map_err(unseen)?;
     if !expected.fits(&hash) {
-        return Err(NotRead::Changed(format!("{size} bytes with the hash {hash}")));
+        return Err(changed(size, &hash));
     }
     file.rewind().map_err(unseen)?;
     Ok(Checked { again: Proving::new(file, expected), size, hash })
@@ -86,9 +88,17 @@ pub fn open_proving(path: &Path, expected: &Prefix) -> Result<Proving, NotRead> 
 
 /// All bytes of a file, if they are the expected ones.
 pub fn read(path: &Path, expected: &Prefix) -> Result<Vec<u8>, NotRead> {
-    let (mut checked, mut bytes) = (open(path, expected)?, Vec::new());
-    checked.read_to_end(&mut bytes).map_err(|cause| sorted(path, &cause))?;
-    Ok(bytes)
+    let unseen = |cause| sorted(path, &cause);
+    let mut file = open_plain(path)?;
+    let size = file.metadata().map_or(0, |file| file.len());
+    let mut bytes = room::memory(usize::try_from(size).unwrap_or_default() + 1);
+    file.read_to_end(&mut bytes).map_err(unseen)?;
+    let (hash, size) = hash_stream(&mut bytes.as_slice()).map_err(unseen)?;
+    if expected.fits(&hash) { Ok(bytes) } else { Err(changed(size, &hash)) }
+}
+
+fn changed(size: u64, hash: &Hash) -> NotRead {
+    NotRead::Changed(format!("{size} bytes with the hash {hash}"))
 }
 
 impl Checked {

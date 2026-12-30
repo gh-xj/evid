@@ -77,7 +77,7 @@ pub(crate) use read::ELSEWHERE;
 pub use read::{Checked, NotRead, Proving, called, open, open_plain, open_proving, read};
 pub use write::{
     NotStaged, Placed, Staged, adopt, append_all, discarded, make_folder, place_all, stage,
-    stage_once,
+    stage_made, stage_once,
 };
 
 /// The system refused something: what evid was doing, to which path, and what the system said.

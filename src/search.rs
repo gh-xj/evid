@@ -5,25 +5,28 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read, Seek};
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::answer::{Answer, Missed, Row, many};
 use crate::args::Asked;
 use crate::day::{Moment, Stretch};
 use crate::name::{Original, Place, join_path};
+use crate::room::Room;
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{FROM, IN, JSON, WHEN};
 use crate::tell::{bare, lies, row};
 use crate::text::{
-    CELL, LETTER, NoWords, UNREAD, Units, as_seen, cells, json, rows_of, without_own,
+    LETTER, NoWords, UNREAD, Units, all_cells, cells, json, rows_of, without_cells, without_own,
 };
 use crate::view;
 use crate::what::{self, Meant, Reach};
 use crate::words::{
-    Seen, around, find, folded, has_several, inside, lines, parts, phrase, pieces, squeezed,
+    Seen, Wanted, around, find, folded, has_several, inside, lines, parts, phrase, pieces, squeezed,
 };
 use crate::{Exit, each};
 
@@ -465,7 +468,7 @@ impl Asks {
             let Some(hit) = self.judge(thing, one.seen, told, own) else { return };
             count += 1;
             if worst.is_none_or(|worst| self.order(&hit) < worst) {
-                let shown = one.shown.replace(CELL, "");
+                let shown = without_cells(one.shown.to_owned());
                 let is_one = !shown.trim_end().contains('\n');
                 let text = if is_one { shown } else { squeezed(&shown) };
                 let lines = one.lines.filter(|_| one.units != Units::Paragraphs);
@@ -530,10 +533,14 @@ impl Asks {
         let asked: Vec<String> = self.words.iter().cloned().chain([folded(UNREAD)]).collect();
         let seen = copy.and_then(|mut copy| inside(&mut copy, &asked).ok()?);
         let mark = 1_u128 << self.words.len();
-        if let Some(seen) = seen.filter(|seen| !self.can_have_words(seen & (mark - 1), told)) {
-            let unread = if seen & mark == 0 { 0 } else { copy.map_or(0, view::unread) };
+        let unread = copy.filter(|_| seen.is_none_or(|seen| seen & mark != 0));
+        let unread = unread.map_or(0, view::unread);
+        if seen.is_some_and(|seen| !self.can_have_words(seen & (mark - 1), told)) {
             return Ok(Whole { unread, ..whole });
         }
+        let wanted = copy.and_then(|copy| self.wanted(copy, told).ok());
+        // A mailbox is held whole.
+        let _room = (units == Units::Letters).then(|| Room::take(thing.size()));
         if units == Units::Letters {
             let text = view::all(text)?;
             let (starts, names): (Vec<usize>, Vec<Lines>) = letters(&text).into_iter().unzip();
@@ -542,16 +549,20 @@ impl Asks {
             let unread = memchr::memmem::find_iter(text.as_bytes(), UNREAD).count();
             return Ok(Whole { unread, ..whole });
         }
-        let (mut source, mut unread) = (text.text, 0);
+        let mut source: Box<dyn Read> = match &wanted {
+            Some(wanted) => Box::new(Wanted::new(text.text, wanted)),
+            None => text.text,
+        };
+        let mut unread = unread;
         let read = parts(&mut source, &mut |first, again, raw| {
             let shown = match units {
-                Units::Messages => Cow::Owned(as_seen(json::text(raw))),
+                Units::Messages => Cow::Owned(json::seen(raw)),
                 Units::Cells => Cow::Owned(cells(raw)),
                 Units::Paragraphs => Cow::Owned(without_own(raw)),
                 Units::Lines | Units::Letters => Cow::Borrowed(raw),
             };
             let (mut raws, mut starts, mut names) = (lines(raw), lines(&shown), Vec::new());
-            if matches!(units, Units::Messages | Units::Paragraphs) {
+            if copy.is_none() && matches!(units, Units::Messages | Units::Paragraphs) {
                 // Of the lines that come again, in the next part.
                 let end = starts.get(again.saturating_sub(first)).copied().unwrap_or(shown.len());
                 let some = shown.get(..end).unwrap_or_default().as_bytes();
@@ -574,6 +585,21 @@ impl Asks {
             });
         });
         read.map(|()| Whole { unread, ..whole }).map_err(|why| NoWords::Unread(why.to_string()))
+    }
+
+    /// The numbers of the lines that can have enough of the words, by a view, which has the same
+    /// lines: to read out the others of the original takes long. It does not say which commas part
+    /// two numbers, so here all do.
+    fn wanted(&self, mut view: &File, told: Seen) -> io::Result<BTreeSet<usize>> {
+        let mut wanted = BTreeSet::new();
+        view.rewind()?;
+        parts(&mut view, &mut |first, again, shown| {
+            let shown = all_cells(shown);
+            let seen = find(&shown, &lines(&shown), &self.words).into_iter();
+            let seen = seen.filter(|(_, seen)| self.can_have_words(seen.inside, told));
+            wanted.extend(seen.map(|(unit, _)| first + unit).filter(|number| *number < again));
+        })?;
+        Ok(wanted)
     }
 
     /// The same for a part of a text; `starts` is where its lines begin, as they stand there
@@ -722,18 +748,20 @@ fn told_by(line: &str, units: Units) -> Own {
     }
     let is_message = units == Units::Messages && line.starts_with('{');
     let line = if is_message { line.trim_end().trim_end_matches(',') } else { "" };
-    let message: Map<String, Value> = serde_json::from_str(line).unwrap_or_default();
+    // Such a line may have megabytes under other names: they stay where they are.
+    let message: BTreeMap<String, &RawValue> = serde_json::from_str(line).unwrap_or_default();
+    let value = |key: &str| serde_json::from_str::<Value>(message.get(key)?.get()).ok();
     let whom = ["from", "sender", "author", "name"].iter().find_map(|key| {
-        let value = message.get(*key)?;
-        value.as_str().or(value.get("name").and_then(Value::as_str))
+        let value = value(key)?;
+        value.as_str().or(value.get("name").and_then(Value::as_str)).map(str::to_owned)
     });
     let time = ["time", "date", "timestamp", "created_at", "at"].iter().find_map(|key| {
-        let value = message.get(*key)?;
+        let value = value(key)?;
         let text = value.as_str().and_then(|text| Some((Moment::FIRST.told(text)?.0, text)));
         let text = text.map(|(time, text)| (time, text.to_owned()));
         text.or_else(|| value.as_i64().and_then(Moment::counted).map(|time| (time, time.text())))
     });
     let (time, written) = time.unzip();
-    let whom = whom.unwrap_or_default().to_owned();
+    let whom = whom.unwrap_or_default();
     Own { whom, written: written.unwrap_or_default(), time }
 }

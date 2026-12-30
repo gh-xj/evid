@@ -6,17 +6,21 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::iter;
+use std::mem;
 use std::str::CharIndices;
 
 use memchr::memmem;
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
+use crate::room::{self, Room};
 use crate::text::{CELL, JOINT, Text};
 
 /// So much of a text is read at a time. Lines that end so near to the end of a part come again
 /// in the next one, so that a phrase which goes over the border is found.
 const PART: usize = 1 << 20;
 const AGAIN: usize = 4 << 10;
+/// A long line is taken to be as long as this: a letter with what hangs on it.
+const LINE: usize = 16 << 20;
 /// So much, where it does not matter how a text is parted.
 const STEP: usize = 128 << 10;
 /// So many bytes a processor compares at once, or nearly.
@@ -35,29 +39,150 @@ thread_local! {
     static SMALL: Cell<String> = const { Cell::new(String::new()) };
 }
 
-/// Reads a text part by part, each made of whole lines. With it come the number of its first
-/// line, and of the first one that comes again in the next part, with what follows it there.
-pub fn parts(source: &mut dyn Read, each: &mut dyn FnMut(usize, usize, &str)) -> io::Result<()> {
-    let (mut held, mut line) = (HELD.take(), 1);
-    held.clear();
-    loop {
-        if source.take(PART as u64).read_to_end(&mut held)? == 0 {
-            if !held.is_empty() {
-                each(line, usize::MAX, &as_text(&held));
-            }
-            // A text that is one line of a gigabyte is not a reason to hold on to one.
-            held.clear();
-            held.shrink_to(PART * 2);
-            HELD.set(held);
-            return Ok(());
+/// A text that is read part by part, each made of whole lines.
+pub struct Parts<R> {
+    source: R,
+    held: Vec<u8>,
+    /// So much of that was handed over and does not come again.
+    done: usize,
+    /// The number of the line that begins there.
+    line: usize,
+    /// Room for a long line; and what is held in otherwise.
+    room: Option<Room>,
+    small: Vec<u8>,
+}
+
+/// Some lines of a text.
+pub struct Part<'t> {
+    /// The number of the first; and of the first one that comes again in the next part, with
+    /// what follows it there.
+    pub first: usize,
+    pub again: usize,
+    pub lines: &'t [u8],
+    /// Those of them that do not come again, with the end of the last.
+    pub own: &'t [u8],
+}
+
+impl<R: Read> Parts<R> {
+    pub fn new(source: R) -> Parts<R> {
+        let mut held = HELD.take();
+        held.clear();
+        Parts { source, held, done: 0, line: 1, room: None, small: Vec::new() }
+    }
+
+    pub fn next_part(&mut self) -> io::Result<Option<Part<'_>>> {
+        self.held.drain(..self.done);
+        self.done = 0;
+        if self.room.is_some() {
+            let big = mem::replace(&mut self.held, mem::take(&mut self.small));
+            self.held.clear();
+            self.held.extend_from_slice(&big);
+            room::spare(big);
+            self.room = None;
         }
-        let sure = held.get(..held.len().saturating_sub(AGAIN)).unwrap_or_default();
-        let Some(end) = memchr::memrchr(b'\n', sure) else { continue };
-        let again = line + memchr::memchr_iter(b'\n', sure).count();
-        let whole = memchr::memrchr(b'\n', &held).unwrap_or(end);
-        each(line, again, &as_text(held.get(..whole).unwrap_or_default()));
-        held.drain(..=end);
-        line = again;
+        let first = self.line;
+        loop {
+            // A long line is held whole. How long it is, only its end will tell.
+            if self.held.len() > PART && self.room.is_none() {
+                self.room = Some(Room::take(LINE as u64));
+                let mut big = room::memory(LINE);
+                big.extend_from_slice(&self.held);
+                self.small = mem::replace(&mut self.held, big);
+            }
+            // What is held grows to two parts, and is asked for at once.
+            let more = (PART * 2 + 1).saturating_sub(self.held.len());
+            self.held.reserve_exact(more);
+            let source = self.source.by_ref();
+            if source.take(PART as u64).read_to_end(&mut self.held)? == 0 {
+                self.done = self.held.len();
+                let lines = self.held.as_slice();
+                let last = Part { first, again: usize::MAX, lines, own: lines };
+                return Ok(Some(last).filter(|last| !last.lines.is_empty()));
+            }
+            let sure = self.held.len().saturating_sub(AGAIN);
+            let sure = self.held.get(..sure).unwrap_or_default();
+            let Some(end) = memchr::memrchr(b'\n', sure) else { continue };
+            self.line += memchr::memchr_iter(b'\n', sure).count();
+            self.done = end + 1;
+            let whole = memchr::memrchr(b'\n', &self.held).unwrap_or(end);
+            let some = |to: usize| self.held.get(..to).unwrap_or_default();
+            let (lines, own) = (some(whole), some(end + 1));
+            return Ok(Some(Part { first, again: self.line, lines, own }));
+        }
+    }
+}
+
+impl<R> Drop for Parts<R> {
+    /// The next text is read into the same memory.
+    fn drop(&mut self) {
+        let mut held = mem::take(&mut self.held);
+        if self.room.is_some() {
+            room::spare(mem::replace(&mut held, mem::take(&mut self.small)));
+        }
+        HELD.set(held);
+    }
+}
+
+/// Reads a text to its end, part by part: with each come the number of its first line, and of the
+/// first one that comes again in the next.
+pub fn parts(source: &mut dyn Read, each: &mut dyn FnMut(usize, usize, &str)) -> io::Result<()> {
+    let mut parts = Parts::new(source);
+    while let Some(part) = parts.next_part()? {
+        each(part.first, part.again, &as_text(part.lines));
+    }
+    Ok(())
+}
+
+/// A text of which only some lines matter: of all others little more is handed on than that they
+/// end, so that each line has the number that it has in the text.
+pub struct Wanted<'w, R> {
+    source: R,
+    wanted: &'w BTreeSet<usize>,
+    line: usize,
+    /// So much still goes through of what follows a line that matters.
+    behind: usize,
+}
+
+impl<'w, R: Read> Wanted<'w, R> {
+    pub fn new(source: R, wanted: &'w BTreeSet<usize>) -> Wanted<'w, R> {
+        Wanted { source, wanted, line: 1, behind: 0 }
+    }
+
+    /// Moves what is handed on of these bytes to their beginning, and gives how much it is.
+    fn chosen(&mut self, bytes: &mut [u8]) -> usize {
+        let (mut from, mut to) = (0, 0);
+        while let Some(rest) = bytes.get(from..).filter(|rest| !rest.is_empty()) {
+            let end = memchr::memchr(b'\n', rest).map(|at| at + 1);
+            let long = end.unwrap_or(rest.len());
+            let is_wanted = self.wanted.contains(&self.line);
+            let some = if is_wanted { long } else { self.behind.min(long) };
+            self.behind = if is_wanted { AGAIN } else { self.behind - some };
+            bytes.copy_within(from..from + some, to);
+            to += some;
+            if let Some(end) = end {
+                self.line += 1;
+                if some < end
+                    && let Some(last) = bytes.get_mut(to)
+                {
+                    *last = b'\n';
+                    to += 1;
+                }
+            }
+            from += long;
+        }
+        to
+    }
+}
+
+impl<R: Read> Read for Wanted<'_, R> {
+    fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.source.read(room)?;
+            let some = self.chosen(room.get_mut(..read).unwrap_or_default());
+            if read == 0 || some > 0 {
+                return Ok(some);
+            }
+        }
     }
 }
 
@@ -686,6 +811,46 @@ mod tests {
             let (piece, rest) = self.0.split_at(self.1.min(self.0.len()));
             self.0 = rest;
             (&mut &*piece).read(room)
+        }
+    }
+
+    #[test]
+    fn of_the_lines_that_matter_all_is_handed_on_with_what_follows_them_and_the_numbers_stay() {
+        let mut chance = 7_u64;
+        let mut below = |most: usize| {
+            chance = chance.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040);
+            usize::try_from(chance >> 33).unwrap() % most
+        };
+        for round in 0..300 {
+            let longest = [3, 300, AGAIN * 2][round % 3];
+            let mut text: Vec<u8> = Vec::new();
+            for number in 0..1 + below(30) {
+                text.extend(iter::repeat_n(b'a' + (number % 26) as u8, below(longest)));
+                text.push(b'\n');
+            }
+            text.truncate(text.len() - round % 2);
+            let lines: Vec<&[u8]> = text.split_inclusive(|sign| *sign == b'\n').collect();
+            if lines.is_empty() {
+                continue;
+            }
+            let wanted: BTreeSet<usize> = (0..below(4)).map(|_| 1 + below(lines.len())).collect();
+            for size in [1 + below(9), 1 + below(5000), 1 << 20] {
+                let (mut out, mut room) = (Vec::new(), vec![0; size]);
+                let mut some = Wanted::new(Pieces(&text, 1 + below(size)), &wanted);
+                while let read @ 1.. = some.read(&mut room).unwrap() {
+                    out.extend_from_slice(&room[..read]);
+                }
+                let ends = |text: &[u8]| memchr::memchr_iter(b'\n', text).count();
+                assert_eq!(ends(&out), ends(&text));
+                let told: Vec<&[u8]> = out.split_inclusive(|sign| *sign == b'\n').collect();
+                for line in &wanted {
+                    let (own, told) = (lines[line - 1..].concat(), told[line - 1..].concat());
+                    let sure = own.len().min(lines[line - 1].len() + AGAIN);
+                    assert_eq!(own[..sure], told[..sure], "round {round}, line {line}");
+                }
+                let most: usize = wanted.iter().map(|line| lines[line - 1].len() + AGAIN).sum();
+                assert!(out.len() <= most + lines.len(), "round {round}: {}", out.len());
+            }
         }
     }
 

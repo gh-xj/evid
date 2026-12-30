@@ -20,7 +20,7 @@ use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
 use crate::surface::TEXT;
 use crate::tell::{Fact, echo, elsewhere, facts, keys, only_data, opened};
-use crate::text::{some_lines, unread, written};
+use crate::text::{Rest, some_lines, unread, written};
 use crate::words::{Quote, quote};
 use crate::{Exit, each, view, what};
 
@@ -562,7 +562,7 @@ fn relied(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &Wor
 
 /// Whether words stand in the original at this path, in those of its lines that are named.
 pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &str) -> Held {
-    let text = |lines| view::fresh(path, at, lines);
+    let text = |lines| view::fresh(path, at, lines, Rest::Whole);
     let there = match text(lines) {
         Err(why) => return Held::new(Exit::CouldNot, "could not look", why.why()),
         Ok(text) => text,
@@ -614,7 +614,8 @@ fn still<'s>(
     cite: &Cite,
     words: &Words,
 ) -> Option<(&'static str, bool)> {
-    let of = |thing: &Thing, lines| view::fresh(&story.path(thing), &thing.at, lines).ok();
+    let of =
+        |thing: &Thing, lines| view::fresh(&story.path(thing), &thing.at, lines, Rest::Whole).ok();
     let newer = story.newer(thing, story.name_as(thing, ""))?;
     let (new, old) = (of(newer, None)?, of(thing, None)?.words);
     let relied = match (words, cite.lines) {

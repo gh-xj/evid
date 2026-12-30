@@ -1,5 +1,7 @@
 //! The words of a letter: who, when, about what, its text, and the names of what hung on it.
 
+use std::borrow::Cow;
+
 use super::{LETTER, UNREAD, decode, guess, html, is_letter};
 
 /// The lines at the head of a letter that somebody may look for.
@@ -88,7 +90,7 @@ fn part(raw: &[u8], deep: usize, out: &mut String) {
     let charset = parameter(kind, "charset").unwrap_or_default().to_ascii_lowercase();
     let text = decode(&body, &charset).unwrap_or_else(|| {
         out.push_str(&format!("[a part, read by a guess{UNREAD}\n"));
-        guess(&body).decode(&body).0.into_owned()
+        guess(&body).decode(&body).0
     });
     let is_page = is("text/html") || is("text/x-amp-html");
     out.push_str(&if is_page { html::text(&text) } else { text.replace("\r\n", "\n") });
@@ -132,7 +134,8 @@ fn parameter(field: &str, name: &str) -> Option<String> {
         if key.strip_suffix('*') == Some(name) {
             let (charset, value) = value.split_once('\'').unwrap_or(("", value));
             let value = value.split_once('\'').map_or(value, |(_, value)| value);
-            return decode(&escaped(value.as_bytes(), b'%'), &charset.to_ascii_lowercase());
+            let value = escaped(value.as_bytes(), b'%');
+            return decode(&value, &charset.to_ascii_lowercase()).map(Cow::into_owned);
         }
     }
     None
@@ -166,7 +169,7 @@ fn decoded_words(value: &str) -> String {
         };
         // Blanks between two such words are not part of the text.
         out.push_str(if was_word { before.trim() } else { before });
-        out.push_str(&decode(&bytes, &charset.to_ascii_lowercase()).unwrap_or(text.to_owned()));
+        out.push_str(&decode(&bytes, &charset.to_ascii_lowercase()).unwrap_or(text.into()));
         (rest, was_word) = (after, true);
     }
     out + rest

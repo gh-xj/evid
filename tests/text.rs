@@ -50,6 +50,11 @@ fn checked(world: &World, cite: &str, words: &str) -> (String, End) {
     (things[0]["words"].as_str().unwrap().to_owned(), said.end)
 }
 
+/// The same signs, each written as its number.
+fn as_numbers(signs: &str) -> String {
+    signs.bytes().map(|sign| format!("\\u{sign:04X}")).collect()
+}
+
 /// Bytes in base64, with `+/` and `=` at the end.
 fn base64(bytes: &[u8]) -> String {
     let signs = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -264,6 +269,18 @@ fn e079_a_sentence_packed_in_any_way_is_read_the_same_four_ways() {
         ("hex.jsonl", SENTENCE.bytes().map(|byte| format!("{byte:02x}")).collect()),
         ("lines.jsonl", lines.join("\\n") + "\\n"),
         ("page.jsonl", format!("data:text/html;base64,{}", base64(page.as_bytes()))),
+        // Many a program writes some signs of a string as numbers.
+        ("numbers.jsonl", base64(SENTENCE.as_bytes()).replace('=', "\\u003d")),
+        ("capitals.jsonl", as_numbers(&base64(json.as_bytes()))),
+        ("ends.jsonl", lines.join("\\u000d\\u000a")),
+        // As PowerShell takes a command: two bytes a letter, and no mark that says so.
+        (
+            "pairs.jsonl",
+            base64(&SENTENCE.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()),
+        ),
+        ("latin.jsonl", base64(&[SENTENCE.as_bytes(), b", said the caf\xe9"].concat())),
+        // A draft has no date yet.
+        ("draft.jsonl", base64(letter(SENTENCE).replace("Date:", "X-Was:").as_bytes())),
     ];
     for (name, packed) in packed {
         let line = format!("{{\"id\": 7, \"value\": \"{packed}\", \"from\": \"Ann\"}}\n");
@@ -351,4 +368,129 @@ fn e079_a_view_that_an_older_evid_made_is_not_read_and_is_named_by_the_check() {
     assert!(said.iter().any(|line| line.to_string().contains(".evid/.text-1/")), "{whole:?}");
     // It is left where it is.
     assert!(world.path(&old).exists());
+}
+
+/// A long path or name may have no sign that base64 has not. It is found by each of its words, as
+/// the check finds it, and nothing of it is called a part that nobody read.
+#[test]
+fn a_long_path_and_a_long_name_in_data_are_words_and_no_packing() {
+    let world = world();
+    let path = "services/billing/internal/handlers/invoices/quarterly/renderTotalsForTheQuarter";
+    let path = format!("{path}/andTheYearThatEndsNow");
+    let name =
+        "the_total_of_all_invoices_of_the_last_quarter_before_the_books_are_closed_and_sent_out";
+    let lines = format!("{{\"at\": \"{path}\"}}\n{{\"at\": \"{name}\", \"b\": \"\\u00e9\"}}\n");
+    let cite = keep(&world, "log", "log.jsonl", lines.as_bytes());
+
+    for (words, line) in [("billing", 1), ("andTheYearThatEndsNow", 1), (&path, 1), (name, 2)] {
+        let found = search(&world, words);
+        assert_eq!(cites(&found), [format!("{cite}#{line}")], "{words}: {found:?}");
+        assert_eq!(checked(&world, &cite, words), ("there".to_owned(), End::Exit(0)), "{words}");
+    }
+    let none = search(&world, "lighthouse");
+    assert_eq!(none.end, End::Exit(1), "{none:?}");
+}
+
+/// What nobody here reads may be no packing at all: its own signs are found, all of them.
+#[test]
+fn the_signs_of_a_string_that_was_not_read_are_all_there_for_a_search() {
+    let world = world();
+    let key = base64(&noise(300)).replace(['+', '/'], "x");
+    let end = key.get(key.len() - 30..).unwrap();
+    keep(&world, "keys", "key.jsonl", format!("{{\"key\": \"{key}\"}}\n").as_bytes());
+
+    assert_eq!(search(&world, &key).end, End::Exit(0));
+    let inside = search(&world, end);
+    assert!(inside.out().contains("inside longer words"), "{inside:?}");
+}
+
+/// Output of a command has no name that says what it is: a list may begin with anything, and a
+/// string may stand alone. A text that begins with a bracket or a quotation mark is none.
+#[test]
+fn data_without_a_name_that_says_so_is_read_as_data_and_a_text_is_not() {
+    let world = world();
+    let packed = base64(SENTENCE.as_bytes());
+    for (name, line) in [
+        ("null", format!("[null,{{\"body\": \"{packed}\"}}]")),
+        ("number", format!("[1.5, \"{packed}\"]\n")),
+        ("string", format!("\"{packed}\"\n")),
+    ] {
+        let cite = keep(&world, "out", name, line.as_bytes());
+        four_agree(&world, name, &cite);
+    }
+    for (name, line) in
+        [("log", "[1] C:\\new done\n"), ("said", "\"No,\" said Ann of C:\\new, \"not I\"\n")]
+    {
+        let cite = keep(&world, "text", name, line.as_bytes());
+        assert_eq!(checked(&world, &cite, "C:\\new").0, "there", "{name}");
+        assert!(search(&world, "C:\\new").out().contains(&cite), "{name}");
+    }
+}
+
+/// Deeper than four packings nobody looks: what stands there is not read, and never absent.
+#[test]
+fn words_packed_five_deep_are_not_called_absent() {
+    let world = world();
+    let mut packed = base64(format!("{{\"k\": \"{}\"}}", base64(b"the red lamp")).as_bytes());
+    for _ in 0..3 {
+        packed = base64(format!("{{\"k\": \"{packed}\"}}").as_bytes());
+    }
+    let cite = keep(&world, "deep", "a.json", format!("{{\"k\": \"{packed}\"}}").as_bytes());
+
+    let found = search(&world, "the red lamp");
+    assert!(cites(&found).iter().any(|found| found.starts_with(&cite)), "{found:?}");
+    assert_eq!(checked(&world, &cite, "the red lamp").0, "there");
+    assert_eq!(search(&world, "the green lamp").end, End::Exit(3));
+    assert_eq!(checked(&world, &cite, "the green lamp").0, "could not look");
+}
+
+/// Records of libraries are parted by the signs 1D, 1E and 1F. What stands between them is text
+/// like any other, whatever evid marks with such signs itself.
+#[test]
+fn words_between_the_signs_that_part_records_are_found_shown_and_confirmed() {
+    let world = world();
+    let record = "one\u{1d}the red lamp\u{1e}of Ann\u{1f}is lit\u{1d}two";
+    let plain = format!("{record}\n").into_bytes();
+    let guessed = [plain.as_slice(), b"caf\xe9\n"].concat();
+    let data = format!("{{\"a\": \"caf\\u00e9\", \"b\": \"{record}\"}}\n").into_bytes();
+    for (name, bytes) in [("a.txt", plain), ("b.dat", guessed), ("c.jsonl", data)] {
+        let cite = keep(&world, "records", name, &bytes);
+        for words in ["the red lamp", "Ann", "is lit", "two"] {
+            let found = search(&world, words);
+            assert!(found.out().contains(&cite), "{name}, {words}: {found:?}");
+            let shown = evid(&world, &["cat", &cite, "--text"]);
+            assert!(shown.out().contains(words), "{name}, {words}: {shown:?}");
+            assert_eq!(checked(&world, &cite, words).0, "there", "{name}, {words}");
+        }
+    }
+}
+
+/// Views are made by many at once, and one of them gives them their names. None is lost, and
+/// nothing half made is left, though the last sign of some shows only at the end that they are
+/// no text that could be read line by line.
+#[test]
+fn of_three_hundred_files_each_gets_its_view_in_one_search() {
+    let world = world();
+    let long = format!("{{\"note\": \"caf\\u00e9 {}\"}}\n", "a word ".repeat(200)).repeat(900);
+    for number in 0..300 {
+        let mut text = format!("{{\"note\": \"the lamp\\nno {number}\"}}\n").into_bytes();
+        if number % 60 == 0 {
+            text.extend(long.as_bytes());
+            text.push(0xe9);
+        }
+        world.write(&format!("work/in/{number}.json"), &text);
+    }
+    let stored = evid(&world, &["add", "in", "--in", "chat"]);
+    assert_eq!(stored.end, End::Exit(0), "{stored:?}");
+
+    let found = search(&world, "lamp no");
+
+    let said = list(&found, "say").iter().map(Value::to_string).collect::<String>();
+    assert!(said.contains("300 lines in 300 things have"), "{said}");
+    let listing = world.listing("work/.evid/.text-2");
+    assert_eq!(listing.lines().filter(|line| line.contains(".json.txt")).count(), 295);
+    assert!(!listing.contains("~evid"), "{listing}");
+    let whole = evid(&world, &["check"]);
+    assert_eq!(whole.end, End::Exit(0), "{whole:?}");
+    assert!(!whole.out().contains("copy of words"), "{whole:?}");
 }

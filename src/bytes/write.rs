@@ -5,11 +5,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::fs::File;
 use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use super::disk::{self, Disk, Doubt, Real, folder_of};
 use super::hash::{Hash, Spilled, hash_stream, pour};
+use super::read::{NotRead, open_plain};
 use super::{Failed, names};
 
 /// Bytes that are whole under a temporary name, and under no final name yet. `place_all`
@@ -69,6 +71,17 @@ impl std::error::Error for NotStaged {}
 /// disk. The folder has to be on the disk of the final name, or see `Staged::again_in`.
 pub fn stage(folder: &Path, source: &mut dyn Read) -> Result<Staged, NotStaged> {
     stage_on(&Real, folder, source)
+}
+
+/// The same for what can be made again: if its source breaks off, nothing is left of it.
+pub fn stage_made(folder: &Path, source: &mut dyn Read) -> Result<Staged, NotStaged> {
+    stage(folder, source).map_err(|not| match not {
+        NotStaged::Source { cause, kept } => {
+            let kept = kept.filter(|half| Real.remove(half).is_err());
+            NotStaged::Source { cause, kept }
+        }
+        disk @ NotStaged::Disk { .. } => disk,
+    })
 }
 
 fn stage_on<D: Disk>(disk: &D, folder: &Path, source: &mut dyn Read) -> Result<Staged, NotStaged> {
@@ -202,6 +215,11 @@ impl Staged {
             return Err(unread(io::Error::other("the bytes changed on the way")));
         }
         Ok(again)
+    }
+
+    /// Opens it to be read, whatever becomes of its name.
+    pub fn open(&self) -> Result<File, NotRead> {
+        open_plain(&self.temporary)
     }
 
     /// Removes the temporary file: for bytes that stand under a name already. Nothing but a

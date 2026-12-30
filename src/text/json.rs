@@ -1,8 +1,12 @@
 //! JSON that hides its words: behind escapes, or packed in a string (`packed` says how). One
 //! line stays one line, so that the number of a line is the same here and in the original.
 
+use std::borrow::Cow;
+
+use crate::room;
+
 use super::packed::{self, DEEP, SHOWN};
-use super::{CELL, CUT, parts_digits};
+use super::{CELL, LEFT_OUT, as_seen, parts_digits};
 
 /// The same text with its escapes read, with `CELL` on both sides of each comma that parts two
 /// numbers of a list: it stands between two digits, and in no string. Behind each line stands
@@ -12,21 +16,39 @@ pub fn text(json: &str) -> String {
 }
 
 /// The same, and whether a packed string was read out or cut: then it is worth a view.
-pub fn unpacked(json: &str) -> (String, bool) {
-    read(json, 0)
+pub fn unpacked(json: &str, rest: Rest) -> (String, bool) {
+    read_with(json, 0, rest)
+}
+
+/// The same as a reader sees it, but with `CELL`: of a long packed string only its beginning.
+pub fn seen(json: &str) -> String {
+    as_seen(read_with(json, 0, Rest::LeftOut).0)
 }
 
 /// The same with its escapes read only: for data that is read once more, and once more.
 pub fn escapes(json: &str) -> String {
-    read(json, DEEP).0
+    read(json, DEEP + 1).0
 }
 
-/// The same, of JSON that is `deep` within packed strings. Deeper than `DEEP` none is opened.
+/// The same, of JSON that is `deep` within packed strings.
 pub(super) fn read(json: &str, deep: usize) -> (String, bool) {
-    let (mut out, mut is_unpacked) = (String::with_capacity(json.len()), false);
+    read_with(json, deep, Rest::Whole)
+}
+
+/// What becomes of the rest of a long packed string, of which a view shows the beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rest {
+    /// It stands there: for who compares words.
+    Whole,
+    LeftOut,
+}
+
+fn read_with(json: &str, deep: usize, rest: Rest) -> (String, bool) {
+    let mut out = String::from_utf8(room::memory(json.len())).unwrap_or_default();
+    let mut is_unpacked = false;
     for line in json.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
-        let (said, is_cut) = one(body, deep, &mut out);
+        let (said, is_cut) = one(body, deep, rest, &mut out);
         is_unpacked |= is_cut || !said.is_empty();
         for said in said {
             out.push(' ');
@@ -39,7 +61,7 @@ pub(super) fn read(json: &str, deep: usize) -> (String, bool) {
 
 /// Adds one line with its escapes read. Gives what its packed strings hold, and whether a view
 /// leaves out most of one of them.
-fn one(json: &str, deep: usize, out: &mut String) -> (Vec<String>, bool) {
+fn one(json: &str, deep: usize, left: Rest, out: &mut String) -> (Vec<String>, bool) {
     let bytes = json.as_bytes();
     // What is not yet written begins there; and so far the signs that count were looked at.
     let (mut from, mut seen, mut is_string) = (0, 0, false);
@@ -52,7 +74,7 @@ fn one(json: &str, deep: usize, out: &mut String) -> (Vec<String>, bool) {
             Some(b'"') if is_string => is_string = false,
             Some(b'"') => {
                 let rest = bytes.get(seen..).unwrap_or_default();
-                let Some(packed) = (deep < DEEP).then(|| packed::string(rest, deep)).flatten()
+                let Some(packed) = (deep <= DEEP).then(|| packed::string(rest, deep)).flatten()
                 else {
                     is_string = true;
                     continue;
@@ -60,7 +82,7 @@ fn one(json: &str, deep: usize, out: &mut String) -> (Vec<String>, bool) {
                 out.push_str(some(from, seen));
                 let end = seen + packed.end;
                 let shown = if packed.is_cut { SHOWN } else { usize::MAX };
-                written(some(seen, end), shown, out);
+                written(some(seen, end), shown, left, out);
                 is_cut |= packed.is_cut;
                 said.extend(Some(packed.said).filter(|said| !said.is_empty()));
                 // The closing quote is written with what follows it.
@@ -86,21 +108,30 @@ fn one(json: &str, deep: usize, out: &mut String) -> (Vec<String>, bool) {
 }
 
 /// Writes a packed string with its escapes read. Behind so many of its signs a view leaves out
-/// the rest: there, and at its end, stands `CUT`.
-fn written(packed: &str, shown: usize, out: &mut String) {
-    let (mut signs, mut count) = (packed.chars(), 0);
-    while let Some(sign) = signs.next() {
-        // A packed string has no escapes but `\/`, `\n` and `\r`.
-        let sign = match sign {
-            '\\' if signs.next() == Some('/') => '/',
-            '\\' => ' ',
-            sign => sign,
-        };
-        out.extend((count == shown).then_some(CUT));
-        out.push(sign);
-        count += 1;
+/// the rest.
+fn written(packed: &str, shown: usize, left: Rest, out: &mut String) {
+    // A sign takes six bytes at most, and what no view shows need not be read.
+    let some = shown.saturating_mul(6).saturating_add(6);
+    let some = packed.get(..some).filter(|_| left == Rest::LeftOut);
+    let packed = some.unwrap_or(packed);
+    let packed =
+        if packed.contains('\\') { unescaped(packed).into() } else { Cow::Borrowed(packed) };
+    match packed.get(..shown).filter(|head| left == Rest::LeftOut && head.len() < packed.len()) {
+        Some(head) => out.extend([head, LEFT_OUT]),
+        None => out.push_str(&packed),
     }
-    out.extend((count > shown).then_some(CUT));
+}
+
+/// A string with its escapes read.
+fn unescaped(string: &str) -> String {
+    let (mut out, mut rest) = (String::new(), string);
+    while let Some((before, behind)) = rest.split_once('\\') {
+        let (letter, taken) = escape(behind);
+        out.push_str(before);
+        out.extend(letter);
+        rest = behind.get(taken..).unwrap_or_default();
+    }
+    out + rest
 }
 
 /// The letter that stands behind a backslash, and how many bytes it takes.

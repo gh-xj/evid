@@ -304,13 +304,19 @@ what `format.md` says already is not said again.
   `check` finds out. `check` of a store or a place works the words out once more and names a view that has
   others, but not one that `pdftotext` or `textutil` made: their next version may read the same page in
   another way. Views that an older evid made (`.text-1`) are read no more, and `check` names their folder.
+- **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB for
+  each processor. What must be held whole (a long line, a letter, a page) waits until all processors together
+  hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a command about
+  one small thing takes 50 MB, a search 300, a check of all 600 (measured).
 - **A packed string** of JSON is all base64 (with `+/` or with `-_`, perhaps behind `data:…;base64,` or broken
   by `\n`) or all hex, as short as it can be written, and holds a text, a list of properties (`bplist00`) or
   more than 64 bytes: shorter other bytes are a hash, a key or an id. Its line stays one line, and behind it
   stands `[unpacked: WORDS]`: a letter, a page or JSON in it read as such, four deep; of a list its strings;
   of other bytes their runs of text, without the bytes before them that tell their length. Where less than a
-  third is text it is `[packed, N bytes: RUNS, not read]`; a picture or a sound adds nothing. Of more than 64
-  bytes the view, a search and `cat --text` show the first 40 signs, then `[...]`; `check` compares it all.
+  third is text, or it is no UTF-8, or lies deeper, it is `[packed, N bytes: RUNS, not read]`; a picture or a
+  sound adds nothing, and what has three small letters in five signs, but no text in it, is a path or a name.
+  Of a packing that was read, and of a picture, the view, a search and `cat --text` show 40 signs if it has more
+  than 64 bytes, then `[...]`: a search finds what it holds, and only `check` compares its own signs to the end.
 
 ## 8. Known, and left so
 - A stored "nothing found" has the words that were searched for. The next search finds that finding, and its

@@ -6,12 +6,16 @@ pub mod json;
 mod mail;
 mod packed;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use serde_json::value::RawValue;
+
 use crate::words::squeezed;
 
+pub use json::Rest;
 pub use packed::Scan;
 
 /// What stands before each letter of a mailbox, with the lines of the original that it is.
@@ -23,8 +27,8 @@ pub const UNREAD: &str = ", not read]";
 pub const JOINT: char = '\u{1f}';
 /// Stands on both sides of a comma that parts two cells, and not the digits of a number.
 pub const CELL: char = '\u{1e}';
-/// Stands on both sides of what a view leaves out of a long packed string.
-pub const CUT: char = '\u{1d}';
+/// Stands for what a view leaves out of a long packed string.
+const LEFT_OUT: &str = "[...]";
 /// So much of an original is looked at to see what it is.
 pub const HEAD: usize = 8 << 10;
 
@@ -57,23 +61,18 @@ pub struct Text {
 
 impl Text {
     /// Its words as they are compared: with `CELL` where cells of numbers touch, and without the
-    /// lines that evid itself put between them. All of a packed string stands in them.
+    /// lines that evid itself put between them.
     pub fn marked(&self) -> String {
-        let mut marked = match self.units {
+        match self.units {
             Units::Cells => cells(&self.words),
             Units::Letters | Units::Paragraphs => without_own(&self.words),
             Units::Lines | Units::Messages => self.words.clone(),
-        };
-        if marked.contains(CUT) {
-            marked.retain(|sign| sign != CUT);
         }
-        marked
     }
 
     /// Its words for somebody who reads them: of a long packed string only its beginning.
-    pub fn plain(&self) -> String {
-        let plain = as_seen(self.words.clone());
-        if plain.contains(CELL) { plain.replace(CELL, "") } else { plain }
+    pub fn plain(self) -> String {
+        without_cells(as_seen(self.words))
     }
 }
 
@@ -124,6 +123,7 @@ pub fn of(
     ext: &str,
     bytes: &[u8],
     lines: Option<(usize, usize)>,
+    rest: Rest,
 ) -> Result<Text, NoWords> {
     let made = |words, units| Text { words, units, is_made: true, doubt: "" };
     let mut hides = hides(ext, bytes);
@@ -152,19 +152,25 @@ pub fn of(
     let (text, doubt) = match decode(some, "") {
         Some(text) => (text, ""),
         None if is_mute(some) => return Err(NoWords::Mute),
-        None => (guess(bytes).decode(some).0.into_owned(), GUESSED),
+        None => (guess(bytes).decode(some).0, GUESSED),
     };
     let text = match hides {
         Some(Hides::Html) => made(page(&text, lines), Units::Paragraphs),
         Some(Hides::Json) if is_wide(bytes) => made(json::text(&text), Units::Paragraphs),
         Some(Hides::Json) => {
-            let (words, is_unpacked) = json::unpacked(&text);
+            let (words, is_unpacked) = json::unpacked(&text, rest);
             Text { is_made: is_unpacked || text.contains('\\'), ..made(words, Units::Messages) }
         }
-        _ if is_wide(bytes) => made(text, Units::Paragraphs),
-        _ => Text { is_made: false, ..made(text, plain(ext, bytes)) },
+        _ if is_wide(bytes) => made(text.into_owned(), Units::Paragraphs),
+        _ => Text { is_made: false, ..made(text.into_owned(), plain(ext, bytes)) },
     };
     Ok(Text { is_made: text.is_made && doubt.is_empty(), doubt, ..text })
+}
+
+/// Whether messages can be read as they stand, line by line, as far as their beginning tells: no
+/// mark says that two bytes are one letter in them, nor is there one to be left out.
+pub fn is_by_lines(units: Units, head: &[u8]) -> bool {
+    units == Units::Messages && encoding_rs::Encoding::for_bom(head).is_none()
 }
 
 /// Whether another program reads the words of this.
@@ -179,7 +185,7 @@ pub fn is_page(ext: &str, head: &[u8]) -> bool {
 /// What a page carries besides what a reader sees: the data of its scripts and of its tags, each by
 /// itself. Many a page has only there what a script shows later.
 pub fn data(page: &[u8]) -> Vec<Text> {
-    let text = decode(page, "").unwrap_or_else(|| guess(page).decode(page).0.into_owned());
+    let text = decode(page, "").unwrap_or_else(|| guess(page).decode(page).0);
     let one = |words| Text { words, units: Units::Paragraphs, is_made: false, doubt: "" };
     html::data(&text).into_iter().map(one).collect()
 }
@@ -239,16 +245,36 @@ impl Quoted {
 /// Marks each comma of a table that stands between two digits and parts two cells: it does so
 /// where it is not within quotation marks.
 pub fn cells(table: &str) -> String {
-    let (mut out, mut from) = (String::with_capacity(table.len()), 0);
     let (bytes, mut quoted) = (table.as_bytes(), Quoted::default());
-    for at in memchr::memchr2_iter(b',', b'"', bytes) {
-        if !quoted.goes_on(bytes, at) && parts_digits(bytes, at) {
-            out.push_str(table.get(from..at).unwrap_or_default());
-            out.extend([CELL, ',', CELL]);
-            from = at + 1;
-        }
+    let places = memchr::memchr2_iter(b',', b'"', bytes);
+    let places = places.filter(|at| !quoted.goes_on(bytes, *at) && parts_digits(bytes, *at));
+    with_cells(table, places)
+}
+
+/// Marks each comma between two digits, also one of a number or in a string: for a look that may
+/// see too much, but must miss nothing.
+pub fn all_cells(text: &str) -> Cow<'_, str> {
+    let places = memchr::memchr_iter(b',', text.as_bytes());
+    let mut places = places.filter(|at| parts_digits(text.as_bytes(), *at)).peekable();
+    if places.peek().is_none() { text.into() } else { with_cells(text, places).into() }
+}
+
+fn with_cells(text: &str, places: impl Iterator<Item = usize>) -> String {
+    let (mut out, mut from) = (String::with_capacity(text.len()), 0);
+    for at in places {
+        out.push_str(text.get(from..at).unwrap_or_default());
+        out.extend([CELL, ',', CELL]);
+        from = at + 1;
     }
-    out + table.get(from..).unwrap_or_default()
+    out + text.get(from..).unwrap_or_default()
+}
+
+/// Takes the marks of cells out: they are for who compares, not for who reads.
+pub fn without_cells(mut text: String) -> String {
+    if text.contains(CELL) {
+        text.retain(|sign| sign != CELL);
+    }
+    text
 }
 
 /// The numbers of the lines, from 0, with which the rows of a table begin: a cell within
@@ -274,44 +300,9 @@ fn parts_digits(bytes: &[u8], at: usize) -> bool {
     matches!(near, Some([before, b',', behind]) if before.is_ascii_digit() && behind.is_ascii_digit())
 }
 
-/// A text as a reader sees it: a blank where two parts touch, and `[...]` for what is marked as
-/// left out of a packed string. It only becomes shorter, so it is changed where it lies.
+/// A text as a reader sees it: a blank where two parts touch.
 pub fn as_seen(text: String) -> String {
-    let (Ok(cut), Ok(joint)) = (u8::try_from(CUT), u8::try_from(JOINT)) else { return text };
-    if memchr::memchr2(cut, joint, text.as_bytes()).is_none() {
-        return text;
-    }
-    let mut bytes = text.into_bytes();
-    let marks: Vec<usize> = memchr::memchr2_iter(cut, joint, &bytes).collect();
-    // What is not yet moved begins at `from`, and goes to `to`.
-    let (mut from, mut to, mut open) = (0, 0, None);
-    for at in marks {
-        match (bytes.get(at) == Some(&cut), open) {
-            (false, None) => bytes.get_mut(at).into_iter().for_each(|sign| *sign = b' '),
-            (false, Some(_)) => {}
-            (true, None) => open = Some(at),
-            (true, Some(start)) => {
-                bytes.copy_within(from..start, to);
-                to += start - from;
-                let left_out = b"[...]";
-                if let Some(room) =
-                    bytes.get_mut(to..to + left_out.len()).filter(|_| at >= start + 4)
-                {
-                    room.copy_from_slice(left_out);
-                    to += left_out.len();
-                } else {
-                    bytes.copy_within(start + 1..at, to);
-                    to += at - start - 1;
-                }
-                (from, open) = (at + 1, None);
-            }
-        }
-    }
-    let end = bytes.len();
-    bytes.copy_within(from..end, to);
-    bytes.truncate(to + end - from);
-    String::from_utf8(bytes)
-        .unwrap_or_else(|wrong| String::from_utf8_lossy(wrong.as_bytes()).into())
+    if text.contains(JOINT) { text.replace(JOINT, " ") } else { text }
 }
 
 /// Where a line of words that evid worked out says that a part was not read: the part in
@@ -425,17 +416,36 @@ fn hides(ext: &str, bytes: &[u8]) -> Option<Hides> {
     }
 }
 
-/// Whether a text begins as JSON does: a list or a table, and in it no bare word.
+/// Whether a text begins as JSON does: a table, or a list, and in it no bare word. A string or a
+/// list of numbers has to end with its line: `"No," she said` and `[1] Done` are no JSON.
 fn is_json(head: &str) -> bool {
     let next = |sign| head.strip_prefix(sign).and_then(|rest| rest.trim_start().chars().next());
-    matches!(next('{'), Some('"' | '}')) || matches!(next('['), Some('{' | '[' | '"' | ']'))
+    if matches!(next('{'), Some('"' | '}')) || matches!(next('['), Some('{' | '[' | '"' | ']')) {
+        return true;
+    }
+    if !head.starts_with(['[', '"']) {
+        return false;
+    }
+    let mut values = serde_json::Deserializer::from_str(head).into_iter::<&RawValue>();
+    match values.next() {
+        Some(Ok(_)) => {
+            let behind = head.get(values.byte_offset()..).unwrap_or_default();
+            behind
+                .trim_start_matches([' ', '\t', '\r'])
+                .chars()
+                .next()
+                .is_none_or(|sign| sign == '\n')
+        }
+        Some(Err(wrong)) => wrong.is_eof(),
+        None => false,
+    }
 }
 
 /// Turns bytes into text: by their mark at the beginning, as UTF-8, or by the name of their
 /// encoding, which a page or a letter tells. `None`: no text.
-fn decode(bytes: &[u8], charset: &str) -> Option<String> {
+fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
     if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(bytes) {
-        return Some(encoding.decode(bytes).0.into_owned());
+        return Some(encoding.decode(bytes).0);
     }
     if is_mute(bytes) {
         return None;
@@ -445,8 +455,8 @@ fn decode(bytes: &[u8], charset: &str) -> Option<String> {
     // This one writes Japanese in the signs of ASCII: only its name tells.
     let is_hidden = encoding == Some(encoding_rs::ISO_2022_JP) && bytes.is_ascii();
     match str::from_utf8(bytes) {
-        Ok(text) if !is_hidden => Some(text.to_owned()),
-        Ok(_) | Err(_) => Some(encoding?.decode(bytes).0.into_owned()),
+        Ok(text) if !is_hidden => Some(Cow::Borrowed(text)),
+        Ok(_) | Err(_) => Some(encoding?.decode(bytes).0),
     }
 }
 

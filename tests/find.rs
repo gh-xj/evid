@@ -470,6 +470,33 @@ fn e079_the_codes_of_a_terminal_in_one_message_hide_none() {
     }
 }
 
+/// Two numbers of a list may look like one that is grouped, `17,230`. A copy of the words has no
+/// marks between them, and the search goes by that copy to the lines of the original.
+#[test]
+fn numbers_of_a_list_in_data_are_found_one_by_one_whether_escapes_hide_words_or_not() {
+    for note in ["a table", "caf\\u00e9"] {
+        let world = world();
+        let lines: String = (0..40)
+            .map(|line| {
+                let last = 400 + line;
+                format!(
+                    "{{\"note\": \"{note}\", \"counts\": [17,230,{last}], \"sum\": \"9,{last}\"}}\n"
+                )
+            })
+            .collect();
+        let cite = keep(&world, "chat", "counts.jsonl", lines.as_bytes());
+
+        for (words, line) in [("407", 8), ("17,230,407", 8), ("439", 40), ("9,412", 13)] {
+            let found = search(&world, words);
+            let cites: Vec<Value> = list(&found, "things");
+            let cites: Vec<&str> =
+                cites.iter().filter_map(|thing| thing["cite"].as_str()).collect();
+            assert_eq!(cites, [format!("{cite}#{line}")], "{words}: {found:?}");
+        }
+        assert_eq!(search(&world, "9412").end, End::Exit(1));
+    }
+}
+
 // a sentence that a person sees when opening it is found by the search
 #[test]
 fn e079_data_with_two_bytes_a_letter_is_found() {

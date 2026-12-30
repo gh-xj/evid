@@ -12,7 +12,7 @@ use crate::print::is_screen;
 use crate::story::{Story, Thing};
 use crate::surface::{JSON, TEXT};
 use crate::tell::{facts, opened, row, size};
-use crate::text::{NoWords, some_lines, units};
+use crate::text::{NoWords, Rest, some_lines, units};
 use crate::what::{self, Meant, Reach, shell_path};
 use crate::{Exit, cite, view};
 
@@ -88,7 +88,7 @@ fn give<'s>(
     row.keys.insert("lies".to_owned(), path.to_string_lossy().into());
     let (mut big, mut some) = (checked.size(), None);
     if asked.has(&TEXT) {
-        let text = view::fresh(&path, &thing.at, lines);
+        let text = view::fresh(&path, &thing.at, lines, Rest::LeftOut);
         let doubt = text.as_ref().map_or("", |text| text.doubt);
         answer.aside.extend((!doubt.is_empty()).then(|| doubt.to_owned()));
         some = Some(text.map(|text| text.plain().into_bytes()));

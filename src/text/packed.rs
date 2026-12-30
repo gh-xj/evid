@@ -4,7 +4,9 @@
 
 use std::borrow::Cow;
 
-use super::{UNREAD, html, is_json, is_letter, json, mail};
+use crate::room;
+
+use super::{UNREAD, guess, html, is_json, is_letter, json, mail};
 
 /// Packed in packed: deeper than this, nobody reads.
 pub const DEEP: usize = 4;
@@ -21,6 +23,8 @@ const RUN: usize = 4;
 /// Of bytes that are noise to the eye, runs of text take less than a part of this size: of a
 /// packing in a packing (gzip), of a key, of what is locked.
 const NOISE: usize = 6;
+/// A text that is no UTF-8 has at least so many bytes: of fewer, too many an id looks like one.
+const GUESSED: usize = 24;
 /// The type in `data:TYPE;base64,` is not longer.
 const TYPE: usize = 100;
 /// So much of a string has to be kept to read a short packing in it, with a `data:` before.
@@ -32,6 +36,8 @@ const HEX_SMALL: u8 = 1;
 const HEX_CAPITAL: u8 = 2;
 const BASE64: u8 = 4;
 const URL: u8 = 8;
+/// So many signs of a long string are looked at in one step.
+const STEP: usize = 64;
 const HEX: u8 = HEX_SMALL | HEX_CAPITAL;
 const ANY_BASE64: u8 = BASE64 | URL;
 
@@ -51,8 +57,9 @@ struct Signs {
     count: usize,
     pad: usize,
     last: u8,
-    /// Digits alone are a number.
-    has_letter: bool,
+    /// So many are capitals, and so many small letters. Digits alone are a number.
+    capital: usize,
+    small: usize,
     phase: Phase,
 }
 
@@ -68,7 +75,7 @@ enum Phase {
 impl Default for Signs {
     fn default() -> Signs {
         let (ways, count, pad, last) = (HEX | ANY_BASE64, 0, 0, 0);
-        Signs { ways, count, pad, last, has_letter: false, phase: Phase::Begin(0) }
+        Signs { ways, count, pad, last, capital: 0, small: 0, phase: Phase::Begin(0) }
     }
 }
 
@@ -102,16 +109,46 @@ impl Signs {
             return self.pad <= 2 && self.ways != 0;
         }
         self.ways &= ways(sign);
-        self.has_letter |= sign.is_ascii_alphabetic();
+        self.capital += usize::from(sign.is_ascii_uppercase());
+        self.small += usize::from(sign.is_ascii_lowercase());
         self.count += 1;
         self.last = sign;
         self.pad == 0 && self.ways != 0
     }
 
+    /// Takes signs up to a quote, a backslash or a line end, or to the first that no packing has,
+    /// and gives how many it took. Of a long string nearly all goes by many signs in one step.
+    fn take_all(&mut self, signs: &[u8]) -> usize {
+        let mut at = 0;
+        loop {
+            while self.phase == Phase::Body
+                && self.pad == 0
+                && let Some(some) = signs.get(at..at + STEP)
+            {
+                let all = some.iter().fold(u8::MAX, |all, sign| all & kind(*sign));
+                // One of them is of no packing, or is `=`: they are taken one by one.
+                if self.ways & all == 0 {
+                    break;
+                }
+                self.ways &= all;
+                self.capital += some.iter().filter(|sign| sign.is_ascii_uppercase()).count();
+                self.small += some.iter().filter(|sign| sign.is_ascii_lowercase()).count();
+                self.count += STEP;
+                self.last = some.last().copied().unwrap_or_default();
+                at += STEP;
+            }
+            match signs.get(at) {
+                None | Some(b'"' | b'\\' | b'\n') => return at,
+                Some(sign) if self.take(*sign) => at += 1,
+                Some(_) => return at,
+            }
+        }
+    }
+
     /// Which packing the string is, if it ends here: one that is whole and as short as it can
     /// be written, and in base64 with the bits after its last byte all zero.
     fn way(&self) -> Option<Way> {
-        let is_body = !matches!(self.phase, Phase::Type(..)) && self.has_letter;
+        let is_body = !matches!(self.phase, Phase::Type(..)) && self.capital + self.small > 0;
         let is_hex = self.ways & HEX != 0 && self.count.is_multiple_of(2);
         let rest = self.count % 4;
         let unused = match rest {
@@ -132,6 +169,12 @@ impl Signs {
         }
     }
 
+    /// Whether it looks like words, such as a long path: three in five of its signs are small
+    /// letters. Of bytes by chance two in five are.
+    fn is_like_words(&self) -> bool {
+        self.small * 5 >= self.count * 3
+    }
+
     /// How many bytes it holds.
     fn size(&self, way: Way) -> usize {
         match way {
@@ -141,8 +184,37 @@ impl Signs {
     }
 }
 
+/// For each byte the packings that it can belong to.
+const KINDS: [u8; 256] = {
+    let (mut all, mut sign) = ([0; 256], 0_u8);
+    let mut rest: &mut [u8] = &mut all;
+    while let Some((first, others)) = rest.split_first_mut() {
+        *first = ways(sign);
+        (rest, sign) = (others, sign.wrapping_add(1));
+    }
+    all
+};
+
+/// For each byte what it stands for in base64, of either kind; 0 if it is none of its signs.
+const VALUES: [u8; 256] = {
+    let (mut all, mut sign) = ([0; 256], 0_u8);
+    let mut rest: &mut [u8] = &mut all;
+    while let Some((first, others)) = rest.split_first_mut() {
+        *first = match value(sign) {
+            Some(value) => value,
+            None => 0,
+        };
+        (rest, sign) = (others, sign.wrapping_add(1));
+    }
+    all
+};
+
+fn kind(sign: u8) -> u8 {
+    KINDS.get(usize::from(sign)).copied().unwrap_or_default()
+}
+
 /// The packings that a sign can belong to.
-fn ways(sign: u8) -> u8 {
+const fn ways(sign: u8) -> u8 {
     match sign {
         b'0'..=b'9' => HEX | ANY_BASE64,
         b'a'..=b'f' => HEX_SMALL | ANY_BASE64,
@@ -155,7 +227,7 @@ fn ways(sign: u8) -> u8 {
 }
 
 /// What a sign stands for in base64, of either kind.
-fn value(sign: u8) -> Option<u8> {
+const fn value(sign: u8) -> Option<u8> {
     match sign {
         b'A'..=b'Z' => Some(sign - b'A'),
         b'a'..=b'z' => Some(sign - b'a' + 26),
@@ -180,46 +252,93 @@ pub struct Packed {
 /// Whether the string that begins behind a quote is packed, and what it holds. `json` goes up to
 /// the end of the line; `deep` is how deep the JSON itself is packed.
 pub fn string(json: &[u8], deep: usize) -> Option<Packed> {
+    if cannot_be(json) {
+        return None;
+    }
     let (mut signs, mut at) = (Signs::default(), 0);
     let end = loop {
-        let is_sign = match json.get(at)? {
+        at += signs.take_all(json.get(at..)?);
+        match json.get(at)? {
             b'"' => break at,
-            // Broken into lines, and `\/` for `/`.
-            b'\\' => match json.get(at + 1)? {
-                b'n' | b'r' => true,
-                b'/' => signs.take(b'/'),
-                _ => false,
-            },
-            sign => signs.take(*sign),
-        };
-        if !is_sign {
-            return None;
+            b'\\' => {
+                let (sign, taken) = escaped(json.get(at + 1..)?)?;
+                if sign.is_some_and(|sign| !signs.take(sign)) {
+                    return None;
+                }
+                at += 1 + taken;
+            }
+            _ => return None,
         }
-        at += if json.get(at) == Some(&b'\\') { 2 } else { 1 };
     };
     let way = signs.way()?;
-    let holds = holds(&bytes(json.get(..end)?, way), deep + 1);
-    Some(Packed { end, said: said(&holds), is_cut: signs.size(way) > SHORT })
+    let bytes = bytes(json.get(..end)?, way);
+    let holds = within(&bytes, deep);
+    room::spare(bytes);
+    // What was not read may be no packing at all: nothing of it is left out.
+    let is_unread = matches!(holds, Holds::Unread(..));
+    if matches!(&holds, Holds::Unread(_, words) if words.is_empty()) && signs.is_like_words() {
+        return None;
+    }
+    Some(Packed { end, said: said(&holds), is_cut: signs.size(way) > SHORT && !is_unread })
 }
 
-/// The bytes that a packed string holds: `string` as it stands between its quotes.
-fn bytes(string: &[u8], way: Way) -> Vec<u8> {
+/// What stands behind a backslash in a packed string: one of its signs, or none where it is
+/// broken into lines; and how many bytes that takes. Many a program writes `\/` for `/`, and
+/// `\u003d` for `=`.
+fn escaped(behind: &[u8]) -> Option<(Option<u8>, usize)> {
+    let (sign, taken) = match behind.first()? {
+        b'n' | b'r' => (b'\n', 1),
+        b'/' => (b'/', 1),
+        b'u' => {
+            let number = str::from_utf8(behind.get(1..5)?).ok()?;
+            (u8::try_from(u16::from_str_radix(number, 16).ok()?).ok()?, 5)
+        }
+        _ => return None,
+    };
+    Some((Some(sign).filter(|sign| !matches!(sign, b'\n' | b'\r')), taken))
+}
+
+/// Whether a string that begins with these bytes is surely no packing: one of its first signs
+/// belongs to none, as the quote at the end of a short one does. So most are known at once.
+fn cannot_be(string: &[u8]) -> bool {
+    let first = string.get(..FEWEST).unwrap_or(string);
+    let is_sign = |sign: &u8| kind(*sign) & (HEX | ANY_BASE64) != 0 || *sign == b'\\';
+    !first.starts_with(b"data:") && !first.iter().all(is_sign)
+}
+
+/// The signs of a packed string alone: without `data:` and the type before them, the `=` behind
+/// them, and what a break into lines has put between them.
+fn signs(string: &[u8]) -> Cow<'_, [u8]> {
     let start = if string.starts_with(b"data:") {
         memchr::memchr(b',', string).map_or(string.len(), |at| at + 1)
     } else {
         0
     };
-    let mut signs = Vec::with_capacity(string.len());
-    let mut rest = string.get(start..).unwrap_or_default().iter();
-    while let Some(sign) = rest.next() {
-        match sign {
-            // `\n` and `\r` part lines; `\/` is `/`.
-            b'\\' => signs.extend(rest.next().filter(|sign| **sign == b'/')),
-            b'=' => {}
-            sign => signs.push(*sign),
-        }
+    let string = string.get(start..).unwrap_or_default();
+    let string = match string {
+        [signs @ .., b'=', b'='] | [signs @ .., b'='] => signs,
+        signs => signs,
+    };
+    if memchr::memchr2(b'\\', b'=', string).is_none() {
+        return Cow::Borrowed(string);
     }
-    match way {
+    let (mut signs, mut rest) = (room::memory(string.len()), string);
+    while let Some(at) = memchr::memchr2(b'\\', b'=', rest) {
+        let (before, behind) = rest.split_at_checked(at).unwrap_or_default();
+        let (sign, taken) = behind.get(1..).and_then(escaped).unwrap_or((None, 0));
+        let is_escape = behind.first() == Some(&b'\\');
+        signs.extend_from_slice(before);
+        signs.extend(sign.filter(|sign| is_escape && *sign != b'='));
+        rest = behind.get(1 + if is_escape { taken } else { 0 }..).unwrap_or_default();
+    }
+    signs.extend_from_slice(rest);
+    Cow::Owned(signs)
+}
+
+/// The bytes that a packed string holds: `string` as it stands between its quotes.
+fn bytes(string: &[u8], way: Way) -> Vec<u8> {
+    let signs = signs(string);
+    let bytes = match way {
         Way::Hex => {
             let digit =
                 |sign: &u8| char::from(*sign).to_digit(16).and_then(|d| u8::try_from(d).ok());
@@ -229,18 +348,29 @@ fn bytes(string: &[u8], way: Way) -> Vec<u8> {
                 .collect()
         }
         Way::Base64 => {
-            let (mut out, mut bits, mut held) = (Vec::with_capacity(signs.len() / 4 * 3), 0_u32, 0);
-            for value in signs.iter().filter_map(|sign| value(*sign)) {
-                bits = (bits << 6 | u32::from(value)) & 0xff_ffff;
-                held += 6;
-                if held >= 8 {
-                    held -= 8;
-                    out.extend(u8::try_from(bits >> held & 0xff));
-                }
+            let (fours, rest) = signs.as_chunks::<4>();
+            let mut out = room::memory(signs.len());
+            out.resize(fours.len() * 3, 0);
+            let value = |sign| u32::from(VALUES.get(usize::from(sign)).copied().unwrap_or(0));
+            let three = |[a, b, c, d]: [u8; 4]| {
+                let all = value(a) << 18 | value(b) << 12 | value(c) << 6 | value(d);
+                let [_, three @ ..] = all.to_be_bytes();
+                three
+            };
+            for (out, four) in out.as_chunks_mut::<3>().0.iter_mut().zip(fours) {
+                *out = three(*four);
             }
+            // Two signs more are one byte, three are two.
+            let mut last = [b'A'; 4];
+            last.iter_mut().zip(rest).for_each(|(last, sign)| *last = *sign);
+            out.extend(three(last).iter().take(rest.len().saturating_sub(1)));
             out
         }
+    };
+    if let Cow::Owned(signs) = signs {
+        room::spare(signs);
     }
+    bytes
 }
 
 /// What bytes hold.
@@ -251,6 +381,17 @@ enum Holds {
     Words(String),
     /// So many bytes that are not read, and what was found in them all the same.
     Unread(usize, String),
+}
+
+/// What bytes hold that are packed in something `deep` within packings. Too deep, they are not
+/// opened, and only what stands in them is shown.
+fn within(bytes: &[u8], deep: usize) -> Holds {
+    match text(bytes) {
+        _ if deep < DEEP => holds(bytes, deep + 1),
+        Some(text) => Holds::Unread(bytes.len(), one_line(&text)),
+        None if bytes.len() <= SHORT || is_heard_or_seen(bytes) => Holds::Nothing,
+        None => Holds::Unread(bytes.len(), String::new()),
+    }
 }
 
 /// What bytes hold that are `deep` within packings.
@@ -266,15 +407,26 @@ fn holds(bytes: &[u8], deep: usize) -> Holds {
     if let Some(Some(list)) = &list {
         return words(list);
     }
-    if bytes.len() <= SHORT || is_heard_or_seen(bytes) {
+    if is_heard_or_seen(bytes) {
         return Holds::Nothing;
     }
-    let (runs, taken) = runs(bytes);
+    if let Some(text) = guessed(bytes) {
+        return Holds::Unread(bytes.len(), one_line(&text));
+    }
+    if bytes.len() <= SHORT {
+        return Holds::Nothing;
+    }
+    // They are counted first: what is noise is not held.
+    let (mut taken, mut some) = (0, String::new());
+    runs(bytes, &mut |run| taken += run.len());
+    if taken * NOISE >= bytes.len() {
+        runs(bytes, &mut |run| some.extend([run, " "]));
+    }
     match bytes.len() {
         all if taken * NOISE < all => Holds::Unread(all, String::new()),
         // A list that lies is not read either.
-        all if taken * 3 < all || list.is_some() => Holds::Unread(all, one_line(&runs)),
-        _ => words(&runs),
+        all if taken * 3 < all || list.is_some() => Holds::Unread(all, one_line(&some)),
+        _ => words(&some),
     }
 }
 
@@ -294,16 +446,36 @@ fn one_line(words: &str) -> String {
     lines.collect::<Vec<&str>>().join(" ")
 }
 
-/// The text that bytes are, if they are one: UTF-8, or UTF-16 with its mark, and no sign of
-/// control in it but tabs and line ends.
+/// The text that bytes are, if they are one: UTF-8, or UTF-16 with its mark or with a zero in
+/// nearly each pair, and no sign of control in it but tabs and line ends.
 fn text(bytes: &[u8]) -> Option<Cow<'_, str>> {
-    let text = match encoding_rs::Encoding::for_bom(bytes) {
-        Some((encoding, mark)) => {
-            encoding.decode_without_bom_handling_and_without_replacement(bytes.get(mark..)?)?
-        }
-        None => Cow::Borrowed(str::from_utf8(bytes).ok()?),
-    };
+    let (encoding, mark) = encoding_rs::Encoding::for_bom(bytes)
+        .or_else(|| pairs(bytes).map(|encoding| (encoding, 0)))
+        .unwrap_or((encoding_rs::UTF_8, 0));
+    let bytes = bytes.get(mark..)?;
+    let text = encoding.decode_without_bom_handling_and_without_replacement(bytes)?;
     text.chars().all(|sign| !is_control(sign)).then_some(text)
+}
+
+/// The encoding of Latin letters that take two bytes each, and have no mark that says so: nine
+/// in ten of the first of each pair are zero, or of the second, and none of the others is.
+fn pairs(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let (pairs, []) = bytes.as_chunks::<2>() else { return None };
+    let zeros = |at: usize| pairs.iter().filter(|pair| pair.get(at) == Some(&0)).count();
+    match [zeros(0), zeros(1)] {
+        [0, low] if low * 10 >= pairs.len() * 9 && low > 0 => Some(encoding_rs::UTF_16LE),
+        [high, 0] if high * 10 >= pairs.len() * 9 && high > 0 => Some(encoding_rs::UTF_16BE),
+        _ => None,
+    }
+}
+
+/// The text that bytes seem to be in an older encoding: no sign of control is in them, and three
+/// in four are signs of ASCII.
+fn guessed(bytes: &[u8]) -> Option<Cow<'_, str>> {
+    let is_text = |byte: &u8| *byte >= 0x80 || !is_control(char::from(*byte));
+    let ascii = bytes.iter().filter(|byte| byte.is_ascii()).count();
+    let seems = bytes.len() >= GUESSED && ascii * 4 >= bytes.len() * 3 && bytes.iter().all(is_text);
+    seems.then(|| guess(bytes).decode_without_bom_handling(bytes).0)
 }
 
 fn is_control(sign: char) -> bool {
@@ -324,16 +496,16 @@ fn read(text: &str, deep: usize) -> String {
     }
 }
 
-/// Whether a text is a letter: its first lines are the fields of a head, with `From` and `Date`
-/// among them, and an empty line ends them. Or a mailbox.
+/// Whether a text is a letter: its first lines are the fields of a head, with `From` and one
+/// more that a letter has among them, and an empty line ends them. Or a mailbox.
 fn is_mail(text: &str) -> bool {
     if is_letter(text.as_bytes()) && mail::begins(text.as_bytes()) {
         return true;
     }
-    let (mut from, mut date) = (false, false);
+    let (mut from, mut more) = (false, false);
     for (number, line) in text.split('\n').map(|line| line.trim_end_matches('\r')).enumerate() {
         if line.is_empty() {
-            return from && date;
+            return from && more;
         }
         if number > 0 && line.starts_with([' ', '\t']) {
             continue;
@@ -342,8 +514,9 @@ fn is_mail(text: &str) -> bool {
         if name.is_empty() || !name.bytes().all(|sign| sign.is_ascii_graphic()) {
             return false;
         }
-        from |= name.eq_ignore_ascii_case("from");
-        date |= name.eq_ignore_ascii_case("date");
+        let is = |field: &str| name.eq_ignore_ascii_case(field);
+        from |= is("from");
+        more |= ["date", "to", "subject", "mime-version"].into_iter().any(is);
     }
     false
 }
@@ -378,13 +551,12 @@ fn is_heard_or_seen(bytes: &[u8]) -> bool {
         || at(0) == b"FORM" && [b"AIFF", b"AIFC"].iter().any(|kind| at(8) == *kind)
 }
 
-/// The runs of text in bytes, as `strings` shows them but in UTF-8, and how many bytes they
-/// take. The bytes of its length before a run are no part of it, though they may look like
-/// letters: `+A` and 65 bytes, where `+` says what follows. Of two that could be its length, the
-/// one nearer to the text is. A run so short that it is noise counts only if its length stands
-/// before it.
-fn runs(bytes: &[u8]) -> (String, usize) {
-    let (mut out, mut taken, mut at) = (String::new(), 0, 0);
+/// Hands over the runs of text in bytes, as `strings` shows them but in UTF-8. The bytes of its
+/// length before a run are no part of it, though they may look like letters: `+A` and 65 bytes,
+/// where `+` says what follows. Of two that could be its length, the one nearer to the text is.
+/// A run so short that it is noise counts only if its length stands before it.
+fn runs(bytes: &[u8], each: &mut dyn FnMut(&str)) {
+    let mut at = 0;
     let mut run = |from: usize, to: usize| {
         let glued = (from..to.min(from + 3))
             .take_while(|at| *at == from || bytes.get(from..*at).is_some_and(<[u8]>::is_ascii));
@@ -396,9 +568,7 @@ fn runs(bytes: &[u8]) -> (String, usize) {
         if told.is_some() && run.chars().any(char::is_alphanumeric)
             || run.chars().nth(RUN - 1).is_some()
         {
-            out.push_str(run);
-            out.push(' ');
-            taken += run.len();
+            each(run);
         }
     };
     for chunk in bytes.utf8_chunks() {
@@ -411,7 +581,6 @@ fn runs(bytes: &[u8]) -> (String, usize) {
         run(from, at);
         at += chunk.invalid().len();
     }
-    (out, taken)
 }
 
 /// Whether the bytes before a place say how many follow it up to `end`: one byte, two or four
@@ -452,7 +621,7 @@ fn plist(bytes: &[u8], deep: usize) -> Option<String> {
                 .map(|sign| sign.unwrap_or(char::REPLACEMENT_CHARACTER))
                 .map(|sign| if is_control(sign) { ' ' } else { sign })
                 .collect(),
-            4 if deep < DEEP => match holds(object, deep + 1) {
+            4 => match within(object, deep) {
                 Holds::Words(words) => words,
                 unread @ Holds::Unread(..) => said(&unread),
                 Holds::Nothing => String::new(),
@@ -542,17 +711,13 @@ impl Scan {
                 // A string ends at its quote, or with its line.
                 Within::Words => (memchr::memchr2(b'"', b'\n', rest), Within::Nothing),
                 Within::Packed(signs) => {
-                    let ends = rest.iter().position(|sign| {
-                        let is_end = matches!(sign, b'"' | b'\n') || !signs.take(*sign);
-                        if !is_end && head.len() < HEAD {
-                            head.push(*sign);
-                        }
-                        is_end
-                    });
-                    match ends.and_then(|end| rest.get(end)) {
+                    let end = signs.take_all(rest);
+                    let more = HEAD.saturating_sub(head.len()).min(end);
+                    head.extend_from_slice(rest.get(..more).unwrap_or_default());
+                    match rest.get(end) {
                         Some(b'"') if is_said(signs, head) => return true,
-                        Some(b'"' | b'\n') => (ends, Within::Nothing),
-                        Some(_) => (ends, Within::Words),
+                        Some(b'"' | b'\n') => (Some(end), Within::Nothing),
+                        Some(_) => (Some(end), Within::Words),
                         None => (None, Within::Nothing),
                     }
                 }
@@ -566,7 +731,8 @@ impl Scan {
     }
 }
 
-/// Whether a reading says something of a packed string that ended there, or cuts it.
+/// Whether a reading says something of a packed string that ended there, or cuts it. Of a long
+/// one that looks like words it may say nothing: then there is a view more than needed.
 fn is_said(signs: &Signs, head: &[u8]) -> bool {
     let Some(way) = signs.way() else { return false };
     signs.size(way) > SHORT || !said(&holds(&bytes(head, way), 1)).is_empty()
@@ -675,7 +841,8 @@ mod tests {
         bytes.extend(b"\x81\x2c\x01");
         bytes.extend("好".repeat(100).as_bytes());
         bytes.push(0x86);
-        let (runs, _) = runs(&bytes);
+        let mut runs = String::new();
+        super::runs(&bytes, &mut |run| runs.extend([run, " "]));
         let runs: Vec<&str> = runs.split(' ').collect();
         assert!(runs.contains(&"AAAAAAAAAA"), "{runs:?}");
         assert!(!runs.iter().any(|run| run.contains("+A")), "{runs:?}");
@@ -770,7 +937,7 @@ mod tests {
             for two in strings {
                 for (before, between) in [("{\"a\":\"", "\",\"b\":\""), ("[\"", "\"]\n[\"")] {
                     let json = format!("{before}{one}{between}{two}\"]\n");
-                    let (_, is_unpacked) = json::unpacked(&json);
+                    let (_, is_unpacked) = json::unpacked(&json, json::Rest::Whole);
                     for size in [1, 2, 3, 7, 1000] {
                         let mut scan = Scan::default();
                         let found = json.as_bytes().chunks(size).any(|part| scan.finds(part));

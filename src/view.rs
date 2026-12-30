@@ -3,13 +3,16 @@
 
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
-use crate::bytes::{self, NotRead, open_plain, open_proving};
+use crate::bytes::{self, NotRead, Placed, Staged, open_plain, open_proving};
 use crate::name::Original;
-use crate::store::{Store, TEXT, put_all};
-use crate::text::{self, HEAD, NoWords, Scan, Text, UNREAD, Units};
-use crate::words::{Quote, has_several, quote};
+use crate::room::{self, Room};
+use crate::store::{Store, TEXT};
+use crate::text::{self, HEAD, NoWords, Rest, Scan, Text, UNREAD, Units};
+use crate::words::{Parts, Quote, has_several, quote};
 
 /// The words of an original, to be read from the beginning. Those of messages may still have
 /// their escapes, as the original has them. If the bytes are not what they were, the read
@@ -40,27 +43,108 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     let (units, is_plain) = text::units(&at.file.ext, &head)?;
     let is_page = text::is_page(&at.file.ext, &head);
     let view = store.root.join(name(at));
-    let kept = open_plain(&view).ok();
+    let mut kept = open_plain(&view).ok();
     let is_message = units == Units::Messages;
     let is_ready = is_plain || kept.is_some() || is_message && !hides(path);
+    if !is_ready && text::is_by_lines(units, &head) {
+        kept = keep(&store.root, &view, &mut Unpacked::new(plain()?));
+    }
     let (mut words, mut doubt) = (None, "");
-    if !is_ready {
-        let text = fresh(path, at, None)?;
+    if !is_ready && kept.is_none() {
+        let _room = room_for(path);
+        let text = fresh(path, at, None, Rest::LeftOut)?;
         doubt = text.doubt;
-        if text.is_made {
-            let made = bytes::make_folder(&store.root, view.parent().unwrap_or(&store.root));
-            drop(made.and_then(|_| put_all(&store.root, vec![(view, &text.plain())])));
+        let (is_made, plain) = (text.is_made, text.plain());
+        if is_made {
+            kept = keep(&store.root, &view, &mut plain.as_bytes());
         }
-        words = Some(text.plain());
+        words = (!is_message).then_some(plain);
     }
     let (text, copy): (Box<dyn Read>, _) = match (words, kept) {
-        (Some(words), _) if !is_message => (Box::new(Cursor::new(words)), None),
+        (Some(words), _) => (Box::new(Cursor::new(words)), None),
         (None, Some(view)) if !is_plain && !is_message => (Box::new(view), None),
-        (Some(_) | None, kept) => {
-            (Box::new(Cursor::new(head).chain(whole)), kept.filter(|_| is_message))
-        }
+        (None, kept) => (Box::new(Cursor::new(head).chain(whole)), kept.filter(|_| is_message)),
     };
     Ok(Words { text, units, is_page, copy, doubt })
+}
+
+/// The words of messages as a view has them, made of them while they are read. If they are no
+/// UTF-8, or have a zero in them, the read fails: then all of them say together what they are.
+struct Unpacked<R> {
+    parts: Parts<R>,
+    made: Cursor<Vec<u8>>,
+}
+
+impl<R: Read> Unpacked<R> {
+    fn new(source: R) -> Unpacked<R> {
+        Unpacked { parts: Parts::new(source), made: Cursor::default() }
+    }
+}
+
+impl<R: Read> Read for Unpacked<R> {
+    fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.made.read(room)?;
+            if read > 0 || room.is_empty() {
+                return Ok(read);
+            }
+            room::spare(mem::take(&mut self.made).into_inner());
+            let Some(part) = self.parts.next_part()? else { return Ok(0) };
+            let own = str::from_utf8(part.own).ok().filter(|own| !own.contains('\0'));
+            let own = own.ok_or(io::ErrorKind::InvalidData)?;
+            let seen = text::without_cells(text::json::seen(own));
+            self.made = Cursor::new(seen.into_bytes());
+        }
+    }
+}
+
+/// Room for a file that is held whole, and for what is made of it.
+fn room_for(path: &Path) -> Room {
+    Room::take(fs::metadata(path).map_or(0, |file| file.len()))
+}
+
+/// Views that wait for their names, each with the store that it is of; and whether somebody is
+/// at it.
+struct Waiting {
+    views: Vec<(PathBuf, Staged, PathBuf)>,
+    is_placing: bool,
+}
+
+static WAITING: Mutex<Waiting> = Mutex::new(Waiting { views: Vec::new(), is_placing: false });
+
+/// Writes a view, if the disk takes it, and opens it. To give it its name the disk is asked to
+/// keep what it has, which takes longer than all else: so whoever is at it takes along what
+/// others bring meanwhile, and they go on.
+fn keep(root: &Path, view: &Path, words: &mut dyn Read) -> Option<File> {
+    let folder = view.parent().unwrap_or(root);
+    bytes::make_folder(root, folder).ok()?;
+    let staged = bytes::stage_made(folder, words).ok()?;
+    let made = staged.open().ok();
+    let mut waiting = lock(&WAITING);
+    waiting.views.push((root.to_owned(), staged, view.to_owned()));
+    if mem::replace(&mut waiting.is_placing, true) {
+        return made;
+    }
+    while let Some((root, ..)) = waiting.views.first() {
+        let root = root.clone();
+        let all = mem::take(&mut waiting.views).into_iter();
+        let (own, others) = all.partition::<Vec<_>, _>(|(of, ..)| *of == root);
+        waiting.views = others;
+        drop(waiting);
+        let own = own.into_iter().map(|(_, staged, view)| (staged, view)).collect();
+        for placed in bytes::place_all(&root, own) {
+            if let Placed::Taken(staged) | Placed::Not(staged, _) = placed {
+                drop(staged.discard());
+            }
+        }
+        waiting = lock(&WAITING);
+    }
+    waiting.is_placing = false;
+    made
+}
+
+fn lock<T>(all: &Mutex<T>) -> MutexGuard<'_, T> {
+    all.lock().unwrap_or_else(|stopped| stopped.into_inner())
 }
 
 /// The path in the store at which the view of an original lies.
@@ -72,14 +156,38 @@ fn name(at: &Original) -> String {
 /// for words in the view alone. What another program reads is not compared, for the next
 /// version of that one may read it in another way.
 pub fn changed(store: &Store, path: &Path, at: &Original) -> Option<String> {
-    let (view, mut kept, mut head) = (name(at), Vec::new(), Vec::new());
-    open_plain(&store.root.join(&view)).ok()?.read_to_end(&mut kept).ok()?;
-    open_plain(path).ok()?.take(HEAD as u64).read_to_end(&mut head).ok()?;
+    let (view, mut head) = (name(at), Vec::new());
+    let kept = || open_plain(&store.root.join(&view)).ok();
+    let mut own = kept().and_then(|_| open_proving(path, &at.file.prefix()).ok())?;
+    own.by_ref().take(HEAD as u64).read_to_end(&mut head).ok()?;
     if text::is_for_another(&at.file.ext, &head) {
         return None;
     }
-    let own = fresh(path, at, None).ok()?;
-    (own.plain().as_bytes() != kept).then_some(view)
+    let (units, _) = text::units(&at.file.ext, &head).ok()?;
+    if text::is_by_lines(units, &head)
+        && let Ok(is_same) = is_same(Unpacked::new(head.chain(own)), kept()?)
+    {
+        return (!is_same).then_some(view);
+    }
+    let _room = room_for(path);
+    let own = fresh(path, at, None, Rest::LeftOut).ok()?.plain();
+    (!is_same(own.as_bytes(), kept()?).ok()?).then_some(view)
+}
+
+/// Whether two sources give the same. The first is read to its end in any case: only there it
+/// may say that it is not what it was.
+fn is_same(mut one: impl Read, mut other: impl Read) -> io::Result<bool> {
+    let [mut some, mut others] = [(); 2].map(|()| vec![0; HEAD * 32]);
+    let mut is_same = true;
+    loop {
+        let read = one.read(&mut some)?;
+        let some = some.get(..read).unwrap_or_default();
+        if some.is_empty() {
+            return Ok(is_same && other.read(&mut others)? == 0);
+        }
+        let others = others.get_mut(..read).unwrap_or_default();
+        is_same = is_same && other.read_exact(others).is_ok() && some == others;
+    }
 }
 
 /// Whether reading a file of JSON changes its words: it has a backslash, a sign that is no text
@@ -129,10 +237,17 @@ pub fn old(store: &Store) -> Vec<String> {
 
 /// The words as the original has them now, after its bytes were compared; of some of its
 /// lines only, if these are named.
-pub fn fresh(path: &Path, at: &Original, lines: Option<(usize, usize)>) -> Result<Text, NoWords> {
+pub fn fresh(
+    path: &Path,
+    at: &Original,
+    lines: Option<(usize, usize)>,
+    rest: Rest,
+) -> Result<Text, NoWords> {
     let bytes = bytes::read(path, &at.file.prefix());
     let bytes = bytes.map_err(|why: NotRead| NoWords::Unread(why.to_string()))?;
-    text::of(path, &at.file.ext, &bytes, lines)
+    let text = text::of(path, &at.file.ext, &bytes, lines, rest);
+    room::spare(bytes);
+    text
 }
 
 /// What a page carries besides what a reader sees, piece by piece, if it is a page.
@@ -166,4 +281,62 @@ pub fn all(mut words: Words) -> Result<String, NoWords> {
     read.map_err(|refused| NoWords::Unread(refused.to_string()))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(if words.units == Units::Messages { text::json::text(&text) } else { text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_of_messages_are_the_same_whether_they_are_made_part_by_part_or_all_at_once() {
+        let mut chance = 11_u64;
+        let mut below = |most: usize| {
+            chance = chance.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040);
+            usize::try_from(chance >> 33).unwrap() % most
+        };
+        let long = "TG9yZW0gaXBzdW0gZG9sb3Igc2l0IGFtZXQs".repeat(3000);
+        let pieces = [
+            "\"a\": ",
+            "\"\\u00e9\\n\", ",
+            "\"b\\\"c\", ",
+            "\"VGhlIHJlZCBsYW1w\", ",
+            "\"VGhlIHJl\\nZCBsYW1w\", ",
+            "1,2",
+            "é",
+            "\r",
+            "\n",
+            "\n\n",
+            "\"/9j/4AAQSkZJRg==\"",
+        ];
+        for round in 0..6 {
+            // Some are longer than a part, and so are some of their lines.
+            let (size, mut text) = ([20_000, 3 << 20][round % 2], "{".to_owned());
+            while text.len() < size {
+                match below(400) {
+                    0 => text.extend(["\"", long.get(..below(long.len())).unwrap(), "\""]),
+                    1 => text.push_str(&"\"x y\", ".repeat(below(size / 4))),
+                    other => text.push_str(pieces[other % pieces.len()]),
+                }
+            }
+            let whole = text::of(Path::new(""), ".json", text.as_bytes(), None, Rest::LeftOut);
+            let whole = whole.unwrap().plain();
+            let mut parts = String::new();
+            Unpacked::new(text.as_bytes()).read_to_string(&mut parts).unwrap();
+            let same = parts.bytes().zip(whole.bytes()).take_while(|(one, other)| one == other);
+            let same = same.count();
+            let around = |text: &str| {
+                let around = text.as_bytes().get(same.saturating_sub(40)..).unwrap();
+                String::from_utf8_lossy(around.get(..80).unwrap_or(around)).into_owned()
+            };
+            assert!(parts == whole, "round {round}: {:?} and {:?}", around(&parts), around(&whole));
+        }
+    }
+
+    #[test]
+    fn messages_with_a_sign_that_is_no_text_are_not_made_part_by_part() {
+        for sign in [0, 0xff] {
+            let text = [b"{\"a\": \"\\u00e9\"}\n".as_slice(), &[sign]].concat();
+            assert!(Unpacked::new(text.as_slice()).read_to_end(&mut Vec::new()).is_err());
+        }
+    }
 }
