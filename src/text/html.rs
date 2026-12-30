@@ -116,7 +116,9 @@ impl Page {
         let rest = rest.get(1..).unwrap_or_default();
         // A template is there for a program, unless a browser shows it as the root of a shadow.
         let is_shown = is_end || !SILENT.contains(&name) || inside.contains("shadowroot");
-        if is_shown { rest } else { after_silent(rest, name.trim()) }
+        let name = name.trim();
+        let is_alone = || inside.ends_with('/') && !is_ended(rest, name);
+        if is_shown || is_alone() { rest } else { after_silent(rest, name) }
     }
 
     fn words(&mut self, text: &str) {
@@ -201,18 +203,30 @@ fn is_name(sign: char) -> bool {
 }
 
 /// What follows a tag that nobody sees, from its end on. Only a template may hold another.
+/// Whether the end of a tag comes before the next one of its name. If not, `<style/>` ended
+/// itself, as it does in a picture and in a page of XHTML.
+fn is_ended(text: &str, name: &str) -> bool {
+    let mut tags = memchr::memchr_iter(b'<', text.as_bytes()).filter_map(|at| {
+        let is_end = text.as_bytes().get(at + 1) == Some(&b'/');
+        is_tag(text, at + 1 + usize::from(is_end), name).then_some(is_end)
+    });
+    tags.next() == Some(true)
+}
+
+/// Whether the name of a tag stands there.
+fn is_tag(text: &str, at: usize, name: &str) -> bool {
+    let (word, behind) = (text.get(at..at + name.len()), text.get(at + name.len()..));
+    word.is_some_and(|word| word.eq_ignore_ascii_case(name))
+        && !behind.is_some_and(|behind| behind.starts_with(is_name))
+}
+
 fn after_silent<'h>(text: &'h str, name: &str) -> &'h str {
-    let is_it = |at: usize| {
-        let (word, behind) = (text.get(at..at + name.len()), text.get(at + name.len()..));
-        word.is_some_and(|word| word.eq_ignore_ascii_case(name))
-            && !behind.is_some_and(|behind| behind.starts_with(is_name))
-    };
     let mut open = 1;
     let end = memchr::memchr_iter(b'<', text.as_bytes()).find(|at| {
         if text.as_bytes().get(at + 1) == Some(&b'/') {
-            open -= usize::from(is_it(at + 2));
+            open -= usize::from(is_tag(text, at + 2, name));
         } else if name == "template" {
-            open += usize::from(is_it(at + 1));
+            open += usize::from(is_tag(text, at + 1, name));
         }
         open == 0
     });

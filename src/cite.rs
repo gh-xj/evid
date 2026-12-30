@@ -5,6 +5,7 @@ use memchr::memmem;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::name::{DIGITS, FileName, is_digits, is_ext, join_path};
+use crate::words::squeezed;
 
 /// A citation as it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,9 +300,11 @@ fn within(text: &str) -> Words {
     Words::Some(plain.replace(WITHIN, "\""))
 }
 
-/// Words as they are written behind a citation. A backslash at their end would take the mark
-/// that closes them, so a blank stands between, which counts for nothing.
+/// Words as they are written behind a citation: on one line, for an empty one would end them.
+/// A backslash at their end would take the mark that closes them, so a blank stands between,
+/// which counts for nothing.
 pub fn quoted(words: &str) -> String {
+    let words = if words.contains(['\n', '\r']) { squeezed(words) } else { words.to_owned() };
     let apart = if words.ends_with('\\') { " " } else { "" };
     format!("\"{}{apart}\"", words.replace('"', "\\\""))
 }

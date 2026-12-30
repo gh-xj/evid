@@ -779,3 +779,17 @@ fn a_name_that_a_copy_wrote_in_two_signs_is_the_same_name() {
     assert_eq!(said.err().contains("nothing lies at that path"), !is_one, "{said:?}");
     assert_eq!(run(world.evid("work", ["cat", &cite])).out(), "words\n");
 }
+
+#[test]
+fn a_path_that_lies_in_no_store_is_no_place() {
+    let world = World::empty();
+    world.folder("work/.evid");
+    world.write("work/a.txt", b"one\n");
+    for place in ["/tmp/none", "~/none", "../none"] {
+        let said = run(world.evid("work", ["add", "a.txt", "--in", place]));
+        assert_eq!(said.end, End::Exit(2), "{place}: {said:?}");
+        assert!(said.err().contains("lies in no store"), "{place}: {said:?}");
+    }
+    let whole = format!("{}/.evid/T-1", world.path("work").display());
+    assert_eq!(run(world.evid("work", ["add", "a.txt", "--in", &whole])).end, End::Exit(0));
+}

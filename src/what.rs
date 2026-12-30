@@ -77,6 +77,10 @@ fn stores(path: Option<&str>) -> Result<Vec<Store>, Answer> {
 /// Reads a PLACE.
 pub fn spot(text: &str) -> Result<Spot, Answer> {
     let (path, rest) = split(text);
+    if path.is_none() && ["/", "~", "../"].iter().any(|begin| rest.starts_with(begin)) {
+        let how = "write --in PLACE, or --in FOLDER/.evid/PLACE for the store in a folder";
+        return Err(Answer::refused(format!("{text:?} lies in no store: {how}")));
+    }
     let store = stores(path)?.into_iter().next();
     let store = store.ok_or_else(|| Answer::unseen("there is no store"))?;
     if !store.root.is_dir() && Store::home().is_none_or(|home| home != store) {
@@ -121,7 +125,7 @@ pub fn about(
         let shelf = Shelf::read(store);
         let story = Story::of(&shelf);
         let answer = match find(&story, &rest) {
-            Ok(Meant::Nothing) if number + 1 < last && shelf.line(&rest).is_none() => continue,
+            Ok(Meant::Nothing) if number + 1 < last && shelf.noted(&rest).is_none() => continue,
             Ok(meant) => tell(&story, meant, cite.and_then(|cite| cite.lines)),
             Err(many) => {
                 let many = many.join(" and ");

@@ -582,3 +582,58 @@ fn a_tag_is_known_by_its_whole_name_and_a_template_may_hold_another() {
     );
     assert_eq!(judged(&world, &text), ["there", "absent", "there", "there", "absent"]);
 }
+
+#[test]
+fn what_colours_a_text_and_what_ends_itself_hides_no_words() {
+    let world = world();
+    let log = "test result: \x1b[32mok\x1b[0m. \x1b[1m45\x1b[0m passed\n\
+        \x1b]8;;https://ci.example/7\x1b\\run 7\x1b]8;;\x1b\\ took 12 s\n";
+    let log = stored(&world, "run.log", log);
+    let page = "<!doctype html><p>Intro</p><svg><style/><path/></svg><p>The fee is 45.</p>\
+        <script src=\"a.js\" /></script><style>.a{}</style><p>Pay by May.</p>";
+    let page = stored(&world, "page.html", page);
+    let other = "<html><head><script src=\"a.js\" /></head><body>The fee is 45.</body></html>";
+    let other = stored(&world, "other.xhtml", other);
+    let text = format!(
+        "{log} \"ok. 45 passed\"\n{log} \"run 7 took 12 s\"\n{log} \"32\"\n\
+         {page} \"The fee is 45.\"\n{page} \"Pay by May.\"\n{page} \".a{{}}\"\n\
+         {other} \"The fee is 45.\"\n"
+    );
+    let all = ["there", "there", "absent", "there", "there", "absent", "there"];
+    assert_eq!(judged(&world, &text), all);
+    let found = evid(&world, "search 45 passed");
+    assert!(found.out().starts_with("yes"), "{found:?}");
+}
+
+#[test]
+fn a_number_goes_on_before_a_point_a_minus_and_a_power() {
+    let world = world();
+    let stated = "p = .05, q = (.25)\nbalance \u{ff0d}500\nloss \u{2011}700\n\
+        {\"mass\": 1.5e+22}\nsee No.7 and p.12 or *.7z\nFees ........ 9\nT\u{2011}Mobile\n";
+    let stated = stored(&world, "stated.txt", stated);
+    let words = ["05", "25", "500", "700", "22", "1.5", ".05", "7", "12", "7z", "9"];
+    let text: Vec<String> = words.iter().map(|one| format!("{stated} \"{one}\"\n")).collect();
+    let inside = ["absent"; 6];
+    assert_eq!(judged(&world, &text.concat()), [&inside[..], &["there"; 5]].concat());
+    let found = evid(&world, "search T-Mobile");
+    assert!(found.out().starts_with("yes"), "{found:?}");
+}
+
+#[test]
+fn a_row_whose_cell_goes_over_lines_is_one_row_for_a_search() {
+    let world = world();
+    let memo =
+        "date,memo,amount\n2031-05-03,\"ACME CORP\n12 Main Street\",45.00\n2031-05-04,Rent,7\n";
+    let memo = stored(&world, "memo.csv", memo);
+    let found = evid(&world, "search ACME 45.00");
+    assert!(found.out().contains(&format!("{memo}#2-3")), "{found:?}");
+    assert!(evid(&world, "search Street Rent").out().starts_with("no"));
+    let open = "item,size\n\"12 pipe,3\nbolt,4\nnut,5\n";
+    let open = stored(&world, "open.csv", open);
+    let found = evid(&world, "search bolt 4");
+    assert!(found.out().contains(&format!("{open}#3 ")), "{found:?}");
+    let agents = "7,200,Mozilla (X; Y)\r\n8,300,Mozilla (Z; W)\r\n";
+    let agents = stored(&world, "agents.csv", agents);
+    let text = format!("{agents} \"200\"\n{agents} \"300\"\n");
+    assert_eq!(judged(&world, &text), ["there", "there"]);
+}

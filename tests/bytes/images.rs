@@ -68,10 +68,18 @@ static ONE_HDIUTIL: Mutex<()> = Mutex::new(());
 /// Runs hdiutil, one at a time. `None`: there is no hdiutil here.
 fn hdiutil(words: &[&OsStr]) -> Option<Output> {
     let _one = ONE_HDIUTIL.lock().unwrap_or_else(PoisonError::into_inner);
-    match Command::new("hdiutil").args(words).output() {
-        Ok(ran) => Some(ran),
-        Err(none) if none.kind() == ErrorKind::NotFound => None,
-        Err(other) => panic!("hdiutil could not be started: {other}"),
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match Command::new("hdiutil").args(words).output() {
+            // On GitHub's machines it says so now and then, and does it a moment later.
+            Ok(ran) if tries < 20 && String::from_utf8_lossy(&ran.stderr).contains("busy") => {
+                thread::sleep(Duration::from_secs(1));
+            }
+            Ok(ran) => return Some(ran),
+            Err(none) if none.kind() == ErrorKind::NotFound => return None,
+            Err(other) => panic!("hdiutil could not be started: {other}"),
+        }
     }
 }
 

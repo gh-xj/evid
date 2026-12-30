@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read a .evid store as the page format.md tells it. Usage: reader.py STORE ME NOW [TEXT ...]"""
 import hashlib, html, json, os, re, sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 DIGITS = re.compile(r"(?:^|\.)([0-9a-f]{16})(?:\.[A-Za-z0-9]{1,10})?$")
@@ -98,48 +98,78 @@ def notes(store, found):
     twin = lambda raw: any(raw.startswith(b'{"id":"%s"' % i.encode()) for i in good)
     return good, sorted(at for raw, at in bad if not twin(raw))
 
-def judge(good):
-    """Set "counts" on every line and "time" on every came line."""
-    wrongs = [n for n in good.values() if n["kind"] == "wrong"]
-    def names(w, n):
+def judge(good, found):
+    """For each path the lines that tell of it: [line, whether it counts there, its time]."""
+    lies = lambda path: found.get(path) == "original"
+    def told(n):
+        """What it tells in each folder where it stands: folder -> path."""
+        file = n["file"] if isinstance(n.get("file"), str) else ""
+        named, _, rest = file.partition("/")
+        return {f: file if f == named else f + "/" + rest for f in n.get("in_") or {named}}
+    wrongs = [(w, *at) for w in good.values() if w["kind"] == "wrong" for at in told(w).items()]
+    done = {}
+    def names(wrong, n, folder, path):
+        w, beside, to = wrong
         if "line" in w:
-            return w["line"] == n["id"]
-        path, file = w.get("file", ""), n.get("file", "")
-        hit = file.startswith(path) if path.endswith("/") else file == path
+            return w["line"] == n["id"] and beside == folder
+        hit = path.startswith(to) if to.endswith("/") else path == to
         return hit and n["kind"] == "came" and n["at_"] <= w["at_"]
-    def counts(n):
-        if "counts" not in n:
-            n["counts"] = True  # guards against a ring
-            n["counts"] = not any(names(w, n) and counts(w) for w in wrongs if w is not n)
-        return n["counts"]
-    latest = {}
+    def counts(n, folder, path):
+        key = (n["id"], folder, path)
+        if key not in done:
+            done[key] = True  # guards against a ring
+            done[key] = not any(names(w, n, folder, path) and counts(*w)
+                                for w in wrongs if w[0] is not n)
+        return done[key]
+    at, latest = {}, {}
     for n in sorted(good.values(), key=lambda n: (n["at_"], n["id"])):
-        counts(n)
-        if n["kind"] != "came":
+        if n["kind"] != "came" or not isinstance(n.get("file"), str):
             continue
+        file, folders = n["file"], told(n)
+        there = {p: counts(n, f, p) for f, p in folders.items() if p == file or lies(p)}
+        if file not in there and not lies(file):  # the old path of what is in a renamed folder
+            there[file] = any(there.values()) if there else counts(n, None, file)
         t = min(moment(n.get("when"), n["at_"].tzinfo) or n["at_"], n["at_"])
         t = min(t, n["cap"] - timedelta(milliseconds=1)) if "cap" in n else t
-        n["time"] = t
-        if n["counts"] and "dated" in n:
-            key = (n.get("file"), n.get("name"), stamp(n["dated"]))
-            if "when" not in n:
-                n["time"] = latest.get(key, t)  # an old copy
-            latest[key] = max(n["time"], latest.get(key, n["time"]))
+        for path, is_good in there.items():
+            own = t
+            if is_good and "dated" in n:
+                key = (path, n.get("name"), stamp(n["dated"]))
+                own = t if "when" in n else latest.get(key, t)  # an old copy
+                latest[key] = max(own, latest.get(key, own))
+            at.setdefault(path, []).append([n, is_good, own])
+    alike = lambda path: [p for p in at if digits(p) == digits(path)]
+    passed = {}
+    for path in (r for r, k in found.items() if k == "original" and r not in at):
+        gone = [p for p in alike(path) if not lies(p)]
+        copies = [p for p in alike(path) if os.path.basename(p) == os.path.basename(path)]
+        lines = {}
+        for n, is_good, own in (line for p in gone or copies for line in at[p]):
+            new = [n, is_good and counts(n, None, path), own]
+            old = lines.get(n["id"], new)
+            lines[n["id"]] = max(old, new, key=lambda line: line[1:])
+        if lines:
+            passed[path] = list(lines.values())
+    at.update(passed)
+    for path in (p for p in at if not lies(p)):  # moved: a mistake if it is one wherever it lies
+        now = [line for p in alike(path) if lies(p) for line in at[p]]
+        for line in at[path]:
+            line[1] = line[1] and any([is_good for n, is_good, _ in now if n is line[0]] or [True])
+    return at
 
-def gone(store, found, came, me, now):
+def gone(store, found, at, me, now):
     out = {}
-    for path in sorted({n["file"] for n in came}):
+    for path in sorted(at):
         if os.path.lexists(os.path.join(store, path)):
             continue
-        on = [n for n in came if n["file"] == path]
-        told = {(n.get("size"), n.get("sha256")) for n in on}
+        told = {(n.get("size"), n.get("sha256")) for n, _, _ in at[path]}
         same = []
         for r, k in found.items():
             full = os.path.join(store, r)
             if k in ("original", "other") and os.path.isfile(full):
                 if (os.path.getsize(full), sha(read(full))) in told:
                     same.append(r)
-        live = [n for n in on if n["counts"]]
+        live = [n for n, is_good, _ in at[path] if is_good]
         new = all(me not in n["by_"] and n["at_"] >= now - timedelta(days=3) for n in live)
         rest = "taken out" if not live else "not here yet" if new else "lost"
         out[path] = "moved to " + min(same) if same else rest
@@ -267,26 +297,17 @@ def main(store, me, now, *texts):
     store, now = os.path.expanduser(store), stamp(now)
     found = scan(store)
     good, damaged = notes(store, found)
-    judge(good)
-    came = [n for n in good.values() if n["kind"] == "came" and isinstance(n.get("file"), str)]
-    lost = gone(store, found, came, me, now)
+    at = judge(good, found)
+    lost = gone(store, found, at, me, now)
     versions, tried, soon, rank = {}, {}, now + timedelta(days=1), {}
-    def paths(n):
-        """Of what a line tells: the path in it, and the same below other folders that have it."""
-        also = {f + "/" + n["file"].partition("/")[2] for f in n.get("in_", ())} - {n["file"]}
-        return [n["file"]] + sorted(p for p in also if found.get(p) == "original")
-    spoken = {p for n in came for p in paths(n)}
-    bare = [r for r, k in found.items() if k == "original" and r not in spoken]
-    in_order = sorted(came, key=lambda n: (n["time"] <= soon, n["time"], n["at_"], n["id"]))
-    for number, n in enumerate(in_order):
-        if not n["counts"] or "name" not in n:
-            continue
-        moved = [r for r in bare if n["file"] in lost and digits(r) == digits(n["file"])]
-        for path in paths(n) + moved:
-            key = os.path.dirname(path) + "/" + n["name"]
-            into = tried if n.get("exit", 0) != 0 else versions
-            into[key] = [p for p in into.get(key, []) if p != path] + [path]
-            rank[key, path] = number
+    told = [(n, path, t) for path, lines in at.items() for n, is_good, t in lines
+            if is_good and "name" in n]
+    told.sort(key=lambda one: (one[2] <= soon, one[2], one[0]["at_"], one[0]["id"]))
+    for number, (n, path, _) in enumerate(told):
+        key = os.path.dirname(path) + "/" + n["name"]
+        into = tried if n.get("exit", 0) != 0 else versions
+        into[key] = [p for p in into.get(key, []) if p != path] + [path]
+        rank[key, path] = number
     for key, paths in versions.items():  # each digits once: at the path where they lie now
         here = {digits(p): p for p in paths if p not in lost}
         versions[key] = [p for p in paths if here.get(digits(p), p) == p]
@@ -302,18 +323,13 @@ def main(store, me, now, *texts):
             new = versions.get(to, old)[-1]
             is_newer = digits(new) != digits(last) and rank[to, new] > rank[key, last]
             leads[key].append(to if is_newer else key)
-    lines, unknown = {}, set()
-    for i, n in good.items():
-        unknown |= set(n) - KEYS - {"at_", "by_", "in_", "cap", "counts", "time"}
-        unknown |= {n["kind"]} - {"came", "wrong"}
-        lines[i] = {"kind": n["kind"], "counts": n["counts"]}
-        if n["kind"] == "came":
-            t = n["time"].astimezone(timezone.utc).isoformat(timespec="milliseconds")
-            lines[i] = {"file": n.get("file"), "counts": n["counts"], "time": t[:-6] + "Z"}
+    unknown = {n["kind"] for n in good.values()} - {"came", "wrong"}
+    unknown |= {k for n in good.values() for k in n} - KEYS - {"at_", "by_", "in_", "cap"}
+    counts = {n["id"] for lines in at.values() for n, is_good, _ in lines if is_good}
     originals = {r: "whole" if sha(read(store, r)).startswith(digits(r)) else "damaged"
                  for r, k in found.items() if k == "original"}
     print(json.dumps({
-        "originals": originals, "lines": lines, "damaged_lines": damaged,
+        "originals": originals, "counts": sorted(counts), "damaged_lines": damaged,
         "others": sorted(r for r, k in found.items() if k == "other"),
         "cut": sorted(r for r, k in found.items() if k == "cut"),
         "versions": versions, "leads": leads, "tried": {k: sorted(v) for k, v in tried.items()},

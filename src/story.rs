@@ -56,8 +56,17 @@ pub struct Thing<'s> {
     /// Only other computers wrote the lines that count, all of them in the last three days.
     is_news: bool,
     pub lies: Lies,
+    pub told: Told,
     /// How big it is there, if no line tells.
     on_disk: u64,
+}
+
+/// Which lines tell of an original.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    Beside,
+    /// None in its folder: those of the one that was moved or copied there by hand.
+    Elsewhere,
 }
 
 impl<'s> Thing<'s> {
@@ -138,9 +147,16 @@ pub struct Story<'s> {
     pub ahead: Vec<&'s Line>,
     /// Lines of a newer evid, each with what this one does not know in it.
     pub strange: Vec<(&'s Line, String)>,
-    /// Lines that others call a mistake by their ids, each with the one that does.
-    void: BTreeMap<&'s str, &'s Line>,
+    void: Void<'s>,
+    marks: Marks<'s>,
 }
+
+/// Lines that others call a mistake by their ids, each in a folder where both stand, with the
+/// one that does.
+type Void<'s> = BTreeMap<(&'s str, &'s str), &'s Line>;
+
+/// The paths that lines call a mistake, and places with all below them, each with the line.
+type Marks<'s> = Vec<(String, &'s Line)>;
 
 /// What files and lines have of one original, before it is put together.
 #[derive(Default)]
@@ -154,20 +170,22 @@ impl<'s> Story<'s> {
     pub fn of(shelf: &'s Shelf) -> Story<'s> {
         let (now, mut ahead) = (Moment::now(), Vec::new());
         let mut parts: BTreeMap<Original, Part> = BTreeMap::new();
-        let void = void(&shelf.lines);
-        for (noted, wrong) in judged(&shelf.lines, &void) {
+        let void = void(shelf);
+        let marks = marks(shelf, &void);
+        for noted in shelf.lines.iter().filter(|noted| noted.line.kind == Kind::Came) {
             let line = &noted.line;
-            let Some(at) = Original::read(line.get("file")) else { continue };
             let time = time(noted);
             let is_ahead = now.age(&time) > DAY;
             ahead.extend(is_ahead.then_some(line));
-            let part = parts.entry(at).or_insert(Part { is_news: true, ..Part::default() });
-            match wrong {
-                Some(wrong) => part.wrong.push((line, wrong)),
-                None => {
-                    part.is_news &= !noted.is_own && line.at.age(&now) < 3 * DAY;
-                    let time = if is_ahead { Moment::FIRST } else { time };
-                    part.looks.push(Look { line, time });
+            for (at, wrong) in judged(shelf, noted, &void, &marks) {
+                let part = parts.entry(at).or_insert(Part { is_news: true, ..Part::default() });
+                match wrong {
+                    Some(wrong) => part.wrong.push((line, wrong)),
+                    None => {
+                        part.is_news &= !noted.is_own && line.at.age(&now) < 3 * DAY;
+                        let time = if is_ahead { Moment::FIRST } else { time };
+                        part.looks.push(Look { line, time });
+                    }
                 }
             }
         }
@@ -175,11 +193,10 @@ impl<'s> Story<'s> {
         for file in &shelf.files {
             parts.entry(file.clone()).or_default();
         }
-        bring_along(shelf, &mut parts);
         let mut things: Vec<Thing> = Vec::new();
         for (at, part) in parts {
-            let Part { looks, wrong, is_news } = part;
-            things.push(Thing { at, looks, wrong, is_news, lies: Lies::Here, on_disk: 0 });
+            let (Part { looks, wrong, is_news }, lies, told) = (part, Lies::Here, Told::Beside);
+            things.push(Thing { at, looks, wrong, is_news, lies, told, on_disk: 0 });
         }
         let mut by_digits = BTreeMap::new();
         for (number, thing) in things.iter().enumerate() {
@@ -196,9 +213,11 @@ impl<'s> Story<'s> {
             tries: BTreeMap::new(),
             ahead,
             void,
+            marks,
         };
         story.find_the_gone();
         story.pass_on();
+        story.follow();
         story.name_them();
         story
     }
@@ -235,26 +254,71 @@ impl<'s> Story<'s> {
         }
     }
 
-    /// An original of which no line speaks was moved there by hand. It has the lines of those
-    /// that are gone and have its digits; they keep them too, so that the old name leads to it.
+    /// An original of which no line tells was moved there by hand, or copied. It has the lines
+    /// of those that are gone and have its digits, or else of its copies; they keep them too, so
+    /// that the old name leads to it.
     fn pass_on(&mut self) {
         let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
         let bare = self.things.iter().enumerate();
         let bare = bare.filter(|(_, thing)| is_there(thing) && thing.last().is_none());
-        let of_the_gone = |(number, thing): (usize, &Thing<'s>)| {
-            let mut part = Part::default();
-            for gone in self.with_digits(&thing.at.file.digits).filter(|gone| !is_there(gone)) {
-                part.looks.extend(&gone.looks);
-                part.wrong.extend(&gone.wrong);
+        let of_others = |(number, thing): (usize, &Thing<'s>)| {
+            let told = self.with_digits(&thing.at.file.digits).filter(|one| one.last().is_some());
+            let (there, gone): (Vec<&Thing>, Vec<&Thing>) = told.partition(|one| is_there(one));
+            let copies = there.into_iter().filter(|one| one.at.file == thing.at.file).collect();
+            let (mut part, path) = (Part::default(), thing.at.to_string());
+            for one in if gone.is_empty() { copies } else { gone } {
+                part.wrong.extend(&one.wrong);
+                for look in &one.looks {
+                    match mark(&self.marks, &path, look.line) {
+                        Some(wrong) => part.wrong.push((look.line, wrong)),
+                        None => part.looks.push(*look),
+                    }
+                }
             }
             part.sort();
+            // Two copies may have the same line.
+            let mut seen = BTreeSet::new();
+            part.looks = part.looks.into_iter().rev().filter(|l| seen.insert(&l.line.id)).collect();
+            part.looks.reverse();
+            part.wrong.retain(|(line, _)| seen.insert(&line.id));
             (number, part)
         };
-        let passed: Vec<(usize, Part)> = bare.map(of_the_gone).collect();
+        let passed: Vec<(usize, Part)> = bare.map(of_others).collect();
         for (number, part) in passed {
             if let Some(thing) = self.things.get_mut(number) {
                 let seen = std::fs::metadata(thing.at.path(&self.shelf.store.root));
                 thing.on_disk = seen.map_or(0, |seen| seen.len());
+                (thing.looks, thing.wrong, thing.told) = (part.looks, part.wrong, Told::Elsewhere);
+            }
+        }
+    }
+
+    /// The original as which a thing that was moved by hand lies there now.
+    pub fn moved_to(&self, thing: &Thing) -> Option<&Thing<'s>> {
+        let Lies::Moved(path) = &thing.lies else { return None };
+        self.thing(&Original::read(path)?)
+    }
+
+    /// What was moved by hand is a mistake where every place in which it lies now says so.
+    fn follow(&mut self) {
+        let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
+        let mut moved: Vec<(usize, Part)> = Vec::new();
+        for (number, gone) in self.things.iter().enumerate().filter(|(_, one)| !is_there(one)) {
+            let now = || self.with_digits(&gone.at.file.digits).filter(|one| is_there(one));
+            let is_look = |id: &str| now().any(|one| one.looks.iter().any(|l| l.line.id == id));
+            let wrong_of = |id: &str| now().flat_map(|one| &one.wrong).find(|w| w.0.id == id);
+            let mut part = Part { wrong: gone.wrong.clone(), ..Part::default() };
+            for look in &gone.looks {
+                match wrong_of(&look.line.id).filter(|_| !is_look(&look.line.id)) {
+                    Some(wrong) => part.wrong.push(*wrong),
+                    None => part.looks.push(*look),
+                }
+            }
+            part.sort();
+            moved.extend((part.wrong.len() > gone.wrong.len()).then_some((number, part)));
+        }
+        for (number, part) in moved {
+            if let Some(thing) = self.things.get_mut(number) {
                 (thing.looks, thing.wrong) = (part.looks, part.wrong);
             }
         }
@@ -357,8 +421,8 @@ impl<'s> Story<'s> {
         };
         let order =
             |thing: &&Thing<'s>| (thing.is_here(), thing.at.place == at.place, thing.order());
-        let line = || self.shelf.line(&at.file.digits);
-        let of_line = || exact(&Original::read(self.shelf.file_of(line()))?);
+        let line = || self.shelf.noted(&at.file.digits).map(|noted| &noted.line);
+        let of_line = || exact(&Original::read(line()?.get("file"))?);
         exact(at).or_else(|| self.with_digits(&at.file.digits).max_by_key(order)).or_else(of_line)
     }
 
@@ -376,7 +440,9 @@ impl<'s> Story<'s> {
     pub fn newer(&self, thing: &Thing, name: &str) -> Option<&Thing<'s>> {
         let is_self = |one: &&Thing| {
             let lies_there = thing.lies == Lies::Moved(one.at.to_string());
-            one.at == thing.at || lies_there || one.became(thing)
+            // A folder that was renamed tells of its own; what was put aside alone stays old.
+            let was_there = thing.told == Told::Elsewhere && one.became(thing);
+            one.at == thing.at || lies_there || was_there
         };
         let selves = self.with_digits(&thing.at.file.digits).filter(is_self);
         // By the hand-overs that gave it this name: it may have come under others since.
@@ -406,10 +472,11 @@ impl<'s> Story<'s> {
             .unwrap_or(thing.name())
     }
 
-    /// Whether a thing is meant when nobody names a version: the newest of a name that it has,
-    /// or one without a name; and no mistake.
-    pub fn is_current(&self, thing: &Thing<'s>) -> bool {
-        let is_newest = || self.newer(thing, self.name_as(thing, "")).is_none();
+    /// Whether a thing is meant when somebody asks in a place and names no version: the newest
+    /// there of a name that it has, or one without a name; and no mistake.
+    pub fn is_current(&self, thing: &Thing<'s>, place: &Place) -> bool {
+        let newer = || self.newer(thing, self.name_as(thing, ""));
+        let is_newest = || newer().is_none_or(|newer| !newer.at.place.is_in(place));
         !thing.is_mistake() && (thing.failed() || is_newest())
     }
 
@@ -424,9 +491,9 @@ impl<'s> Story<'s> {
         some.iter().copied().filter(|thing| !is_twice(thing)).collect()
     }
 
-    /// Whether a line is called a mistake by its id.
-    pub fn is_void(&self, line: &Line) -> bool {
-        self.void.contains_key(line.id.as_str())
+    /// Whether a line is called a mistake by its id in the notes of a folder.
+    pub fn is_void(&self, folder: &str, line: &Line) -> bool {
+        self.void.contains_key(&(folder, line.id.as_str()))
     }
 
     pub fn cite(&self, thing: &Thing) -> String {
@@ -448,28 +515,30 @@ impl<'s> Story<'s> {
     }
 }
 
-/// A folder that was renamed or copied has its notes in it: what they say of the things below
-/// the old one is said of those below the new one too.
-fn bring_along<'s>(shelf: &'s Shelf, parts: &mut BTreeMap<Original, Part<'s>>) {
-    let mut along: BTreeMap<Original, Part> = BTreeMap::new();
-    for part in parts.values() {
-        for look in &part.looks {
-            for at in shelf.also(look.line) {
-                along.entry(at).or_default().looks.push(*look);
-            }
-        }
-        for (line, wrong) in &part.wrong {
-            for at in shelf.also(line) {
-                along.entry(at).or_default().wrong.push((line, wrong));
-            }
-        }
+/// Of which originals a line tells, each with the line that calls it a mistake there: of those at
+/// its paths in the folders where it stands, but in one that was renamed or copied only if one
+/// lies there. If the folder that it names is none of these, it tells of what is gone there too,
+/// so that the old name leads on: that is a mistake if it is one wherever it lies.
+fn judged<'s>(
+    shelf: &'s Shelf,
+    noted: &'s Noted,
+    void: &Void<'s>,
+    marks: &Marks<'s>,
+) -> Vec<(Original, Option<&'s Line>)> {
+    let line = &noted.line;
+    let Some(named) = Original::read(line.get("file")) else { return Vec::new() };
+    let told = shelf.told(noted).into_iter().filter_map(|(folder, path)| {
+        let at = Original::read(&path)?;
+        let by_id = void.get(&(folder, line.id.as_str())).copied();
+        let is_told = at == named || shelf.files.contains(&at);
+        is_told.then(|| (at, by_id.or_else(|| mark(marks, &path, line))))
+    });
+    let mut told: Vec<(Original, Option<&Line>)> = told.collect();
+    if !told.iter().any(|(at, _)| *at == named) && !shelf.files.contains(&named) {
+        let least = told.iter().map(|(_, wrong)| *wrong).min_by_key(Option::is_some);
+        told.push((named, least.unwrap_or_else(|| mark(marks, line.get("file"), line))));
     }
-    for (at, more) in along {
-        let part = parts.entry(at).or_default();
-        part.looks.extend(more.looks);
-        part.wrong.extend(more.wrong);
-        part.sort();
-    }
+    told
 }
 
 impl Part<'_> {
@@ -505,20 +574,27 @@ fn time(noted: &Noted) -> Moment {
     if noted.below < line.at { told.min(noted.below.just_before()) } else { told }
 }
 
-/// All lines that call something a mistake.
-fn wrong(lines: &[Noted]) -> impl DoubleEndedIterator<Item = &Line> {
-    lines.iter().map(|noted| &noted.line).filter(|line| line.kind == Kind::Wrong)
+/// All lines that call something a mistake, each with what it tells in its folders.
+fn wrong(shelf: &Shelf) -> impl Iterator<Item = (&str, String, &Line)> {
+    let wrong = shelf.lines.iter().filter(|noted| noted.line.kind == Kind::Wrong);
+    wrong.flat_map(|noted| {
+        let told = shelf.told(noted).into_iter();
+        told.map(|(folder, path)| (folder, path, &noted.line))
+    })
 }
 
-/// The lines that are called a mistake by their ids, each with the line that does. That one
-/// may itself be called a mistake by a later one, and that one again: this goes on until
-/// nothing changes any more.
-fn void(lines: &[Noted]) -> BTreeMap<&str, &Line> {
-    let wrong: Vec<&Line> = wrong(lines).filter(|line| !line.get("line").is_empty()).collect();
-    let mut void: BTreeMap<&str, &Line> = BTreeMap::new();
+/// The lines that are called a mistake by their ids. The one that does may itself be called a
+/// mistake by a later one, and that one again: this goes on until nothing changes any more.
+fn void(shelf: &Shelf) -> Void<'_> {
+    let wrong: Vec<(&str, String, &Line)> =
+        wrong(shelf).filter(|(_, _, line)| !line.get("line").is_empty()).collect();
+    let mut void = Void::new();
     for _ in 0..=wrong.len() {
-        let counts = wrong.iter().filter(|line| !void.contains_key(line.id.as_str()));
-        let next: BTreeMap<&str, &Line> = counts.map(|line| (line.get("line"), *line)).collect();
+        let counts = wrong
+            .iter()
+            .filter(|(folder, _, line)| !void.contains_key(&(*folder, line.id.as_str())));
+        let next: Void =
+            counts.map(|(folder, _, line)| ((*folder, line.get("line")), *line)).collect();
         let is_same = next.keys().eq(void.keys());
         void = next;
         if is_same {
@@ -528,22 +604,19 @@ fn void(lines: &[Noted]) -> BTreeMap<&str, &Line> {
     void
 }
 
-/// The hand-overs, each with the line that calls it a mistake, if one that counts does.
-fn judged<'s>(
-    lines: &'s [Noted],
-    void: &BTreeMap<&'s str, &'s Line>,
-) -> impl Iterator<Item = (&'s Noted, Option<&'s Line>)> {
-    let files = wrong(lines).filter(|line| !line.get("file").is_empty());
-    let files: Vec<&Line> = files.filter(|line| !void.contains_key(line.id.as_str())).collect();
-    let came = lines.iter().filter(|noted| noted.line.kind == Kind::Came);
-    came.map(move |noted| {
-        let (file, at) = (noted.line.get("file"), noted.line.at);
-        let is_meant = |wrong: &&&Line| {
-            let named = wrong.get("file");
-            let is_below = named.ends_with('/') && file.starts_with(named);
-            (is_below || named == file) && at <= wrong.at
-        };
-        let by_file = files.iter().rev().find(is_meant).copied();
-        (noted, void.get(noted.line.id.as_str()).copied().or(by_file))
-    })
+/// The paths that lines call a mistake which count themselves.
+fn marks<'s>(shelf: &'s Shelf, void: &Void<'s>) -> Marks<'s> {
+    let marks = wrong(shelf).filter(|(folder, _, line)| {
+        line.get("line").is_empty() && !void.contains_key(&(*folder, line.id.as_str()))
+    });
+    marks.map(|(_, path, line)| (path, line)).collect()
+}
+
+/// The last line that calls what this one tells of a path a mistake: up to when, it says.
+fn mark<'s>(marks: &Marks<'s>, path: &str, line: &Line) -> Option<&'s Line> {
+    let is_meant = |(named, wrong): &&(String, &Line)| {
+        let is_below = named.ends_with('/') && path.starts_with(named.as_str());
+        (is_below || named == path) && line.at <= wrong.at
+    };
+    marks.iter().rev().find(is_meant).map(|(_, wrong)| *wrong)
 }

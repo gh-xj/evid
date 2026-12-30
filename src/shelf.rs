@@ -24,6 +24,9 @@ pub struct Noted {
     /// The earliest time that stands in a line below it: in each file that has it, or else the
     /// clock was not wrong, and somebody put the file together again.
     pub below: Moment,
+    /// The folders in whose notes it stands, by their numbers. None: only the second copy of
+    /// the notes has it.
+    folders: Vec<usize>,
 }
 
 /// Lines that one of the two notes files of this computer lacks: the file, and the lines.
@@ -37,9 +40,8 @@ pub struct Shelf {
     pub files: BTreeSet<Original>,
     /// All lines of all notes files, each once.
     pub lines: Vec<Noted>,
-    /// Folders in whose notes a line stands, by its id, though it speaks of another: they were
-    /// called like that one, or they are a copy of it.
-    along: BTreeMap<String, BTreeSet<String>>,
+    /// The folders with notes in them.
+    folders: Vec<String>,
     /// How big the notes files were when they were read.
     sizes: BTreeMap<PathBuf, u64>,
     /// Files that are not evid's, by their paths in the store.
@@ -89,7 +91,7 @@ impl Shelf {
             places: BTreeSet::new(),
             files: BTreeSet::new(),
             lines: Vec::new(),
-            along: BTreeMap::new(),
+            folders: Vec::new(),
             sizes: BTreeMap::new(),
             strays: Vec::new(),
             cut: Vec::new(),
@@ -209,21 +211,21 @@ impl Shelf {
                         continue;
                     };
                     known.insert(text.to_owned(), self.lines.len());
-                    self.lines.push(Noted { line, is_own, below: Moment::FIRST });
+                    let (below, folders) = (Moment::FIRST, Vec::new());
+                    self.lines.push(Noted { line, is_own, below, folders });
                 }
                 let at = known.get(text).copied().unwrap_or_default();
                 lines.extend(once.insert(at).then(|| (at, text.to_owned())));
             }
+            let is_twin = path.parent().is_some_and(|folder| folder.ends_with(NOTES));
+            let folder = (!is_twin).then(|| self.number_of(path));
             let mut below = Moment::LAST;
             for (at, _) in lines.iter().rev() {
                 let Some(noted) = self.lines.get_mut(*at) else { continue };
+                noted.folders.extend(folder.filter(|folder| !noted.folders.contains(folder)));
                 noted.is_own |= is_own;
                 noted.below = noted.below.max(below);
                 below = below.min(noted.line.at);
-            }
-            let is_twin = path.parent().is_some_and(|folder| folder.ends_with(NOTES));
-            if !is_twin {
-                self.came_along(path, lines.iter().map(|(at, _)| *at));
             }
             if let Some(has) = has.get_mut(usize::from(is_twin)).filter(|_| is_own) {
                 has.extend(lines);
@@ -235,25 +237,30 @@ impl Shelf {
         self.lacking = self.lacking(&own, has);
     }
 
-    /// Looks which of the lines of a notes file speak of another folder than the one it lies in.
-    fn came_along(&mut self, path: &Path, lines: impl Iterator<Item = usize>) {
+    /// The number of the folder in which a notes file lies.
+    fn number_of(&mut self, path: &Path) -> usize {
         let folder = path.parent().and_then(|folder| folder.strip_prefix(&self.store.root).ok());
         let folder = folder.unwrap_or(Path::new("")).to_string_lossy().into_owned();
-        for line in lines.filter_map(|at| self.lines.get(at)).map(|noted| &noted.line) {
-            let named = line.get("file").split('/').next().unwrap_or_default();
-            if !named.is_empty() && named != folder {
-                self.along.entry(line.id.clone()).or_default().insert(folder.clone());
-            }
-        }
+        self.folders.iter().position(|one| *one == folder).unwrap_or_else(|| {
+            self.folders.push(folder);
+            self.folders.len() - 1
+        })
     }
 
-    /// The other originals that a line tells of: those at the same path below the folders that
-    /// brought it along.
-    pub fn also<'s>(&'s self, line: &'s Line) -> impl Iterator<Item = Original> + 's {
-        let rest = line.get("file").split_once('/').map_or("", |(_, rest)| rest);
-        let folders = self.along.get(&line.id).into_iter().flatten();
-        let paths = folders.filter_map(move |folder| Original::read(&join_path(folder, rest)));
-        paths.filter(|at| self.files.contains(at))
+    /// Of what a line tells in each folder in whose notes it stands: of the path that it names,
+    /// or of the same one below that folder, if it was renamed or copied. A line that only the
+    /// second copy has stands in the folder that it names.
+    pub fn told<'s>(&'s self, noted: &'s Noted) -> Vec<(&'s str, String)> {
+        let file = noted.line.get("file");
+        let (named, rest) = file.split_once('/').unwrap_or((file, ""));
+        let folders = noted.folders.iter().filter_map(|number| self.folders.get(*number));
+        let mut told: Vec<(&str, String)> = Vec::new();
+        for folder in folders {
+            let is_named = folder == named;
+            let path = if is_named { file.to_owned() } else { format!("{folder}/{rest}") };
+            told.push((folder, path));
+        }
+        if told.is_empty() { vec![(named, file.to_owned())] } else { told }
     }
 
     /// What the notes of this computer in the places have and their second copy lacks, and the
@@ -270,8 +277,8 @@ impl Shelf {
             lacking.entry(path).or_default().push_str(&format!("{text}\n"));
         }
         for (at, text) in twins.iter().filter(|(at, _)| !places.contains_key(*at)) {
-            let file = self.lines.get(*at).map(|noted| self.file_of(Some(&noted.line)));
-            let folder = file.unwrap_or_default().split('/').next().unwrap_or_default();
+            let file = self.lines.get(*at).map(|noted| noted.line.get("file")).unwrap_or_default();
+            let folder = file.split('/').next().unwrap_or_default();
             let folder = self.store.root.join(folder);
             if !folder.ends_with(&self.store.root) && folder.is_dir() {
                 lacking.entry(folder.join(own)).or_default().push_str(&format!("{text}\n"));
@@ -288,17 +295,8 @@ impl Shelf {
     }
 
     /// The line with these digits.
-    pub fn line(&self, id: &str) -> Option<&Line> {
-        self.lines.iter().map(|noted| &noted.line).find(|line| line.id == id)
-    }
-
-    /// The path of which a line speaks; if it calls another line wrong, the path of which that
-    /// one speaks. Empty: there is none.
-    pub fn file_of<'s>(&'s self, mut line: Option<&'s Line>) -> &'s str {
-        while let Some(one) = line.filter(|line| line.get("file").is_empty()) {
-            line = self.line(one.get("line"));
-        }
-        line.map(|line| line.get("file")).unwrap_or_default()
+    pub fn noted(&self, id: &str) -> Option<&Noted> {
+        self.lines.iter().find(|noted| noted.line.id == id)
     }
 }
 

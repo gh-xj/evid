@@ -86,7 +86,7 @@ fn of_place(story: &Story, place: &Place) -> Answer {
     }
     let mut names: Vec<Vec<&Thing>> = names.into_values().collect();
     for versions in &mut names {
-        let is_old = |thing: &Thing| !story.is_current(thing) || thing.failed();
+        let is_old = |thing: &Thing| !story.is_current(thing, place) || thing.failed();
         versions.sort_by_key(|thing| (is_old(thing), Reverse(thing.order())));
     }
     names.sort_by_key(|versions| Reverse(versions.iter().map(|thing| thing.order()).max()));

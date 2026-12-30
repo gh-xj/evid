@@ -28,6 +28,18 @@ fn keep(world: &World, place: &str, name: &str, words: &str) -> String {
     said.out().trim().to_owned()
 }
 
+/// The same of a file that somebody sent.
+fn from_chase(world: &World, place: &str, name: &str, words: &str) {
+    world.write(&format!("work/{name}"), words.as_bytes());
+    done(world, &format!("evid add {name} --in {place} --from chase"));
+}
+
+/// Runs a line that has to do what it says.
+fn done(world: &World, line: &str) {
+    let said = sh(world, line);
+    assert_eq!(said.end, End::Exit(0), "{line}: {said:?}");
+}
+
 fn things(said: &Said) -> Vec<Value> {
     said.json()["things"].as_array().unwrap_or_else(|| panic!("{said:?}")).clone()
 }
@@ -349,4 +361,77 @@ fn a_copy_of_a_place_knows_what_the_place_knew() {
     assert_eq!(sh(&world, "mv .evid/U .evid/V/U").end, End::Exit(0));
     assert_eq!(sh(&world, "evid cat V/U/deep/r.csv").out(), "fee 2\n");
     assert_eq!(sh(&world, "evid check").end, End::Exit(0));
+}
+
+#[test]
+fn a_renamed_folder_tells_its_own_story_while_its_old_name_goes_on() {
+    let world = world();
+    let alpha = keep(&world, "bank", "st.txt", "balance alpha\n");
+    done(&world, "mv .evid/bank .evid/bank-2030");
+    let beta = keep(&world, "bank", "st.txt", "balance beta\n");
+    let found = sh(&world, "evid search alpha");
+    assert!(found.out().starts_with("yes"), "{found:?}");
+    let read = sh(&world, "evid cat bank-2030/st.txt");
+    assert_eq!(read.out(), "balance alpha\n");
+    assert!(!read.err().contains("newest"), "{read:?}");
+    assert_eq!(sh(&world, "evid cat bank/st.txt").out(), "balance beta\n");
+    // Its old citation holds, and names what is newer under the old name.
+    let old = sh(&world, &format!("evid cat {alpha}"));
+    assert_eq!(old.out(), "balance alpha\n");
+    assert!(old.err().contains(&beta), "{old:?}");
+}
+
+#[test]
+fn a_mistake_is_one_only_in_the_folder_of_which_it_was_said() {
+    let world = world();
+    let kept = keep(&world, "tax", "s.csv", "fee alpha\n");
+    let copied = "cp -Rp .evid/tax .evid/tax-draft && cp -Rp .evid/tax .evid/tax-try";
+    done(&world, copied);
+    done(&world, "evid add tax-draft --wrong a-draft");
+    done(&world, "evid add tax-try/s.csv --wrong a-try");
+    for gone in ["tax-draft", "tax-try"] {
+        let read = sh(&world, &format!("evid cat {gone}/s.csv"));
+        assert!(read.err().contains("by mistake"), "{read:?}");
+    }
+    // Also when the draft is thrown away, with its notes, and more is stored since.
+    done(&world, "rm -r .evid/tax-draft");
+    keep(&world, "more", "o.txt", "other\n");
+    assert_eq!(sh(&world, "evid cat tax/s.csv").out(), "fee alpha\n");
+    assert_eq!(sh(&world, &format!("evid check {kept}")).end, End::Exit(0));
+    assert!(sh(&world, "evid search alpha --in tax").out().starts_with("yes"));
+
+    keep(&world, "bank", "s.csv", "real 2031\n");
+    done(&world, "mv .evid/bank .evid/bank-2031");
+    keep(&world, "bank", "j.csv", "junk\n");
+    keep(&world, "bank", "s.csv", "real 2031\n");
+    done(&world, "evid add bank --wrong a-test");
+    assert_eq!(sh(&world, "evid cat bank-2031/s.csv").out(), "real 2031\n");
+    assert!(sh(&world, "evid search real").out().starts_with("yes"));
+    assert!(sh(&world, "evid cat bank/j.csv").err().contains("by mistake"));
+    assert!(sh(&world, "evid cat bank/s.csv").err().contains("by mistake"));
+    // What was moved out of a place alone is not below it any more.
+    keep(&world, "box", "one.txt", "one\n");
+    keep(&world, "box", "two.txt", "two\n");
+    done(&world, "mkdir .evid/out && mv .evid/box/one.* .evid/out/");
+    done(&world, "evid add box --wrong all-of-it");
+    assert_eq!(sh(&world, "evid cat out/one.txt").out(), "one\n");
+    assert!(sh(&world, "evid cat box/two.txt").err().contains("by mistake"));
+    done(&world, "evid add out/one.txt --wrong this-too");
+    assert!(sh(&world, "evid cat out/one.txt").err().contains("by mistake"));
+    assert!(sh(&world, "evid cat box/one.txt").err().contains("by mistake"));
+}
+
+#[test]
+fn a_folder_within_a_place_that_was_renamed_keeps_what_is_known_of_its_files() {
+    let world = world();
+    from_chase(&world, "bank/2031", "s.csv", "bal alpha\n");
+    done(&world, "mv .evid/bank/2031 .evid/bank/y2031");
+    from_chase(&world, "bank/2031", "s.csv", "bal alpha\n");
+    let listed = sh(&world, "evid ls bank/y2031");
+    assert!(listed.out().contains("from chase"), "{listed:?}");
+    assert_eq!(sh(&world, "evid cat bank/y2031/s.csv").out(), "bal alpha\n");
+    assert!(sh(&world, "evid search alpha --in bank/y2031 --from chase").out().starts_with("yes"));
+    // A newer one under the old path does not hide it where somebody asks for its folder.
+    from_chase(&world, "bank/2031", "s.csv", "bal beta\n");
+    assert!(sh(&world, "evid search alpha --in bank/y2031").out().starts_with("yes"));
 }

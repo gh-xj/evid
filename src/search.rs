@@ -16,7 +16,7 @@ use crate::name::{Original, Place, join_path};
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{FROM, IN, JSON, WHEN};
 use crate::tell::{bare, lies, row};
-use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, without_own};
+use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, rows_of, without_own};
 use crate::view;
 use crate::what::{self, Meant};
 use crate::words::{Seen, around, find, folded, lines, parts, phrase, pieces, squeezed};
@@ -241,7 +241,7 @@ impl Asks {
 
     fn is_in_reach<'s>(&self, story: &Story<'s>, thing: &Thing<'s>) -> bool {
         let is_place = self.is_meant(thing);
-        let is_current = story.is_current(thing) || self.only.is_some() && is_place;
+        let is_current = story.is_current(thing, &self.place) || self.only.is_some() && is_place;
         !thing.is_mistake()
             && thing.lies != Lies::TakenOut
             && is_place != (self.loose == Loose::Place)
@@ -361,9 +361,9 @@ impl Asks {
             let Some(hit) = self.judge(thing, one.seen, told, own) else { return };
             count += 1;
             if worst.is_none_or(|worst| self.order(&hit) < worst) {
-                let is_letter = one.units == Units::Letters;
                 let shown = one.shown.replace(CELL, "");
-                let text = if is_letter { squeezed(&shown) } else { shown };
+                let is_one = !shown.trim_end().contains('\n');
+                let text = if is_one { shown } else { squeezed(&shown) };
                 let lines = one.lines.filter(|_| one.units != Units::Paragraphs);
                 hits.push(Hit { lines, text: around(&text, &self.words, LONG), ..hit });
             }
@@ -416,9 +416,18 @@ impl Asks {
                 Units::Paragraphs => without_own(raw),
                 Units::Lines | Units::Letters => raw.to_owned(),
             };
-            let part = Part { first, raw, shown: &shown, names: Vec::new() };
+            let (mut raws, mut starts, mut names) = (lines(raw), lines(&shown), Vec::new());
+            if units == Units::Cells {
+                let rows = rows_of(raw);
+                let ends = rows.iter().skip(1).copied().chain([raws.len()]);
+                let of_row = |(at, end)| Some((first + at, first + end - 1));
+                names = rows.iter().zip(ends).map(of_row).collect();
+                raws = rows.iter().filter_map(|at| raws.get(*at).copied()).collect();
+                starts = rows.iter().filter_map(|at| starts.get(*at).copied()).collect();
+            }
+            let part = Part { first, raw, shown: &shown, names };
             // A line that comes again is judged there, with what follows it.
-            self.part(&part, [&lines(raw), &lines(&shown)], units, &mut |one| {
+            self.part(&part, [&raws, &starts], units, &mut |one| {
                 if one.number < again {
                     each(one);
                 }
@@ -444,6 +453,7 @@ impl Asks {
         for (unit, seen) in seen {
             let number = part.first + unit;
             let lines = part.names.get(unit).copied().unwrap_or(Some((number, number)));
+            let number = lines.map_or(number, |(from, _)| from);
             let (raw, shown) = (line(part.raw, raws, unit), line(part.shown, starts, unit));
             each(OneLine { number, lines, seen, raw, shown, units });
         }

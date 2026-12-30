@@ -222,7 +222,8 @@ fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
     below.sort();
     let row = |((look, new), below): &((Moment, Moment), &Place)| {
         let text = format!("{below}  last look {}  last new {}", told(*look), told(*new));
-        Row::new(text, json!({"place": below.as_str(), "look": look.text(), "new": new.text()}))
+        let time = |time: &Moment| (*time != Moment::FIRST).then(|| time.text());
+        Row::new(text, json!({"place": below.as_str(), "look": time(look), "new": time(new)}))
     };
     let answer = Answer { rows: below.iter().map(row).collect(), ..Answer::new(exit, Some(first)) };
     let answer = answer.missing(story.shelf.torn(), Exit::NotUnderstood);

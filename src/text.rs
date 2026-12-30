@@ -161,6 +161,7 @@ fn rows(laid_out: &str) -> String {
 
 /// Lines, or those of a table: by its name, and if more of its first rows have as many commas
 /// as each other than have as many of another sign that parts cells. A title may stand before.
+/// A sign with a blank behind it is one of a sentence.
 fn plain(ext: &str, bytes: &[u8]) -> Units {
     let mut quoted = Quoted::default();
     let head = bytes.get(..HEAD).unwrap_or(bytes);
@@ -169,7 +170,8 @@ fn plain(ext: &str, bytes: &[u8]) -> Units {
     let alike = |sign: u8| {
         let mut rows: BTreeMap<usize, usize> = BTreeMap::new();
         for row in open.split(|byte| *byte == b'\n') {
-            *rows.entry(memchr::memchr_iter(sign, row).count()).or_default() += 1;
+            let parts = |at: &usize| row.get(at + 1) != Some(&b' ');
+            *rows.entry(memchr::memchr_iter(sign, row).filter(parts).count()).or_default() += 1;
         }
         rows.into_iter().filter(|(signs, _)| *signs > 0).map(|(_, rows)| rows).max()
     };
@@ -215,6 +217,23 @@ pub fn cells(table: &str) -> String {
         }
     }
     out + table.get(from..).unwrap_or_default()
+}
+
+/// The numbers of the lines, from 0, with which the rows of a table begin: a cell within
+/// quotation marks may go over some. One that is never closed goes over none.
+pub fn rows_of(table: &str) -> Vec<usize> {
+    let (mut rows, mut line, mut quoted) = (vec![0], 0, Quoted::default());
+    for at in memchr::memchr2_iter(b'\n', b'"', table.as_bytes()) {
+        let is_within = quoted.goes_on(table.as_bytes(), at);
+        if table.as_bytes().get(at) == Some(&b'\n') {
+            line += 1;
+            rows.extend((!is_within).then_some(line));
+        }
+    }
+    if quoted.is_within {
+        rows.extend(rows.last().map_or(0, |last| last + 1)..=line);
+    }
+    rows
 }
 
 /// Whether a comma stands there, between two digits.

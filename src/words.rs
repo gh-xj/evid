@@ -18,6 +18,8 @@ const AGAIN: usize = 4 << 10;
 const SHOWN: usize = 300;
 /// No number is as long as that.
 const NUMBER: usize = 40;
+/// It begins a code by which a program colours what it prints.
+const ESC: char = '\u{1b}';
 
 /// Reads a text part by part, each made of whole lines. With it come the number of its first
 /// line, and of the first one that comes again in the next part, with what follows it there.
@@ -40,12 +42,31 @@ pub fn parts(source: &mut dyn Read, each: &mut dyn FnMut(usize, usize, &str)) ->
     }
 }
 
+/// The letters of a text with their places, without the codes by which a program colours what it
+/// prints: `ESC [`, some signs and a letter, or `ESC ]` up to its end.
+fn seen(text: &str) -> impl Iterator<Item = (usize, char)> {
+    let mut signs = text.char_indices();
+    iter::from_fn(move || {
+        loop {
+            let (at, sign) = signs.next()?;
+            if sign != ESC {
+                return Some((at, sign));
+            }
+            match signs.next()? {
+                (_, '[') => signs.by_ref().find(|(_, sign)| ('@'..='~').contains(sign)),
+                (_, ']') => signs.by_ref().find(|(_, sign)| matches!(sign, '\u{7}' | '\\')),
+                _ => None,
+            };
+        }
+    })
+}
+
 /// Gives the letters of a text as a search sees them, each with where it stands: without
 /// capitals, width and accents, any run of blanks as one, and none beside a Chinese letter.
 fn fold(text: &str, mut put: impl FnMut(char, usize)) {
     // Whether the letter before is one that takes no blank; none, at the beginning.
     let (mut before, mut blank) = (None, None);
-    for (at, letter) in text.char_indices() {
+    for (at, letter) in seen(text) {
         if letter.is_whitespace() {
             blank = blank.or(Some(at));
             continue;
@@ -66,7 +87,7 @@ fn fold(text: &str, mut put: impl FnMut(char, usize)) {
             '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' => {}
             '‘' | '’' | '‚' | '′' => one('\''),
             '“' | '”' | '„' | '″' | '«' | '»' => one('"'),
-            '−' => one('-'),
+            '−' | '\u{2010}' | '\u{2011}' => one('-'),
             '\u{4e00}'..='\u{9fff}' => one(letter),
             // Only accents go: in Japan and India such marks make another letter.
             _ => decompose_compatible(letter, |part| {
@@ -206,13 +227,18 @@ fn three(mut signs: impl Iterator<Item = char>) -> [char; 3] {
 
 fn begins_inside(before: &str, words: &str) -> bool {
     let [first, second, _] = three(words.chars());
-    let [near, far, _] = three(before.chars().rev());
+    let [near, far, third] = three(before.chars().rev());
     let seen = before.chars().rev().find(|sign| !is_hidden(*sign)).unwrap_or(' ');
-    let is_minus = |sign| matches!(sign, '-' | '−' | '–');
+    let is_minus = |sign| matches!(sign, '-' | '−' | '–' | '－' | '\u{2010}' | '\u{2011}');
+    // `.05` and `1.5e+22`; but `No.7`, `*.7z` and the dots before the number of a page.
+    let is_point = near == '.' && !far.is_alphanumeric() && !".*/\\".contains(far);
+    let is_power = near == '+' && matches!(far, 'e' | 'E') && third.is_ascii_digit();
     if is_money(first) && second.is_ascii_digit() {
         return is_minus(near);
     }
     let is_number = is_minus(near)
+        || is_point
+        || is_power
         || is_money(near) && is_minus(far)
         || far.is_ascii_digit() && (is_joint(near) || is_unit(near) || is_group(near, words));
     is_joined(seen, first) || first.is_ascii_digit() && is_number
@@ -386,12 +412,15 @@ fn joined(text: &str, has_blank: impl Fn(&str, &str) -> bool) -> String {
     out
 }
 
-/// Without the signs that nobody sees: where a long word may be parted, and which way it runs.
+/// Without what nobody sees: where a long word may be parted, which way it runs, its colour.
 fn visible(text: &str) -> String {
     let is_seen = |c: &char| {
         !matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}' | '\u{feff}')
     };
-    if text.is_ascii() { text.to_owned() } else { text.chars().filter(is_seen).collect() }
+    if text.is_ascii() && !text.contains(ESC) {
+        return text.to_owned();
+    }
+    seen(text).map(|(_, sign)| sign).filter(is_seen).collect()
 }
 
 /// The sentence that stands at a place of a text without line ends. No more is looked at than

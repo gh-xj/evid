@@ -82,8 +82,9 @@ what `format.md` says already is not said again.
   A place, or a path, of which a line tells is known, though nothing lies there any more.
 - What somebody moved or renamed by hand is one thing: it is listed, counted, searched and read where it lies
   now, and the old path leads to it. An old version that was put aside stays an old one; the name in a place
-  that was renamed leads to what came to the new one since. A folder that was renamed or copied has its notes in
-  it: what lies there keeps them, also when the same file comes to the old place or the new one again. One that
+  that was renamed leads to what came to the new one since. A folder of the store that was renamed or copied has
+  its notes in it, and tells its own story: its own versions, and its own mistakes, whatever comes under the old
+  name. A folder within one has none, nor has a single file: they tell what is known of the original. One that
   lost its digits is known by its bytes alone: it stays in the list of its old place, which names the file where
   it lies now. A damaged line of the notes that has no whole twin could change any answer on what is newest:
   `ls`, `cat`, and `check --every` name it as missed.
@@ -140,11 +141,11 @@ what `format.md` says already is not said again.
   evid is at work in that store (it holds a lock on the folder `.evid`), nothing there is called cut short, and
   nothing taken (3).
 - `add WHAT... --wrong "WHY"`: a citation or a name: all that came as that so far was a mistake, but not what
-  came by another name that has the same file; a place: all below it; the 16 digits of a line, as `ls` of the
-  thing prints them: that line alone, also a line `wrong`, which takes the mistake back. It needs the line, not
-  the file, and takes nothing with it but `--dry-run`. The answer says what changed (which version is the newest
-  now) and ends with the command that takes it back. A WHAT of which no line speaks, or a mistake noted already,
-  is said (1).
+  came by another name that has the same file, nor a copy in another folder; a place: all that lies below it;
+  the 16 digits of a line, as `ls` of the thing prints them: that line alone, also a line `wrong`, which takes
+  the mistake back. It needs the line, not the file, and takes nothing with it but `--dry-run`. The answer says
+  what changed (which version is the newest now) and ends with the command that takes it back. A WHAT of which
+  no line speaks, or a mistake noted already, is said (1).
 
 ## 4. ls, cat, search
 - `ls`: how many places and things; then the places: things, size, last look, last new thing, how many are
@@ -171,12 +172,12 @@ what `format.md` says already is not said again.
   capitals, width and accents do not matter; a word or a number does not match inside a longer one, but Chinese
   needs no blanks. A comma parts two numbers in a table (`.csv`, if its rows agree on their commas more than on
   `;` or tabs) and in a list of JSON, but not between quotation marks; and where the digits between more than
-  one are not grouped as those of a number are. Of several versions it takes the newest; `--in
-  T-12/fee-table.html` looks into every version of that name, each with its time. For each line: the citation
-  with its `#`, the line (at most 2,000 characters round the words; what was cut is marked, and `cat` of the
-  citation gives all), when, from whom. A letter in a mailbox is a line here, and its `#` names the lines from
-  its first to its last. Newest first, by the time that the line tells, else that of the thing. Without words it
-  lists what fits the conditions.
+  one are not grouped as those of a number are. Of several versions it takes the newest, and of a place that was
+  asked the newest there; `--in T-12/fee-table.html` looks into every version of that name, each with its time.
+  For each line: the citation with its `#`, the line (at most 2,000 characters round the words; what was cut is
+  marked, and `cat` of the citation gives all), when, from whom. A letter in a mailbox is a line here, and so is
+  a row of a table whose cell goes over lines: its `#` names the lines from its first to its last. Newest first,
+  by the time that the line tells, else that of the thing. Without words it lists what fits the conditions.
 - `--from` and `--when` go by the notes, and by the sender and the time that a message tells: in a mail `From`
   and `Date`; in a JSON line `from`, `sender`, `author` or `name`, and `time`, `date`, `timestamp`, `created_at`
   or `at`. Asked for both, the notes answer with one and the same hand-over; if that is not the last, the line

@@ -132,7 +132,9 @@ fn lines_in(path: &Path, length: usize) -> Lines {
         } else {
             // Torn before the line could say whose it is.
             let begun = "writer ".starts_with(found) || found.starts_with("writer ");
-            assert!(begun && found.len() < 40, "{path:?} has a line that nobody wrote");
+            let shown: String = found.chars().take(80).collect();
+            let what = format!("{shown:?} of {} bytes", found.len());
+            assert!(begun && found.len() < 40, "{path:?} has a line that nobody wrote: {what}");
             lines.torn += 1;
         }
     }
