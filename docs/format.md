@@ -30,7 +30,7 @@ is a file in a place, named `[stem.]digits[.ext]`. evid gives it mode 0400 (all 
   command ended), `-STDERR`, `-CUT` (a piece); you write `fee-RETOLD.txt`, `page-CUT.html`.
 - Written where it will lie, as `.~evid-…`, it gets its name in one step, never over other bytes,
   and is flushed to the disk with its note before its citation is printed. While evid stores, it has
-  a lock on `.gitignore`; without one a `.~evid-…` was cut short: a piece, and `evid add` takes it.
+  a lock on `.evid` itself; without one a `.~evid-…` was cut short: a piece; `evid add` takes it.
 
 ## A note
 is one line of JSON, added with one write, behind a line end, to `notes.USER@COMPUTER.jsonl` in the
