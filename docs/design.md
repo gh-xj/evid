@@ -307,9 +307,11 @@ what `format.md` says already is not said again.
 - **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB for
   each processor. What must be held whole (a long line, a letter, a page) waits until all processors together
   hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a command about
-  one small thing takes 50 MB, a search 300, a check of all 600 (measured).
+  one small thing takes 50 MB, a search 300, a check of all 700 (measured). A question that leads to more holds
+  more: `ls` of one thing out of a hundred thousand that are all from one source 190; and mistakes and lines
+  with keys of a newer evid are always held, a hundred thousand of them in 130 to 200.
 - **A packed string** of JSON is all base64 (with `+/` or with `-_`, perhaps behind `data:…;base64,` or broken
-  by `\n`) or all hex, as short as it can be written, and holds a text, a list of properties (`bplist00`) or
+  by `\n`) or all hex, whatever escapes its signs are written with, as short as it can be, and holds a text, a list of properties (`bplist00`) or
   more than 64 bytes: shorter other bytes are a hash, a key or an id. Its line stays one line, and behind it
   stands `[unpacked: WORDS]`: a letter, a page or JSON in it read as such, four deep; of a list its strings;
   of other bytes their runs of text, without the bytes before them that tell their length. Where less than a
@@ -317,6 +319,8 @@ what `format.md` says already is not said again.
   sound adds nothing, and what has three small letters in five signs, but no text in it, is a path or a name.
   Of a packing that was read, and of a picture, the view, a search and `cat --text` show 40 signs if it has more
   than 64 bytes, then `[...]`: a search finds what it holds, and only `check` compares its own signs to the end.
+- **JSON** is what a name says that ends in `.json`, `.jsonl`, `.ndjson` or `.har`, and what begins with `{"`,
+  `[{`, `["` or `[[`; else a text whose first lines are each a whole list or string, but for a `.csv`.
 
 ## 8. Known, and left so
 - A stored "nothing found" has the words that were searched for. The next search finds that finding, and its
