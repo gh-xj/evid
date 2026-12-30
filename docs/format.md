@@ -1,7 +1,5 @@
 # evid on disk: all lies in plain files, and this page is enough to make a second reader or writer
-
-## A store
-is a folder named `.evid`. Nothing else marks one, and nothing lists them.
+A store is a folder named `.evid`. Nothing else marks one, and nothing lists them.
 
     .evid/
       T-12/                                      a place: what things belong to; it may hold folders
@@ -12,7 +10,6 @@ is a folder named `.evid`. Nothing else marks one, and nothing lists them.
       .notes/notes.ana@laptop-3f2a.jsonl         the same lines once more, of all places together
       .text-1/T-12/fee-table.6aaa0d79836759d5.html.txt    a view: the words of that page
       .gitignore (`*`)  .ignore (`!*`, `.git`, `/.notes/`, `.~evid-*`, one a line)   for git, for rg
-
 - **For good:** originals, written once, and notes, which only grow. The owner may move or delete.
 - **Made again at any time:** views, all that evid works out itself, in folders that begin with a
   dot and end in a number (the highest counts), gone when their original is; and what keeps git out.
@@ -26,8 +23,7 @@ is a file in a place, named `[stem.]digits[.ext]`. evid gives it mode 0400 (all 
   middle to 60 characters (180 bytes). In it, and in the name of a folder, letters with their marks
   and digits of any script stay (as NFC), and `. _ + @ -`; others are `_`, a dot in front too.
 - The same bytes under another name or in another place lie there again: each cited path exists.
-- What is not simply the thing itself says so in its name: evid adds `-EXIT1` or `-SIGNAL9` (so a
-  command ended), `-STDERR`, `-CUT` (a piece); you write `fee-RETOLD.txt`, `page-CUT.html`.
+- What is not the thing itself says so: `-EXIT1`, `-SIGNAL9`, `-STDERR`, `-CUT` (piece), `-RETOLD`.
 - Written where it will lie, as `.~evid-…`, it gets its name in one step, never over other bytes,
   and is flushed to the disk with its note before its citation is printed. While evid stores, it has
   a lock on `.evid` itself; without one a `.~evid-…` was cut short: a piece; `evid add` takes it.
@@ -68,8 +64,11 @@ is the path of an original in a text. Behind it may follow a line of it, and the
   `.evid` with the digits is meant, where the text really lies or above, never `~/.evid`.
 - Words stand in `"…"`, `“…”`, `「…」` or, in JSON, `\"…\"` (`\"` in them is a mark, as pairs of
   others are), also over line ends, less a `>`, `//`, `#` or `*` before all lines. Before them only
-  blanks, one line end, a backtick, `*_)]>）】》`. They hold if a reader sees them whole (no `0` in
-  `10`) in it or its named lines; `''` may be `'`; blanks in a row are one, by a Chinese sign none.
+  blanks, one line end, a backtick, `*_)]>）】》`. More in the same marks may follow: touching (`”“`,
+  `」「`), behind blanks, or behind one of `,;/…、，；` and one line end at most. Marks right before
+  such a path open no words. All count if each closes before an empty line. A reader has to see
+  each whole (no `0` in `10`; blanks are one, by Chinese none; `''` may be `'`) in the named lines;
+  if none are named, anywhere, or (in doubt; no lone ASCII word) in one HTML script or tag value.
 - The digits decide, the path only leads: where nothing lies, or other bytes, any original of that
   store is meant that has them, or where one with a note was *moved*. Sixteen zeros are an example.
 
@@ -94,7 +93,6 @@ is the path of an original in a text. Behind it may follow a line of it, and the
     rg WORD .evid                          originals, notes and views; rg needs the path
     find .evid -name '*6aaa0d79836759d5*'  what a citation means, wherever it lies now
     shasum -a 256 FILE                     begins with the digits in its name (Linux: sha256sum)
-
 `.git/` in each folder right below `.evid` has `HEAD` (`ref: refs/heads/none`), `config` (`[core]`,
 `repositoryformatversion = 1`; `[extensions]`, `evid-keeps-originals-here = true`), `objects/keep`,
 `refs/keep`: git takes nothing in, even by force. `clean -ffdx` and `worktree remove` delete all.

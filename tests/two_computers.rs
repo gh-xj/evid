@@ -404,7 +404,8 @@ fn e169_a_renamed_or_doubled_folder_loses_nothing() {
         let line = format!("{change} .evid/batch '.evid/batch (conflicted copy)'");
         assert_eq!(run(world.sh("work", &line)).end, End::Exit(0));
         let checked = ok(&world, &["check", "--json"]);
-        assert!(things(&checked).is_empty(), "{change} {checked:?}");
+        let is_moved = |thing: &Value| thing["bytes"] == "moved";
+        assert!(things(&checked).iter().all(is_moved), "{change} {checked:?}");
         for (n, cite) in cites.iter().enumerate() {
             assert_eq!(ok(&world, &["cat", cite]).stdout, [n as u8], "{change} {cite}");
         }

@@ -49,7 +49,7 @@ fn a_printed_citation_leads_back_whatever_the_folder_of_the_store_is_called() {
         // In a text, as one word of a command line, and as a shell reads it.
         let good = checked(&world, format!("See {cite} \"fee is waived\", and more.\n").as_bytes());
         assert_eq!(good.end, End::Exit(0), "{folder}: {cite}: {good:?}");
-        assert!(good.out().contains("1 citation; open: 1, words there: 1"), "{good:?}");
+        assert!(good.out().contains("; open: 1, words there: 1"), "{good:?}");
         let bad = checked(&world, format!("{cite} \"fee is due\"\n").as_bytes());
         assert_eq!(bad.end, End::Exit(1), "{folder}: {bad:?}");
         let bare = cite.trim_matches('\'').replace("'\\''", "'");

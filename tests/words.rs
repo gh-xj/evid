@@ -501,7 +501,7 @@ fn what_touches_on_a_page_is_read_apart_if_it_looks_so() {
         ("m2", "there"),
         ("the 1st", "there"),
         ("Word", "there"),
-        ("unseen words", "absent"),
+        ("unseen", "absent"),
         ("shown words", "there"),
     ] {
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
