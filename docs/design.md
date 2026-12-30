@@ -82,10 +82,11 @@ what `format.md` says already is not said again.
   A place, or a path, of which a line tells is known, though nothing lies there any more.
 - What somebody moved or renamed by hand is one thing: it is listed, counted, searched and read where it lies
   now, and the old path leads to it. An old version that was put aside stays an old one; the name in a place
-  that was renamed leads to what came to the new one since. One that lost its digits is known by its bytes
-  alone: it stays in the list of its old place, which names the file where it lies now. A damaged line of the
-  notes that has no whole twin could change any answer on what is newest: `ls`, `cat`, and `check --every` name
-  it as missed.
+  that was renamed leads to what came to the new one since. A folder that was renamed or copied has its notes in
+  it: what lies there keeps them, also when the same file comes to the old place or the new one again. One that
+  lost its digits is known by its bytes alone: it stays in the list of its old place, which names the file where
+  it lies now. A damaged line of the notes that has no whole twin could change any answer on what is newest:
+  `ls`, `cat`, and `check --every` name it as missed.
 - `add` cites by `.evid/...` what went to the nearest store, however that was named, by `~/.evid/...` what went
   home, and by the whole path all else.
 
@@ -168,8 +169,9 @@ what `format.md` says already is not said again.
   that have all the words, at least one of them in the line itself, the others there or in the name of the thing
   or its notes; and a thing that has them all in its name and notes alone. Words in quotes are one phrase;
   capitals, width and accents do not matter; a word or a number does not match inside a longer one, but Chinese
-  needs no blanks. A comma parts two numbers in a table (`.csv`), in a list of JSON, and where the digits
-  between more than one are not grouped as those of a number are. Of several versions it takes the newest; `--in
+  needs no blanks. A comma parts two numbers in a table (`.csv`, if its rows agree on their commas more than on
+  `;` or tabs) and in a list of JSON, but not between quotation marks; and where the digits between more than
+  one are not grouped as those of a number are. Of several versions it takes the newest; `--in
   T-12/fee-table.html` looks into every version of that name, each with its time. For each line: the citation
   with its `#`, the line (at most 2,000 characters round the words; what was cut is marked, and `cat` of the
   citation gives all), when, from whom. A letter in a mailbox is a line here, and its `#` names the lines from

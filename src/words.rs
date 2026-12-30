@@ -352,7 +352,7 @@ fn unmarked(text: &str) -> (String, Vec<usize>) {
 }
 
 fn quote_in(text: &str, words: &str) -> Quote {
-    let ((text, borders), words) = (unmarked(&tight(text)), tight(words));
+    let ((text, borders), words) = (unmarked(&tight(&visible(text))), tight(&visible(words)));
     let there: Vec<String> =
         wholes(&text, &borders, &words).map(|at| sentence(&text, at)).collect();
     if !there.is_empty() {
@@ -384,6 +384,14 @@ fn joined(text: &str, has_blank: impl Fn(&str, &str) -> bool) -> String {
         out.push_str(word);
     }
     out
+}
+
+/// Without the signs that nobody sees: where a long word may be parted, and which way it runs.
+fn visible(text: &str) -> String {
+    let is_seen = |c: &char| {
+        !matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}' | '\u{feff}')
+    };
+    if text.is_ascii() { text.to_owned() } else { text.chars().filter(is_seen).collect() }
 }
 
 /// The sentence that stands at a place of a text without line ends. No more is looked at than

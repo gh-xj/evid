@@ -7,10 +7,7 @@ use std::path::Path;
 use crate::bytes::{self, NotRead, open_plain, open_proving};
 use crate::name::Original;
 use crate::store::{Store, TEXT, put_all};
-use crate::text::{self, JOINT, NoWords, Text, Units};
-
-/// So much of an original is looked at to see what it is.
-const HEAD: u64 = 8 << 10;
+use crate::text::{self, HEAD, NoWords, Text, Units};
 
 /// The words of an original, to be read from the beginning. Those of messages may still have
 /// their escapes, as the original has them. If the bytes are not what they were, the read
@@ -32,7 +29,7 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
         plain.map_err(|why| NoWords::Unread(why.to_string()))
     };
     let mut head = Vec::new();
-    plain()?.take(HEAD).read_to_end(&mut head).map_err(unread)?;
+    plain()?.take(HEAD as u64).read_to_end(&mut head).map_err(unread)?;
     let (units, is_plain) = text::units(&at.file.ext, &head)?;
     let view = store.root.join(TEXT).join(format!("{at}.txt"));
     let kept = open_plain(&view).ok();
@@ -40,14 +37,13 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     let is_ready = is_plain || kept.is_some() || is_message && !has_escapes(path);
     let (mut words, mut doubt) = (None, "");
     if !is_ready {
-        let mut text = fresh(path, at, None)?;
-        text.words = text.words.replace(JOINT, " ");
+        let text = fresh(path, at, None)?;
         doubt = text.doubt;
         if text.is_made {
             let made = bytes::make_folder(&store.root, view.parent().unwrap_or(&store.root));
-            drop(made.and_then(|_| put_all(&store.root, vec![(view, &text.words)])));
+            drop(made.and_then(|_| put_all(&store.root, vec![(view, &text.plain())])));
         }
-        words = Some(text.words);
+        words = Some(text.plain());
     }
     let text: Box<dyn Read> = match (words, kept) {
         (Some(words), _) if !is_message => Box::new(Cursor::new(words)),
@@ -59,7 +55,7 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
 
 /// Whether there is a backslash in a file, or a sign that is no text at all.
 fn has_escapes(path: &Path) -> bool {
-    let (mut found, mut part) = (false, vec![0; HEAD as usize * 32]);
+    let (mut found, mut part) = (false, vec![0; HEAD * 32]);
     let Ok(mut file) = open_plain(path) else { return true };
     while let Ok(read) = file.read(&mut part)
         && read > 0

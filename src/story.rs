@@ -109,6 +109,18 @@ impl<'s> Thing<'s> {
     pub fn is_here(&self) -> bool {
         matches!(self.lies, Lies::Here | Lies::Moved(_))
     }
+
+    /// Whether the last line on another thing tells of this one too.
+    fn knows(&self, other: &Thing) -> bool {
+        let wrong = self.wrong.iter().map(|(line, _)| *line);
+        let mut lines = self.looks.iter().map(|look| look.line).chain(wrong);
+        other.last().is_some_and(|last| lines.any(|line| line.id == last.id))
+    }
+
+    /// Whether it was moved by hand and is that other thing now, which has its lines.
+    fn became(&self, other: &Thing) -> bool {
+        self.lies == Lies::Moved(other.at.to_string()) && other.knows(self)
+    }
 }
 
 /// The things of one name in a place, by their numbers, each with what puts them in order.
@@ -161,12 +173,13 @@ impl<'s> Story<'s> {
                 }
             }
         }
+        parts.values_mut().for_each(Part::settle);
         for file in &shelf.files {
             parts.entry(file.clone()).or_default();
         }
+        bring_along(shelf, &mut parts);
         let mut things: Vec<Thing> = Vec::new();
-        for (at, mut part) in parts {
-            part.settle();
+        for (at, part) in parts {
             let Part { looks, wrong, is_news } = part;
             things.push(Thing { at, looks, wrong, is_news, lies: Lies::Here, on_disk: 0 });
         }
@@ -195,14 +208,14 @@ impl<'s> Story<'s> {
         story
     }
 
-    /// Says of each original that is not at its path where it is, as far as names tell; one of
-    /// which no line speaks comes first.
+    /// Says of each original that is not at its path where it is, as far as names tell: first in
+    /// a folder that brought its notes along, then where no line speaks of what lies there.
     fn find_the_gone(&mut self) {
         let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
         let gone = self.things.iter().enumerate().filter(|(_, thing)| !is_there(thing));
         let lies = gone.map(|(number, gone)| {
             let same = self.with_digits(&gone.at.file.digits).filter(|other| is_there(other));
-            let to = same.min_by_key(|other| (other.last().is_some(), &other.at));
+            let to = same.min_by_key(|to| (!to.knows(gone), to.last().is_some(), &to.at));
             let to = to.map(|to| to.at.to_string()).or_else(|| self.renamed(gone));
             (number, to.map_or_else(|| self.nowhere(gone), Lies::Moved))
         });
@@ -363,34 +376,28 @@ impl<'s> Story<'s> {
         if thing.size() == 0 { Vec::new() } else { same.filter(gone).collect() }
     }
 
-    /// Whether it was moved to its path by hand: no line of its own speaks of that.
-    fn is_bare(&self, thing: &Thing) -> bool {
-        let own = thing.at.to_string();
-        thing.lies == Lies::Here && thing.last().is_none_or(|line| line.get("file") != own)
-    }
-
     /// The newest version of a name, if that is another thing than this one. What was moved by
     /// hand has versions where it lay before, and where it lies now.
     pub fn newer(&self, thing: &Thing, name: &str) -> Option<&Thing<'s>> {
-        let is_bare = self.is_bare(thing);
         let is_self = |one: &&Thing| {
-            let is_it = |lies: &Lies, at: &Original| *lies == Lies::Moved(at.to_string());
-            let was_it = is_bare && matches!(one.lies, Lies::Moved(_));
-            one.at == thing.at || was_it || is_it(&thing.lies, &one.at) && self.is_bare(one)
+            let lies_there = thing.lies == Lies::Moved(one.at.to_string());
+            one.at == thing.at || lies_there || one.became(thing)
         };
         let selves = self.with_digits(&thing.at.file.digits).filter(is_self);
-        let newest = selves.filter_map(|one| self.versions(&one.at.place, name).pop());
-        let newest = newest.max_by_key(|newest| newest.order());
+        // By the hand-overs that gave it this name: it may have come under others since.
+        let last = |one: &Thing| self.versions.get(&(one.at.place.clone(), name))?.last().copied();
+        let newest = self.things.get(selves.filter_map(last).max()?.1);
         newest.filter(|newest| newest.at.file.digits != thing.at.file.digits)
     }
 
-    /// What is meant by a name in a place: its newest version, or else its last try. Where all
-    /// its versions were moved by hand, as with their place, what came to the new one counts.
+    /// What is meant by a name in a place: its newest version, or else its last try. Where none
+    /// of them lies any more, and the last was moved by hand, what came there since counts.
     pub fn newest(&self, place: &Place, name: &str) -> Option<&Thing<'s>> {
         let versions = self.versions(place, name);
         let Some(last) = versions.last().copied() else { return self.tries(place, name).pop() };
-        let is_moved = versions.iter().all(|thing| matches!(thing.lies, Lies::Moved(_)));
-        self.newer(last, name).filter(|_| is_moved).or(Some(last))
+        let is_moved = matches!(last.lies, Lies::Moved(_));
+        let is_left = is_moved && versions.iter().all(|thing| thing.lies != Lies::Here);
+        self.newer(last, name).filter(|_| is_left).or(Some(last))
     }
 
     /// The name by which a thing is spoken of: the one by which somebody asks, if it has that;
@@ -412,12 +419,14 @@ impl<'s> Story<'s> {
     }
 
     /// Some things, none of them twice: what somebody moved by hand counts where it lies now,
-    /// if that is one of them. The original at its new path has no line of its own.
+    /// if that is one of them.
     pub fn once<'t>(&self, some: Vec<&'t Thing<'s>>) -> Vec<&'t Thing<'s>> {
-        let bare = some.iter().filter(|thing| self.is_bare(thing));
-        let bare: BTreeSet<String> = bare.map(|thing| thing.at.to_string()).collect();
-        let is_twice = |thing: &Thing| matches!(&thing.lies, Lies::Moved(to) if bare.contains(to));
-        some.into_iter().filter(|thing| !is_twice(thing)).collect()
+        let there: BTreeSet<&Original> = some.iter().map(|thing| &thing.at).collect();
+        let is_twice = |thing: &Thing| {
+            let mut same = self.with_digits(&thing.at.file.digits);
+            same.any(|one| there.contains(&one.at) && thing.became(one))
+        };
+        some.iter().copied().filter(|thing| !is_twice(thing)).collect()
     }
 
     /// Whether a line is called a mistake by its id.
@@ -441,6 +450,30 @@ impl<'s> Story<'s> {
 
     pub fn path(&self, thing: &Thing) -> PathBuf {
         self.shelf.store.root.join(self.lies_at(thing))
+    }
+}
+
+/// A folder that was renamed or copied has its notes in it: what they say of the things below
+/// the old one is said of those below the new one too.
+fn bring_along<'s>(shelf: &'s Shelf, parts: &mut BTreeMap<Original, Part<'s>>) {
+    let mut along: BTreeMap<Original, Part> = BTreeMap::new();
+    for part in parts.values() {
+        for look in &part.looks {
+            for at in shelf.also(look.line) {
+                along.entry(at).or_default().looks.push(*look);
+            }
+        }
+        for (line, wrong) in &part.wrong {
+            for at in shelf.also(line) {
+                along.entry(at).or_default().wrong.push((line, wrong));
+            }
+        }
+    }
+    for (at, more) in along {
+        let part = parts.entry(at).or_default();
+        part.looks.extend(more.looks);
+        part.wrong.extend(more.wrong);
+        part.sort();
     }
 }
 

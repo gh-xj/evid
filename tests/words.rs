@@ -527,3 +527,58 @@ fn words_behind_wide_brackets_in_yaml_and_in_escaped_letters_are_seen() {
         assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
     }
 }
+
+#[test]
+fn a_quoted_cell_may_go_over_lines_and_a_title_may_stand_before_the_table() {
+    let world = world();
+    let bank = "date,memo,amount,count\n2026-01-02,\"Pay to\nAcme 1,200 \"\"ref\"\"\",95,1300\n";
+    let bank = stored(&world, "bank.csv", bank);
+    let titled = "Statement of May 5, 2026\n\nSymbol,Qty,Price\nAAPL,95,1300\nIBM,7,1400\n";
+    let titled = stored(&world, "titled.csv", titled);
+    let comma = "Konto 12, Mai\nTag;Betrag;Saldo\n1.5.;1.234,56;95,13\n2.5.;7,00;88,13\n";
+    let comma = stored(&world, "comma.csv", comma);
+    let pipe = "size,name,price,count\n12\" pipe,95,1300\n";
+    let pipe = stored(&world, "pipe.csv", pipe);
+    let text = format!(
+        "{bank} \"1,200\"\n{bank} \"95\"\n{bank} \"1300\"\n{bank} \"200\"\n\
+         {titled} \"1300\"\n{titled} \"7\"\n{titled} \"300\"\n\
+         {comma} \"1.234,56\"\n{comma} \"56\"\n{comma} \"13\"\n{pipe} \"1300\"\n"
+    );
+    let there = ["there", "there", "there", "absent"];
+    let titled = ["there", "there", "absent"];
+    let rest = ["there", "absent", "absent", "there"];
+    assert_eq!(judged(&world, &text), [&there[..], &titled, &rest].concat());
+}
+
+#[test]
+fn a_mark_within_a_string_of_json_does_not_end_it() {
+    let world = world();
+    let words =
+        r#"{"item":"12\" pipe","ids":[5,1300],"note":"total 1,200","in":"C:\\","n":[7,95]}"#;
+    let item = stored(&world, "item.json", &format!("{words}\n{{\"cut\":\"1,2\n[1,900]\n"));
+    let text = format!(
+        "{item} \"1,200\"\n{item} \"1300\"\n{item} \"95\"\n{item} \"12\\\" pipe\"\n\
+         {item} \"900\"\n{item} \"200\"\n{item} \"5,1300\"\n"
+    );
+    let all = ["there", "there", "there", "there", "there", "absent", "there"];
+    assert_eq!(judged(&world, &text), all);
+    let shown = evid(&world, &format!("cat {item} --text"));
+    assert!(shown.out().contains("\"ids\":[5,1300]"), "{shown:?}");
+    let found = evid(&world, "search 1300");
+    assert!(found.out().contains("[5,1300]"), "{found:?}");
+}
+
+#[test]
+fn a_tag_is_known_by_its_whole_name_and_a_template_may_hold_another() {
+    let world = world();
+    let page = "<html><style-guide><p>Total due $45</p></style-guide>\
+        <style>.a { color: red }</style-guide> hidden one</style>\
+        <template>hidden two<template>hidden three</template>hidden four</template>\
+        <p>Daten&shy;schutz gilt. Zahl&#8203;ung am Montag.</p></html>";
+    let page = stored(&world, "page.html", page);
+    let text = format!(
+        "{page} \"Total due $45\"\n{page} \"hidden\"\n{page} \"Datenschutz gilt\"\n\
+         {page} \"Zahlung am Montag\"\n{page} \"ung\"\n"
+    );
+    assert_eq!(judged(&world, &text), ["there", "absent", "there", "there", "absent"]);
+}

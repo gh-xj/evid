@@ -12,7 +12,7 @@ use crate::print::is_screen;
 use crate::story::{Story, Thing};
 use crate::surface::{JSON, TEXT};
 use crate::tell::{facts, opened, row, size};
-use crate::text::{JOINT, NoWords, some_lines, units};
+use crate::text::{NoWords, some_lines, units};
 use crate::what::{self, Meant, shell_path};
 use crate::{Exit, cite, view};
 
@@ -85,7 +85,7 @@ fn give<'s>(
         let text = view::fresh(&path, &thing.at, lines);
         let doubt = text.as_ref().map_or("", |text| text.doubt);
         answer.aside.extend((!doubt.is_empty()).then(|| doubt.to_owned()));
-        some = Some(text.map(|text| text.words.replace(JOINT, " ").into_bytes()));
+        some = Some(text.map(|text| text.plain().into_bytes()));
     } else if let Some(lines) = lines {
         let mut all = Vec::new();
         let read = checked.read_to_end(&mut all).map_err(|why| NoWords::Unread(why.to_string()));

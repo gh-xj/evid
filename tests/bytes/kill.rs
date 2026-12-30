@@ -219,9 +219,13 @@ pub fn kill_writers_of_lines(folder: &Path, kills: u64) {
                     let mut writer = writer::start(Task::Append, &folder, kill, None);
                     assert_eq!(writer.next_word(), "go", "writer {kill}");
                     thread::sleep(LINES_FOR.mul_f64((kill as f64 + 0.5) / kills as f64));
+                    // A slow disk may leave none of them the time for a line: the last one has it.
+                    let is_last = kill + AT_A_TIME >= kills;
+                    let first = if is_last { writer.next_word() } else { "did".to_owned() };
                     let words = writer.kill();
-                    assert!(words.lines().all(|word| word == "did"), "writer {kill}: {words}");
-                    said.push((kill, words.lines().count() as u64));
+                    let is_did = |word: &str| word == "did";
+                    assert!(is_did(&first) && words.lines().all(is_did), "writer {kill}: {words}");
+                    said.push((kill, words.lines().count() as u64 + u64::from(is_last)));
                 }
                 let last = line(kills + worker, 0, writer::LONG_LINE);
                 append_all(&folder, &[(notes.clone(), last.clone())]).unwrap();

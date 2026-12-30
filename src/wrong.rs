@@ -136,9 +136,14 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
         return Err(if is_known { known(&value) } else { Answer::only(Exit::No, none) });
     }
     let now = Moment::now();
+    // At the path in the lines of what was moved by hand another one may lie by now.
+    let is_others = |file: &str| {
+        let is_its = |thing: &&Thing| thing.at.to_string() == file;
+        !things.iter().any(is_its) && shelf.store.root.join(file).exists()
+    };
     let named = looks.into_iter().map(|line| match line.get("file") {
         // No word of now reaches a line that is ahead of it, but for one that names it.
-        _ if line.at > now || !is_all => ("line", line.id.clone()),
+        file if line.at > now || !is_all || is_others(file) => ("line", line.id.clone()),
         file if value.ends_with('/') && file.starts_with(&value) => ("file", value.clone()),
         // What was moved by hand has the path in its lines under which it came.
         file => ("file", file.to_owned()),

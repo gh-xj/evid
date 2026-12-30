@@ -92,7 +92,7 @@ impl Page {
     /// Takes one tag, from behind its `<`, and gives what follows it.
     fn tag<'h>(&mut self, tag: &'h str) -> &'h str {
         let (name, is_end) = tag.strip_prefix('/').map_or((tag, false), |name| (name, true));
-        let end = name.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(name.len());
+        let end = name.find(|c| !is_name(c)).unwrap_or(name.len());
         let name = format!(" {} ", name.get(..end).unwrap_or_default().to_ascii_lowercase());
         let (inside, rest) = tag.split_at(tag_end(tag));
         let gap = match () {
@@ -195,13 +195,28 @@ fn tag_end(tag: &str) -> usize {
     end.or(tag.find('>')).unwrap_or(tag.len())
 }
 
+/// What can stand in the name of a tag. `<style-guide>` is another one than `<style>`.
+fn is_name(sign: char) -> bool {
+    !sign.is_whitespace() && sign != '/' && sign != '>'
+}
+
+/// What follows a tag that nobody sees, from its end on. Only a template may hold another.
 fn after_silent<'h>(text: &'h str, name: &str) -> &'h str {
-    let mut ends = text.match_indices("</").map(|(at, _)| at);
-    let is_end = |at: &usize| {
-        let word = text.get(at + 2..at + 2 + name.len());
+    let is_it = |at: usize| {
+        let (word, behind) = (text.get(at..at + name.len()), text.get(at + name.len()..));
         word.is_some_and(|word| word.eq_ignore_ascii_case(name))
+            && !behind.is_some_and(|behind| behind.starts_with(is_name))
     };
-    ends.find(is_end).and_then(|at| text.get(at..)).unwrap_or_default()
+    let mut open = 1;
+    let end = memchr::memchr_iter(b'<', text.as_bytes()).find(|at| {
+        if text.as_bytes().get(at + 1) == Some(&b'/') {
+            open -= usize::from(is_it(at + 2));
+        } else if name == "template" {
+            open += usize::from(is_it(at + 1));
+        }
+        open == 0
+    });
+    end.and_then(|at| text.get(at..)).unwrap_or_default()
 }
 
 /// What an attribute of a tag says.

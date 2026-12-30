@@ -5,6 +5,7 @@ mod html;
 pub mod json;
 mod mail;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -19,6 +20,8 @@ pub const UNREAD: &str = ", not read]";
 pub const JOINT: char = '\u{1f}';
 /// Stands on both sides of a comma that parts two cells, and not the digits of a number.
 pub const CELL: char = '\u{1e}';
+/// So much of an original is looked at to see what it is.
+pub const HEAD: usize = 8 << 10;
 
 /// How the words are divided, and whether a citation can name one part of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,17 +50,19 @@ pub struct Text {
 }
 
 impl Text {
-    /// Its words, with `CELL` where cells of numbers touch.
+    /// Its words as they are compared: with `CELL` where cells of numbers touch, and without the
+    /// lines that evid itself put between them.
     pub fn marked(&self) -> String {
-        if self.units.has_cells() { cells(&self.words) } else { self.words.clone() }
+        match self.units {
+            Units::Cells => cells(&self.words),
+            Units::Letters | Units::Paragraphs => without_own(&self.words),
+            Units::Lines | Units::Messages => self.words.clone(),
+        }
     }
-}
 
-impl Units {
-    /// Whether a comma between two digits may part two cells: so it is in a table, and in the
-    /// lists of JSON. There one within a number stands between quotation marks.
-    pub fn has_cells(self) -> bool {
-        matches!(self, Units::Cells | Units::Messages)
+    /// Its words for somebody who reads them.
+    pub fn plain(&self) -> String {
+        self.words.replace(JOINT, " ").replace(CELL, "")
     }
 }
 
@@ -154,36 +159,83 @@ fn rows(laid_out: &str) -> String {
     if rows.is_empty() { String::new() } else { format!("\n{ROWS}\n{}\n", rows.join("\n")) }
 }
 
-/// Lines, or those of a table: by its name, and if its first line has more commas than other
-/// signs that part cells.
+/// Lines, or those of a table: by its name, and if more of its first rows have as many commas
+/// as each other than have as many of another sign that parts cells. A title may stand before.
 fn plain(ext: &str, bytes: &[u8]) -> Units {
-    let line = bytes.split(|byte| *byte == b'\n').next().unwrap_or_default();
-    let count = |sign: u8| line.iter().filter(|byte| **byte == sign).count();
-    let is_table = ext.eq_ignore_ascii_case("csv") && count(b',') > count(b';').max(count(b'\t'));
+    let mut quoted = Quoted::default();
+    let head = bytes.get(..HEAD).unwrap_or(bytes);
+    let open = head.iter().enumerate().filter(|(at, _)| !quoted.goes_on(head, *at));
+    let open: Vec<u8> = open.map(|(_, byte)| *byte).collect();
+    let alike = |sign: u8| {
+        let mut rows: BTreeMap<usize, usize> = BTreeMap::new();
+        for row in open.split(|byte| *byte == b'\n') {
+            *rows.entry(memchr::memchr_iter(sign, row).count()).or_default() += 1;
+        }
+        rows.into_iter().filter(|(signs, _)| *signs > 0).map(|(_, rows)| rows).max()
+    };
+    let is_table = ext.eq_ignore_ascii_case("csv") && alike(b',') > alike(b';').max(alike(b'\t'));
     if is_table { Units::Cells } else { Units::Lines }
 }
 
-/// Marks each comma that stands between two digits and parts two cells: it does so where it is
-/// not within quotation marks, of which each line begins anew.
-pub fn cells(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let (mut from, mut is_within) = (0, false);
-    let bytes = text.as_bytes();
-    let is_digit =
-        |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(u8::is_ascii_digit);
-    for at in memchr::memchr3_iter(b',', b'"', b'\n', bytes) {
-        match bytes.get(at) {
-            Some(b'"') => is_within = !is_within,
-            Some(b'\n') => is_within = false,
-            _ if is_within || !is_digit(at.checked_sub(1)) || !is_digit(Some(at + 1)) => {}
-            _ => {
-                out.push_str(text.get(from..at).unwrap_or_default());
-                out.extend([CELL, ',', CELL]);
-                from = at + 1;
-            }
+/// Whether one is within the quotation marks of a cell. They begin where it does, there may be
+/// line ends in them, and two of them there are one that is meant.
+#[derive(Default)]
+struct Quoted {
+    is_within: bool,
+    /// The second one of two.
+    passed: Option<usize>,
+}
+
+impl Quoted {
+    /// Whether what stands at a place of a table is within them. All places have to be asked in
+    /// their order, or at least those where one stands.
+    fn goes_on(&mut self, table: &[u8], at: usize) -> bool {
+        if table.get(at) == Some(&b'"') && self.passed != Some(at) {
+            let before = table.get(..at).unwrap_or_default().iter().rev();
+            let before = before.copied().find(|sign| *sign != b' ');
+            let begins = before.is_none_or(|sign| b",;\t\n".contains(&sign));
+            let is_double = self.is_within && table.get(at + 1) == Some(&b'"');
+            self.passed = is_double.then_some(at + 1);
+            self.is_within = is_double || !self.is_within && begins;
+        }
+        self.is_within
+    }
+}
+
+/// Marks each comma of a table that stands between two digits and parts two cells: it does so
+/// where it is not within quotation marks.
+pub fn cells(table: &str) -> String {
+    let (mut out, mut from) = (String::with_capacity(table.len()), 0);
+    let (bytes, mut quoted) = (table.as_bytes(), Quoted::default());
+    for at in memchr::memchr2_iter(b',', b'"', bytes) {
+        if !quoted.goes_on(bytes, at) && parts_digits(bytes, at) {
+            out.push_str(table.get(from..at).unwrap_or_default());
+            out.extend([CELL, ',', CELL]);
+            from = at + 1;
         }
     }
-    out + text.get(from..).unwrap_or_default()
+    out + table.get(from..).unwrap_or_default()
+}
+
+/// Whether a comma stands there, between two digits.
+fn parts_digits(bytes: &[u8], at: usize) -> bool {
+    let near = at.checked_sub(1).and_then(|before| bytes.get(before..at + 2));
+    matches!(near, Some([before, b',', behind]) if before.is_ascii_digit() && behind.is_ascii_digit())
+}
+
+/// The same text with blanks where evid says what stands between its parts: which lines of the
+/// original a letter is, and that the rows of a page come once more.
+pub fn without_own(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim_end();
+        if bare == ROWS || bare.starts_with(LETTER) && bare.ends_with(']') {
+            out.extend(line.chars().map(|sign| if sign == '\n' { sign } else { ' ' }));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// What a reader sees of a page, or of some of its lines: what stands before these may hide

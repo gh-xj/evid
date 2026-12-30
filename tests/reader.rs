@@ -98,8 +98,20 @@ struct Writer<'w> {
 }
 
 impl Writer<'_> {
-    /// Notes by chance, then files, then a text that cites what is there and what is not.
+    /// Things come, somebody renames or copies a folder, and more things come.
     fn write(&mut self) {
+        self.write_some();
+        if self.chance.is_one_in(3) {
+            let how = *self.chance.one(&["mv", "mv", "cp -R"]);
+            let moved = *self.chance.one(&["a .evid/d", "c .evid/d", "c .evid/a/c", "d .evid/e"]);
+            // Whether there is such a folder is left to chance too.
+            run(self.world.sh("work", &format!("{how} .evid/{moved}")));
+            self.write_some();
+        }
+    }
+
+    /// Notes by chance, then files, then a text that cites what is there and what is not.
+    fn write_some(&mut self) {
         for _ in 0..3 + self.chance.below(12) {
             let ages = [0, 60, 60, DAY / 2, 2 * DAY, 2 * DAY + 60, 5 * DAY, 40 * DAY];
             let at = self.now - self.chance.one(&ages) - self.chance.below(3);
@@ -113,7 +125,7 @@ impl Writer<'_> {
             self.note(&place, &text);
         }
         for who in ["ben@tower-0bad", &format!("ana@lap-{}", self.own)] {
-            for folder in ["a", "c", ".notes"] {
+            for folder in ["a", "c", "d", ".notes"] {
                 self.befall(&format!("work/.evid/{folder}/notes.{who}"));
             }
         }
@@ -155,7 +167,7 @@ impl Writer<'_> {
     }
 
     fn came(&mut self, at: &str) -> (String, String, Keys) {
-        let place = *self.chance.one(&["a", "a/b", "c"]);
+        let place = *self.chance.one(&["a", "a/b", "c", "d"]);
         let name = *self.chance.one(&["x.txt", "y.html", ""]);
         let contents = [
             "one\n",
@@ -210,13 +222,14 @@ impl Writer<'_> {
     }
 
     fn originals_and_a_text(&mut self) {
-        let mut cites = String::new();
-        for (file, content) in self.files.clone() {
+        let before = fs::read_to_string(self.world.path("work/text.md"));
+        let mut cites = before.unwrap_or_default();
+        for (file, content) in std::mem::take(&mut self.files) {
             let (folder, name) = file.rsplit_once('/').unwrap();
             let digits = name.split('.').find(|part| part.len() == 16).unwrap();
             let (path, bytes) = match self.chance.below(12) {
                 0 | 1 => continue,
-                2 => (format!("{}/{name}", self.chance.one(&["a", "a/b", "c"])), content),
+                2 => (format!("{}/{name}", self.chance.one(&["a", "a/b", "c", "d"])), content),
                 3 => (format!("{folder}/renamed"), content),
                 4 => (file.clone(), "damaged"),
                 _ => (file.clone(), content),
@@ -325,17 +338,23 @@ impl Compared<'_> {
     fn versions(&mut self) {
         let all = self.reader["versions"].as_object().unwrap().clone();
         for (name, versions) in &all {
-            let led = self.reader["leads"].get(name).and_then(Value::as_str);
-            let versions = led.map_or(versions, |to| &all[to]);
-            let versions = versions.as_array().unwrap().iter().map(|path| self.digits(path));
-            let versions: Vec<String> = versions.collect();
+            let digits = |versions: &Value| -> Vec<String> {
+                versions.as_array().unwrap().iter().map(|path| self.digits(path)).collect()
+            };
             // What failed commands printed is listed too, and is no version.
             let number = |row: &Value| row.get("version").and_then(Value::as_u64);
             let mut rows = things(&self.evid(&["ls", &format!(".evid/{name}")]));
             rows.retain(|row| number(row).is_some());
             rows.sort_by_key(number);
             let rows: Vec<String> = rows.iter().map(|row| self.digits(&row["cite"])).collect();
-            self.same(&format!("versions of {name}"), versions, rows);
+            // All are gone, and the last one was moved: a newer one is meant where it lies now.
+            // The page does not say where that is, if its bytes lie in several places.
+            let led = self.reader["leads"].get(name).and_then(Value::as_array);
+            let led = led.into_iter().flatten().map(|to| digits(&all[to.as_str().unwrap()]));
+            let led: Vec<Vec<String>> = led.collect();
+            let own = if led.is_empty() { digits(versions) } else { led[0].clone() };
+            let meant = led.into_iter().find(|versions| *versions == rows);
+            self.same(&format!("versions of {name}"), meant.unwrap_or(own), rows);
         }
     }
 

@@ -281,3 +281,72 @@ fn an_old_version_that_was_put_aside_stays_an_old_one() {
     assert!(said.err().contains(&format!("the newest version is {new}")), "{said:?}");
     assert_eq!(sh(&world, "evid cat P/a.txt").out(), "fee is 20");
 }
+
+#[test]
+fn a_place_that_was_put_aside_keeps_its_notes_when_the_same_file_comes_again() {
+    let world = world();
+    keep(&world, "T", "r.csv", "old\n");
+    world.write("work/r.csv", b"year-end\n");
+    assert_eq!(sh(&world, "evid add r.csv --in T --from bank").end, End::Exit(0));
+    let aside = "mv .evid/T .evid/T-2025; evid add r.csv --in T";
+    assert_eq!(sh(&world, aside).end, End::Exit(0));
+
+    let old = sh(&world, "evid cat T-2025/r.csv");
+    assert_eq!(old.out(), "year-end\n", "{old:?}");
+    assert!(old.err().contains("version 2 of 2"), "{old:?}");
+    let bank = sh(&world, "evid search --from bank --in T-2025 --json");
+    assert_eq!(things(&bank).len(), 1, "{bank:?}");
+    let listed = sh(&world, "evid ls T-2025");
+    assert!(!listed.out().contains("no note"), "{listed:?}");
+
+    // A mistake that is called one there is none of the file that came to T since.
+    assert_eq!(sh(&world, "evid add T-2025/r.csv --wrong x").end, End::Exit(0));
+    assert_eq!(sh(&world, "evid cat T-2025/r.csv").out(), "old\n");
+    assert_eq!(sh(&world, "evid cat T/r.csv").out(), "year-end\n");
+}
+
+#[test]
+fn an_unchanged_file_that_comes_to_a_renamed_place_is_the_one_that_is_there() {
+    let world = world();
+    keep(&world, "T", "r.csv", "balance 1\n");
+    world.write("work/r.csv", b"balance 2\n");
+    let two = sh(&world, "evid add r.csv --in T --from bank").out().trim().to_owned();
+    let again = "mv .evid/T .evid/U; evid add r.csv --in U --when now";
+    assert_eq!(sh(&world, again).end, End::Exit(0));
+
+    let found = sh(&world, "evid search balance --json");
+    assert_eq!(things(&found).len(), 1, "{found:?}");
+    let bank = sh(&world, "evid search --from bank --in U --json");
+    assert_eq!(things(&bank).len(), 1, "{bank:?}");
+
+    keep(&world, "U", "r.csv", "balance 3\n");
+    for name in ["T/r.csv", "U/r.csv", "r.csv"] {
+        assert_eq!(sh(&world, &format!("evid cat {name}")).out(), "balance 3\n", "{name}");
+    }
+    let old = sh(&world, &format!("evid check --text \"{two}\" --json"));
+    assert!(old.out().contains("newer"), "{old:?}");
+}
+
+#[test]
+fn the_name_in_a_renamed_place_leads_on_though_an_old_version_is_lost() {
+    let world = world();
+    let one = keep(&world, "T", "r.csv", "fee 1\n");
+    keep(&world, "T", "r.csv", "fee 2\n");
+    world.take_away(&format!("work/{one}"));
+    assert_eq!(sh(&world, "mv .evid/T .evid/U").end, End::Exit(0));
+    keep(&world, "U", "r.csv", "fee 3\n");
+    assert_eq!(sh(&world, "evid cat T/r.csv").out(), "fee 3\n");
+}
+
+#[test]
+fn a_copy_of_a_place_knows_what_the_place_knew() {
+    let world = world();
+    keep(&world, "T/deep", "r.csv", "fee 1\n");
+    keep(&world, "T/deep", "r.csv", "fee 2\n");
+    assert_eq!(sh(&world, "cp -R .evid/T .evid/U; mkdir .evid/V").end, End::Exit(0));
+    assert_eq!(sh(&world, "evid cat U/deep/r.csv").out(), "fee 2\n");
+    // The folder may also lie in another one now.
+    assert_eq!(sh(&world, "mv .evid/U .evid/V/U").end, End::Exit(0));
+    assert_eq!(sh(&world, "evid cat V/U/deep/r.csv").out(), "fee 2\n");
+    assert_eq!(sh(&world, "evid check").end, End::Exit(0));
+}

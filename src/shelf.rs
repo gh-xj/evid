@@ -37,6 +37,9 @@ pub struct Shelf {
     pub files: BTreeSet<Original>,
     /// All lines of all notes files, each once.
     pub lines: Vec<Noted>,
+    /// Folders in whose notes a line stands, by its id, though it speaks of another: they were
+    /// called like that one, or they are a copy of it.
+    along: BTreeMap<String, BTreeSet<String>>,
     /// Files that are not evid's, by their paths in the store.
     pub strays: Vec<String>,
     /// What a storing left that was cut short.
@@ -56,6 +59,7 @@ impl Shelf {
             places: BTreeSet::new(),
             files: BTreeSet::new(),
             lines: Vec::new(),
+            along: BTreeMap::new(),
             strays: Vec::new(),
             cut: Vec::new(),
             is_in_work: false,
@@ -189,6 +193,9 @@ impl Shelf {
                 below = below.min(noted.line.at);
             }
             let is_twin = path.parent().is_some_and(|folder| folder.ends_with(NOTES));
+            if !is_twin {
+                self.came_along(path, lines.iter().map(|(at, _)| *at));
+            }
             if let Some(has) = has.get_mut(usize::from(is_twin)).filter(|_| is_own) {
                 has.extend(lines);
             }
@@ -197,6 +204,27 @@ impl Shelf {
         let damaged = damaged.into_iter().map(|(id, at)| (at, whole.contains(id.as_str())));
         self.damaged = damaged.collect();
         self.lacking = self.lacking(&own, has);
+    }
+
+    /// Looks which of the lines of a notes file speak of another folder than the one it lies in.
+    fn came_along(&mut self, path: &Path, lines: impl Iterator<Item = usize>) {
+        let folder = path.parent().and_then(|folder| folder.strip_prefix(&self.store.root).ok());
+        let folder = folder.unwrap_or(Path::new("")).to_string_lossy().into_owned();
+        for line in lines.filter_map(|at| self.lines.get(at)).map(|noted| &noted.line) {
+            let named = line.get("file").split('/').next().unwrap_or_default();
+            if !named.is_empty() && named != folder {
+                self.along.entry(line.id.clone()).or_default().insert(folder.clone());
+            }
+        }
+    }
+
+    /// The other originals that a line tells of: those at the same path below the folders that
+    /// brought it along.
+    pub fn also<'s>(&'s self, line: &'s Line) -> impl Iterator<Item = Original> + 's {
+        let rest = line.get("file").split_once('/').map_or("", |(_, rest)| rest);
+        let folders = self.along.get(&line.id).into_iter().flatten();
+        let paths = folders.filter_map(move |folder| Original::read(&join_path(folder, rest)));
+        paths.filter(|at| self.files.contains(at))
     }
 
     /// What the notes of this computer in the places have and their second copy lacks, and the

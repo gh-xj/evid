@@ -16,7 +16,7 @@ use crate::name::{Original, Place, join_path};
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{FROM, IN, JSON, WHEN};
 use crate::tell::{bare, lies, row};
-use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json};
+use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, without_own};
 use crate::view;
 use crate::what::{self, Meant};
 use crate::words::{Seen, around, find, folded, lines, parts, phrase, pieces, squeezed};
@@ -404,15 +404,18 @@ impl Asks {
         if units == Units::Letters {
             let text = view::all(text)?;
             let (starts, names): (Vec<usize>, Vec<Lines>) = letters(&text).into_iter().unzip();
-            let whole = Part { first: 1, raw: &text, shown: &text, names };
+            let whole = Part { first: 1, raw: &text, shown: &without_own(&text), names };
             self.part(&whole, [&starts, &starts], units, each);
             return Ok((text.lines().filter(|line| line.ends_with(UNREAD)).count(), doubt));
         }
         let mut source = text.text;
         let read = parts(&mut source, &mut |first, again, raw| {
-            let is_hidden = units == Units::Messages && raw.contains('\\');
-            let shown = if is_hidden { json::text(raw) } else { raw.to_owned() };
-            let shown = if units.has_cells() { cells(&shown) } else { shown };
+            let shown = match units {
+                Units::Messages => json::text(raw),
+                Units::Cells => cells(raw),
+                Units::Paragraphs => without_own(raw),
+                Units::Lines | Units::Letters => raw.to_owned(),
+            };
             let part = Part { first, raw, shown: &shown, names: Vec::new() };
             // A line that comes again is judged there, with what follows it.
             self.part(&part, [&lines(raw), &lines(&shown)], units, &mut |one| {

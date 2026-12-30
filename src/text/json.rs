@@ -1,27 +1,51 @@
 //! JSON that hides its words behind escapes. One line stays one line, so that the number of a
 //! line is the same here and in the original.
 
-/// The same text with its escapes read. It need not be JSON that is whole.
+use super::{CELL, parts_digits};
+
+/// The same text with its escapes read, and with `CELL` on both sides of each comma that parts
+/// two numbers of a list: it stands between two digits, and in no string. It need not be JSON
+/// that is whole.
 pub fn text(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    let mut rest = json;
-    while let Some((before, behind)) = rest.split_once('\\') {
-        out.push_str(before);
-        let mut signs = behind.chars();
-        match signs.next() {
-            Some('u') => {
-                let (letter, taken) = letter(behind);
-                out.push(letter);
-                rest = behind.get(taken..).unwrap_or_default();
-                continue;
+    let (mut out, bytes) = (String::with_capacity(json.len()), json.as_bytes());
+    // What is not yet written begins there; and so far the signs that count were looked at.
+    let (mut from, mut seen, mut is_string) = (0, 0, false);
+    let some = |from: usize, to: usize| json.get(from..to).unwrap_or_default();
+    while let Some(at) = memchr::memchr3(b'"', b'\\', b',', bytes.get(seen..).unwrap_or_default()) {
+        let at = seen + at;
+        // No string goes over the end of a line: there it was cut.
+        is_string &= !some(seen, at).contains('\n');
+        seen = at + 1;
+        match bytes.get(at) {
+            Some(b'"') => is_string = !is_string,
+            Some(b'\\') => {
+                let (letter, taken) = escape(json.get(seen..).unwrap_or_default());
+                out.push_str(some(from, at));
+                out.extend(letter);
+                seen += taken;
+                from = seen;
             }
-            Some('n' | 'r' | 't' | 'b' | 'f') => out.push(' '),
-            Some(other) => out.push(other),
-            None => {}
+            _ if is_string || !parts_digits(bytes, at) => {}
+            _ => {
+                out.push_str(some(from, at));
+                out.extend([CELL, ',', CELL]);
+                from = seen;
+            }
         }
-        rest = signs.as_str();
     }
-    out + rest
+    out + json.get(from..).unwrap_or_default()
+}
+
+/// The letter that stands behind a backslash, and how many bytes it takes.
+fn escape(behind: &str) -> (Option<char>, usize) {
+    match behind.chars().next() {
+        Some('u') => {
+            let (letter, taken) = letter(behind);
+            (Some(letter), taken)
+        }
+        Some('n' | 'r' | 't' | 'b' | 'f') => (Some(' '), 1),
+        other => (other, other.map_or(0, char::len_utf8)),
+    }
 }
 
 /// The same text with only those letters read that are not ASCII and stand there as `\u5e74`.
