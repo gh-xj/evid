@@ -330,9 +330,12 @@ def cites(name):
         if not before.endswith("/"):  # no part of the path, as the mark in `_.evid/...`
             path = ".evid/" + below
         wanted, end, lines = digits(path), m.end(), None
-        hashed = re.compile(r"#(\d+)(?:-(\d+))?").match(text, end)
+        hashed = re.compile(r"#(\d+)(?:-(\d+))?(?![-\w]|[,.]\d)").match(text, end)
+        odd = re.compile(r"#(?:[-\w]|[,.](?=\w))+").match(text, end)
         if hashed:
             end, lines = hashed.end(), [int(hashed[1]), int(hashed[2] or hashed[1])]
+        elif odd:  # it names no line: as if it were not there
+            end = odd.end()
         closer = PAIRS.get(text[m.start() - 1:m.start()])
         closer = '\\"' if text[:m.start()].endswith('\\"') else closer
         if closer and text.startswith(closer, end):
