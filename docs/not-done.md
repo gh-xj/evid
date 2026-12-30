@@ -69,7 +69,7 @@ evid keeps no list of the texts that cite.
 - E-136: one citation for hundreds of files is not made by itself. Route: `shasum -a 256 "$PWD"/FOLDER/* | evid add - --name all.sha256` is one original that names them all, and `evid check` looks at each.
 - E-146: evid does not compare a store before and after somebody moved things in it. Route: `evid ls --json` before and after, and `diff`; `evid check` names what is lost.
 - E-157: no command gives a whole stock another order. Route: `mv`; every citation still opens, by its digits, and says that the thing moved.
-- E-197: evid does not manage the place where big files lie. Route: a store on that disk; or `shasum -a 256 "$PWD/FILE" | evid add - --name FILE.sha256`, and the bytes stay where they are.
+- E-197: evid does not manage the place where big files lie. Route: a store on that disk, and a link to a place in it where the place was; or `shasum -a 256 "$PWD/FILE" | evid add - --name FILE.sha256`, and the bytes stay where they are.
 
 ## What the host does
 - E-006: if evid itself is killed while a command runs, what had come lies whole in a piece that `evid check` names, without the command and its end. Route: `evid add -- timeout 60 COMMAND`, not `timeout 60 evid add -- COMMAND`.

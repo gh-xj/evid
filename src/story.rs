@@ -225,13 +225,20 @@ impl<'s> Story<'s> {
         story
     }
 
+    /// Whether somebody moved a thing or took it away: a disk that is away takes nothing out.
+    fn is_gone(&self, thing: &Thing) -> bool {
+        !self.shelf.files.contains(&thing.at) && !self.shelf.is_away(&thing.at.place)
+    }
+
     /// Says of each original that is not at its path where it is, as far as names tell: first in
     /// a folder that brought its notes along, then where no line speaks of what lies there.
     fn find_the_gone(&mut self) {
         let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
         let gone = self.things.iter().enumerate().filter(|(_, thing)| !is_there(thing));
         let lies = gone.map(|(number, gone)| {
-            let same = self.with_digits(&gone.at.file.digits).filter(|other| is_there(other));
+            let is_gone = self.is_gone(gone);
+            let same = self.with_digits(&gone.at.file.digits);
+            let same = same.filter(|other| is_gone && is_there(other));
             let to = same.min_by_key(|to| (!to.knows(gone), to.last().is_some(), &to.at));
             let to = to.map(|to| to.at.to_string()).or_else(|| self.renamed(gone));
             (number, to.map_or_else(|| self.nowhere(gone), Lies::Moved))
@@ -244,14 +251,17 @@ impl<'s> Story<'s> {
         }
     }
 
-    /// What became of a thing whose bytes are nowhere in the store.
+    /// What became of a thing whose bytes are nowhere in the store. It may have been moved to
+    /// where nobody could look, or its place got another name there.
     pub fn nowhere(&self, thing: &Thing) -> Lies {
-        if !self.shelf.missed.is_empty() {
+        if !self.shelf.missed_in(&thing.at.place).is_empty() {
             Lies::Unseen
         } else if thing.looks.is_empty() {
             Lies::TakenOut
         } else if thing.is_news {
             Lies::NotHereYet
+        } else if !self.shelf.missed.is_empty() {
+            Lies::Unseen
         } else {
             Lies::Lost
         }
@@ -266,7 +276,7 @@ impl<'s> Story<'s> {
         let bare = bare.filter(|(_, thing)| is_there(thing) && thing.last().is_none());
         let of_others = |(number, thing): (usize, &Thing<'s>)| {
             let told = self.with_digits(&thing.at.file.digits).filter(|one| one.last().is_some());
-            let (there, gone): (Vec<&Thing>, Vec<&Thing>) = told.partition(|one| is_there(one));
+            let (gone, there): (Vec<&Thing>, Vec<&Thing>) = told.partition(|one| self.is_gone(one));
             let copies = there.into_iter().filter(|one| one.at.file == thing.at.file).collect();
             let (mut part, path) = (Part::default(), thing.at.to_string());
             for one in if gone.is_empty() { copies } else { gone } {
@@ -306,7 +316,7 @@ impl<'s> Story<'s> {
     fn follow(&mut self) {
         let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
         let mut moved: Vec<(usize, Part)> = Vec::new();
-        for (number, gone) in self.things.iter().enumerate().filter(|(_, one)| !is_there(one)) {
+        for (number, gone) in self.things.iter().enumerate().filter(|(_, one)| self.is_gone(one)) {
             let now = || self.with_digits(&gone.at.file.digits).filter(|one| is_there(one));
             let is_look = |id: &str| now().any(|one| one.looks.iter().any(|l| l.line.id == id));
             let wrong_of = |id: &str| now().flat_map(|one| &one.wrong).find(|w| w.0.id == id);

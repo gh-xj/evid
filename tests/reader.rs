@@ -108,6 +108,15 @@ impl Writer<'_> {
             run(self.world.sh("work", &format!("{how} .evid/{moved}")));
             self.write_some();
         }
+        if self.chance.is_one_in(4) {
+            let name = *self.chance.one(&["a", "c", "d"]);
+            let line = "mkdir -p ../disk/.evid; test -d .evid/NAME && mv .evid/NAME ../disk/.evid/ \
+                && ln -s ../../disk/.evid/NAME .evid/NAME";
+            run(self.world.sh("work", &line.replace("NAME", name)));
+            if self.chance.is_one_in(2) {
+                self.world.take_away("disk");
+            }
+        }
     }
 
     /// Notes by chance, then files, then a text that cites what is there and what is not.
@@ -345,6 +354,14 @@ impl Compared<'_> {
         );
         self.same("others", self.reader["others"].clone(), lying("not evid's", "file"));
         self.same("lines", self.reader["damaged_lines"].clone(), lying("damaged", "line"));
+        for path in self.reader["away"].as_array().unwrap().clone() {
+            let path = path.as_str().unwrap();
+            let row = things(&self.evid(&["check", &format!(".evid/{path}")])).remove(0);
+            // The same bytes may lie in a place that is here.
+            let (meant, found) = (self.digits(&json!(path)), self.digits(&row["means"]));
+            let is_right = row["bytes"] == "could not look" || meant == found;
+            self.same(&format!("away {path}"), true, is_right);
+        }
         for (path, how) in self.reader["gone"].as_object().unwrap().clone() {
             let row = things(&self.evid(&["check", &format!(".evid/{path}")])).remove(0);
             let how = how.as_str().unwrap().split(" to ").next().unwrap();

@@ -143,6 +143,11 @@ pub fn about(
     Answer::unseen(format!("there is no store at {none}, and none above this folder"))
 }
 
+/// Whether a WHAT says in which place it is.
+pub fn is_placed(text: &str) -> bool {
+    split(text).1.contains('/')
+}
+
 /// The name in a WHAT, if one stands in it.
 pub fn name_in(text: &str) -> &str {
     text.rsplit('/').next().unwrap_or_default()
@@ -250,7 +255,7 @@ pub fn nothing(story: &Story, text: &str) -> Answer {
     let first = format!("nothing is stored as {text:?} in {}{near}", story.shelf.store.shown);
     let row = Row::new("", json!({"what": text, "bytes": bytes}));
     let answer = Answer { rows: vec![row], ..Answer::only(Exit::No, first) };
-    answer.missing(story.shelf.missed.clone(), Exit::No)
+    answer.missing(story.shelf.missed_in(&Place::there(folder)), Exit::No)
 }
 
 /// The places that are the same as one but for hyphens, blanks and underscores, or but for

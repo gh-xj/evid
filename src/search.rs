@@ -120,6 +120,17 @@ struct Found<'a, 's> {
     /// Parts of letters that nothing here reads.
     unread: usize,
     missed: Vec<Missed>,
+    /// The places on disks that are away of things that lie there.
+    away: Vec<&'a Place>,
+}
+
+impl Found<'_, '_> {
+    /// How many things or folders were not read. Of what lies on a disk that is away only the
+    /// disk is named.
+    fn not_read(&self) -> usize {
+        let disks: BTreeSet<&str> = self.away.iter().map(|place| place.outermost()).collect();
+        (self.missed.len() + self.away.len()).saturating_sub(disks.len())
+    }
 }
 
 pub fn run(asked: &Asked<'_>) -> Answer {
@@ -174,20 +185,22 @@ impl Asks {
             Some((_, name)) => store.cite(join_path(self.place.as_str(), name)),
             None => store.cite(&self.place),
         };
-        let mut read = format!("read: {} of {place}", many(found.things.len(), "thing"));
-        if let Some((first, last)) = first.zip(last) {
+        let is_away = found.things.len() == found.away.len();
+        let is_read = found.things.len() - found.away.len();
+        let mut read = format!("read: {} of {place}", many(is_read, "thing"));
+        if let Some((first, last)) = first.zip(last).filter(|_| !is_away) {
             read.push_str(&format!(", from {} to {}", first.short(), last.short()));
         }
         let older = self.loosened(Loose::Version).map_or(0, |asks| asks.things(story).len());
         let outside = self.loosened(Loose::Place).map(|asks| asks.pass(story));
-        let (more, unread) = outside.map_or((0, 0), |all| (all.count, all.missed.len()));
+        let (more, unread) = outside.map_or((0, 0), |all| (all.count, all.not_read()));
         let wrong = story.things.iter().filter(|thing| thing.is_mistake() && self.is_meant(thing));
         for (count, what) in [
             (older, "older versions passed over"),
             (wrong.count(), "mistakes passed over"),
             (found.mute, "without words (pictures and the like)"),
             (found.unread, "attachments not read"),
-            (found.missed.len(), "not read"),
+            (found.not_read(), "not read"),
             (more, "more lines elsewhere in the store"),
             (unread, "not read elsewhere"),
         ] {
@@ -284,6 +297,9 @@ impl Asks {
             found.of += usize::from(count > 0);
             found.hits.extend(hits.into_iter().map(|hit| (number, hit)));
             match unread {
+                Err(NoWords::Unread(_)) if story.shelf.is_away(&thing.at.place) => {
+                    found.away.push(&thing.at.place);
+                }
                 Err(NoWords::Unread(why)) => found.missed.push(Missed::new(story.cite(thing), why)),
                 Err(NoWords::Mute) => found.mute += 1,
                 Ok((parts, doubt)) => {
@@ -293,7 +309,7 @@ impl Asks {
                 }
             }
         }
-        found.missed.extend(story.shelf.missed.clone());
+        found.missed.extend(story.shelf.missed_in(&self.place));
         found.hits.sort_by_key(|(number, hit)| (self.order(hit), *number));
         found
     }

@@ -99,9 +99,13 @@ impl Files {
     /// Leaves what an evid has not named yet that is at work: it will do that itself.
     pub fn leave_unnamed(&mut self) {
         let is_unnamed = |(path, _): &mut (PathBuf, Place)| {
-            let whole = std::path::absolute(&*path).unwrap_or_default();
-            let store = whole.ancestors().find(|folder| folder.ends_with(FOLDER));
-            path.file_name().is_some_and(is_temporary) && store.is_some_and(bytes::is_at_work)
+            // By its real path it may lie in the store of another one.
+            let ways = [std::path::absolute(&*path), fs::canonicalize(&*path)];
+            let is_at_work = |whole: &PathBuf| {
+                let store = whole.ancestors().find(|folder| folder.ends_with(FOLDER));
+                store.is_some_and(bytes::is_at_work)
+            };
+            path.file_name().is_some_and(is_temporary) && ways.iter().flatten().any(is_at_work)
         };
         let why = "an evid is at work and may still be writing it: add it when that one is done";
         let left = self.found.extract_if(.., is_unnamed);

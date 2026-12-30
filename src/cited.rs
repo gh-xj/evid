@@ -438,14 +438,14 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
     };
     let found = ways.iter().find_map(|story| Some((*story, story.meant_by(&original)?)));
     let Some((story, thing)) = found else {
-        let is_unseen = ways.iter().any(|story| !story.shelf.missed.is_empty());
-        let why = match (ways.is_empty(), is_unseen) {
+        let unseen = ways.iter().find_map(|story| story.shelf.unseen(&original.place));
+        let why = match (ways.is_empty(), &unseen) {
             // Digits alone are a citation only if something here has them.
             _ if cite.store.is_empty() => return None,
             (true, _) if cite.store == FOLDER => "no .evid is above this text",
             (true, _) => "there is no such store",
-            (_, true) => "a part of the store could not be read",
-            (false, false) => {
+            (_, Some(why)) => why,
+            (false, None) => {
                 let why = "no original there has these digits";
                 return not(Exit::No, "never stored", why, Vec::new());
             }
@@ -515,6 +515,7 @@ fn way(story: &Story, original: &Original, there: &str) -> (String, &'static str
     } else {
         let is_harmed = story.shelf.files.contains(original);
         let what = match () {
+            () if story.shelf.is_away(&original.place) => "nobody can look now",
             () if is_harmed => "other bytes lie",
             () => "nothing lies",
         };

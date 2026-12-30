@@ -98,8 +98,13 @@ impl<'a> Ask<'a> {
         let places = files.found.iter().map(|(_, place)| place);
         let link = places.chain([&spot.place]).find_map(|place| spot.store.link(place));
         if let Some((link, to)) = link {
-            let why = format!("{link} is a link, and evid stores nothing through one");
-            return refused(&format!("{why}: write --in {}", quoted_path(&to)));
+            let why = format!("{link} is a link, and only one right in .evid is followed");
+            let is_stored = Path::new(&to).ancestors().any(|folder| folder.ends_with(FOLDER));
+            return refused(&if is_stored {
+                format!("{why}, to a place right in another .evid: write --in {}", quoted_path(&to))
+            } else {
+                format!("{why}, to a place right in another .evid, and {to} is none")
+            });
         }
         let streams = usize::from(is_input(asked)) + usize::from(asked.behind.is_some());
         let named = if streams == 0 { files.found.len() } else { streams };

@@ -63,7 +63,7 @@ fn whole(story: &Story, place: &Place) -> Answer {
     });
     let (mut rows, mut missed, mut said) = (Vec::new(), Vec::new(), Vec::new());
     let (mut doubted, mut doubtful) = (Vec::new(), 0);
-    let (mut count, mut taken, mut bytes, mut files) = (0, 0, 0, BTreeSet::new());
+    let (mut count, mut taken, mut bytes, mut files, mut away) = (0, 0, 0, BTreeSet::new(), 0);
     for (thing, (not, elsewhere)) in things.iter().zip(seen) {
         let (cite, is_there) = (story.cite(thing), not.is_none());
         let is_out = not.as_ref().is_some_and(|not| not.word == "taken out");
@@ -78,6 +78,8 @@ fn whole(story: &Story, place: &Place) -> Answer {
         for (what, not) in not.chain(elsewhere) {
             if is_out {
                 continue;
+            } else if story.shelf.is_away(&thing.at.place) {
+                away += 1;
             } else if not.exit == Exit::CouldNot {
                 missed.push(Missed::new(what, not.why));
             } else {
@@ -103,7 +105,7 @@ fn whole(story: &Story, place: &Place) -> Answer {
     let bad = rows.len();
     let taken = if taken > 0 { format!("; taken out: {taken}") } else { String::new() };
     let all = many(count, "original");
-    let (exit, first) = match (count, bad, missed.len()) {
+    let (exit, first) = match (count, bad, missed.len() + away) {
         (0, ..) => (Exit::CouldNot, format!("there is nothing in {of} to check{taken}")),
         (_, 0, 0) => {
             let bytes = size(bytes);
@@ -115,7 +117,7 @@ fn whole(story: &Story, place: &Place) -> Answer {
         }
     };
     let aside = once(said).into_iter().chain(of_the_store(story, place)).collect();
-    missed.extend(story.shelf.missed.clone());
+    missed.extend(story.shelf.missed_in(place));
     let doubtful = Some(doubtful);
     let mut answer = Answer { rows, doubtful, aside, ..Answer::new(exit, Some(first)) };
     answer.also(doubted.into_iter().chain(no_originals(story, place)));
@@ -164,6 +166,11 @@ fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
         Lies::Here | Lies::TakenOut | Lies::NotHereYet | Lies::Lost | Lies::Unseen => None,
     });
     let lost: BTreeSet<&String> = lost.collect();
+    let links = shelf.links.iter().filter(|(name, _)| Place::there(name).is_in(place));
+    said.extend(links.map(|(name, real)| {
+        let real = real.display();
+        ("by a link, which rg and find follow only with -L".to_owned(), format!("{name} -> {real}"))
+    }));
     let strays = shelf.strays.iter().filter(|path| is_in(path, place) && !lost.contains(path));
     said.extend(strays.map(|path| ("not evid's, and left alone".to_owned(), path.clone())));
     for (at, has_twin) in &shelf.damaged {
@@ -231,5 +238,5 @@ fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
     let answer = Answer { rows, aside: said, ..Answer::new(exit, Some(first)) };
     let answer = answer.missing(story.shelf.torn(), Exit::NotUnderstood);
     // A later look, or a try that failed, may stand where nobody could read.
-    answer.missing(story.shelf.missed.clone(), exit)
+    answer.missing(story.shelf.missed_in(place), exit)
 }

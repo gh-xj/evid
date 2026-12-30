@@ -26,10 +26,29 @@ def digits(path):  # in the name of an original, or None
     m = DIGITS.search(os.path.basename(path))
     return m and m.group(1)
 
+def linked(store):
+    """Places right below the store that are links to one right below another `.evid`."""
+    out = []
+    for name in os.listdir(store) if os.path.isdir(store) else []:
+        full = os.path.join(store, name)
+        if os.path.islink(full) and not name.startswith("."):
+            to, place = os.path.split(os.path.normpath(os.path.join(store, os.readlink(full))))
+            if (os.path.basename(to) == ".evid" and not place.startswith(".") and os.path.realpath(to) != os.path.realpath(store)
+                    and (os.path.isdir(full) or not os.path.exists(full))):
+                out.append(name)
+    return out
+
+def away(store):
+    return {name for name in linked(store) if not os.path.isdir(os.path.join(store, name))}
+
 def scan(store):
     """Every file below the store: path -> original, notes, view, laid, cut or other."""
-    found = {}
-    for folder, dirs, names in os.walk(store):
+    found, links = {}, linked(store)
+    roots = [store] + [os.path.join(store, name) for name in links]  # walk does not follow links
+    for folder, dirs, names in (step for root in roots for step in os.walk(root)):
+        if folder == store:
+            names = [n for n in names if n not in links]
+            dirs[:] = [d for d in dirs if d not in links]
         for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
             full = os.path.join(folder, name)
             rel = os.path.relpath(full, store)
@@ -99,9 +118,10 @@ def notes(store, found):
     twin = lambda raw: any(raw.startswith(b'{"id":"%s"' % i.encode()) for i in good)
     return good, sorted(at for raw, at in bad if not twin(raw))
 
-def judge(good, found):
+def judge(good, found, far=frozenset()):
     """For each path the lines that tell of it: [line, whether it counts there, its time]."""
     lies = lambda path: found.get(path) == "original"
+    is_away = lambda path: path.split("/")[0] in far  # not known to be gone
     def told(n):
         """What it tells in each folder where it stands: folder -> path."""
         file = n["file"] if isinstance(n.get("file"), str) else ""
@@ -142,7 +162,7 @@ def judge(good, found):
     alike = lambda path: [p for p in at if digits(p) == digits(path)]
     passed = {}
     for path in (r for r, k in found.items() if k == "original" and r not in at):
-        gone = [p for p in alike(path) if not lies(p)]
+        gone = [p for p in alike(path) if not lies(p) and not is_away(p)]
         copies = [p for p in alike(path) if os.path.basename(p) == os.path.basename(path)]
         lines = {}
         for n, is_good, own in (line for p in gone or copies for line in at[p]):
@@ -152,7 +172,7 @@ def judge(good, found):
         if lines:
             passed[path] = list(lines.values())
     at.update(passed)
-    for path in (p for p in at if not lies(p)):  # moved: a mistake if it is one wherever it lies
+    for path in (p for p in at if not lies(p) and not is_away(p)):  # moved: a mistake if it is one wherever it lies
         now = [line for p in alike(path) if lies(p) for line in at[p]]
         for line in at[path]:
             line[1] = line[1] and any([is_good for n, is_good, _ in now if n is line[0]] or [True])
@@ -345,8 +365,13 @@ def main(store, me, now, *texts):
     store, now = os.path.expanduser(store), stamp(now)
     found = scan(store)
     good, damaged = notes(store, found)
-    at = judge(good, found)
+    far = away(store)
+    at = judge(good, found, far)
     lost = gone(store, found, at, me, now)
+    hidden = sorted(p for p in lost  # not gone: its place is away; not lost: it may be on that disk
+                    if p.split("/")[0] in far or far and lost[p] == "lost")
+    for path in hidden:
+        del lost[path]
     versions, tried, soon, rank = {}, {}, now + timedelta(days=1), {}
     told = [(n, path, t) for path, lines in at.items() for n, is_good, t in lines
             if is_good and "name" in n]
@@ -381,7 +406,7 @@ def main(store, me, now, *texts):
         "others": sorted(r for r, k in found.items() if k == "other"),
         "cut": sorted(r for r, k in found.items() if k == "cut"),
         "versions": versions, "leads": leads, "tried": {k: sorted(v) for k, v in tried.items()},
-        "gone": lost, "unknown": sorted(unknown), "cites": {t: cites(t) for t in texts},
+        "gone": lost, "away": hidden, "unknown": sorted(unknown), "cites": {t: cites(t) for t in texts},
     }, sort_keys=True, indent=1, ensure_ascii=False))
 
 if __name__ == "__main__":

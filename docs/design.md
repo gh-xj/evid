@@ -34,7 +34,7 @@ what `format.md` says already is not said again.
   lie), `words`, `places` (how many times they stand there), `why`, `text` (with `--text`), `quotes` (each quote
   with its own `words`, `places`, `why` and `text`; those of the citation are the worst of them), and what is
   worth knowing of the original; `cite` is `null` for a text without any, for one that is not whole (`path`),
-  and for a web address that nothing stored came from (`from`). (The
+  and for a web address that nothing stored came from (`from`). Of a place `lies` is where a link leads. (The
   recipe for a gate stands in the [README](../README.md).) Order is by path, then line; of `search` newest
   first. From the first release on, commands, flags, keys and these words are only ever added, and none changes
   its meaning.
@@ -69,12 +69,12 @@ what `format.md` says already is not said again.
   `/mnt/big/.evid/film`. Without `--in` it is `inbox`. A new place is made, and that is said. One that would not
   lie on the disk as typed (`shop:T-22`, `tax 2031`, a dot in front), and the path of an original, are not
   understood (2), with the one that is there and the same but for hyphens, blanks and underscores, or else the
-  nearest that would; nor is one on whose way there is a link, with the path where that leads. One that differs
-  from a place that is there only in capitals or in the form of an accent is taken for that one, and that is
-  said. Places that are alike are named: the same but for hyphens, blanks and underscores, or but for what
-  stands in front (`108`, `garden/108`), or with the same number (`T-40`, `task-40`); so they are, the closest
-  first, with how much is in each, where no such place is found; and `ls 108` names `garden/108` too. A search
-  in a place that is not there could not look (3).
+  nearest that would; nor is one on whose way there is a link, with the path where that leads, but for one to a
+  place on another disk (section 7). One that differs from a place that is there only in capitals or in the form
+  of an accent is taken for that one, and that is said. Places that are alike are named: the same but for
+  hyphens, blanks and underscores, or but for what stands in front (`108`, `garden/108`), or with the same
+  number (`T-40`, `task-40`); so they are, the closest first, with how much is in each, where no such place is
+  found; and `ls 108` names `garden/108` too. A search in a place that is not there could not look (3).
 - WHAT is a citation, with or without `#` and words; 16 digits, of a thing or of a line; a place; `.evid`, the
   whole; or a name as it was given, `T-12/fee-table.html` or `fee-table.html` alone: its newest version. A name
   that was given just so goes before one that differs in capitals, in width, or as the disk writes it (`a
@@ -205,7 +205,8 @@ what `format.md` says already is not said again.
   one of them lacks). `no` is for what a line promises and is not so: damaged, lost. After a `yes` it still
   names what is not here yet, moved, cut short (last written when, how big, and the command that stores it), not
   named yet by an evid that is at work, somebody else's, in doubt, damaged in the notes, a line that is ahead of
-  now, or a name whose last try failed.
+  now, or a name whose last try failed. What lies on a disk that is away is counted as not seen (3), and is
+  never lost.
 - **`--every 31d`,** always with `--in PLACE`: is it in time? `no` (1) if the last look into PLACE or below it
   is older, or if there never was one; with `1d/7d` also if nothing new came in seven days. A look is a line
   `came` that counts, at its time, but not one that tells of a failed command, or of a standard input in which
@@ -276,8 +277,16 @@ what `format.md` says already is not said again.
   write. A notes file that the sync service doubled is read like the others, and by its four digits is still of
   its computer. One that got lost is written anew from its twin, above the next line that is added.
 - **On this computer only:** `~/.evid`. **On a big disk:** a store there, cited by its full path; or the bytes
-  stay where they are, and what `shasum` prints of them is stored. No place is a link: git, `rg` and `find` do
-  not follow one.
+  stay where they are, and what `shasum` prints of them is stored.
+- **A place that moves to a big disk** goes into a store there, and a link takes its place: `mv .evid/film
+  /mnt/big/.evid/`, `ln -s /mnt/big/.evid/film .evid/film`. A citation says which one it is, and where that lies
+  is a detail: all commands go on as before, and so do the old citations. While the disk is away, what lies
+  there could not be looked at (3), nor whether somebody looked in time; nothing is made in its stead, and other
+  places go on. What is not where it lay may have been moved there: nothing is `lost` until the disk is back.
+  Only a link right in the store to a place right in another is followed, as that place has its own notes; any
+  other is not evid's. git, `rg` and `find` do not follow one (`rg -L` does), so `ls` and `check` name each. A
+  clone or a second computer without that disk could not look. The lines that came through a link lack their
+  twin in the store of the disk until something is added there.
 - evid renames, moves and removes no folder and no file but its own `.~evid-...`, so what somebody puts beside
   the originals (a mark, a rule of access) stays.
 - **git:** nothing in it adds, commits or stashes what lies in a store, and `git clean -fdx` takes only

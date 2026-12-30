@@ -23,6 +23,11 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         return Answer::refused("one thing at a time: write evid ls WHAT");
     }
     what::about(what, |story, meant, _| {
+        let place = match &meant {
+            Meant::Place(place) => place.clone(),
+            Meant::Thing(thing) => thing.at.place.clone(),
+            Meant::Nothing => Place::default(),
+        };
         let answer = match meant {
             Meant::Place(place) if place.as_str().is_empty() => places(story),
             Meant::Place(place) => of_place(story, &place),
@@ -32,7 +37,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
             Meant::Nothing => return what::nothing(story, what),
         };
         let answer = answer.missing(story.shelf.torn(), Exit::NotUnderstood);
-        answer.missing(story.shelf.missed.clone(), Exit::Yes)
+        answer.missing(story.shelf.missed_in(&place), Exit::Yes)
     })
 }
 
@@ -60,8 +65,11 @@ fn places(story: &Story) -> Answer {
         let (count, big) = (things.len(), size(bytes));
         let told = |time: &Option<String>| time.clone().unwrap_or("never".to_owned());
         let last = format!("last look {}, last new {}", told(&look), told(&new));
-        let text = format!("{place}  things: {count}, {big}, {last}{some}");
+        let lies = story.shelf.links.get(place.as_str()).map(|real| real.display().to_string());
+        let to = lies.as_ref().map(|real| format!(" -> {real}")).unwrap_or_default();
+        let text = format!("{place}{to}  things: {count}, {big}, {last}{some}");
         let keys = json!({
+            "lies": lies,
             "place": place.as_str(), "count": count, "size": bytes, "look": look, "new": new,
             "wrong": wrong, "doubts": doubt, "by_nobody": nobody,
         });

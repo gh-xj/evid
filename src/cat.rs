@@ -40,7 +40,13 @@ pub fn run(asked: &Asked<'_>) -> Answer {
             let torn = if is_cite { Vec::new() } else { story.shelf.torn() };
             let name = story.name_as(thing, what::name_in(what));
             let given = give(story, (thing, name), lines, asked).missing(torn, Exit::NotUnderstood);
-            given.missing(story.shelf.missed.clone(), spoils)
+            // Of a name alone, one in any other place may be meant.
+            let missed = if what::is_placed(what) {
+                story.shelf.missed_in(&thing.at.place)
+            } else {
+                story.shelf.missed.clone()
+            };
+            given.missing(missed, spoils)
         }
         Meant::Place(place) => {
             let place = shell_path(&place.folder(&story.shelf.store.root));

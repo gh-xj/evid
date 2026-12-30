@@ -53,7 +53,15 @@ evid check --json report.md | jq -e '.exit == 0 and .doubtful == 0
   and all(.things[] | select(.cite or .path); .words == "there")'
 ```
 
-What is too big or too private to be copied at all stays where it is: store what `shasum -a 256` prints of it, and
+A place that has grown too big moves to a store on another disk, and a link takes its place. The citations stay
+as they are:
+
+```sh
+mkdir -p /mnt/big/.evid && mv .evid/film /mnt/big/.evid/ && ln -s /mnt/big/.evid/film .evid/film
+```
+
+While that disk is away the answer is "could not look", never "gone" (`rg` finds what lies there with `-L`). What
+is too big or too private to be copied at all stays where it is: store what `shasum -a 256` prints of it, and
 `evid check` looks whether it is still the same there.
 
 evid never cleans up, and nothing in it expires: when a thing comes, nobody knows yet who will lean on it. To take
@@ -86,7 +94,7 @@ So a store is as private as what you put into it: evid keeps git out of it, and 
 
 ## Why you might believe it
 
-- What real use asked of the program before it is its [exam](docs/exam.jsonl): 188 questions that must hold, each
+- What real use asked of the program before it is its [exam](docs/exam.jsonl): 189 questions that must hold, each
   with a test or a [written reason](docs/not-done.md) why not.
 - On a simulated disk the power goes after every single step, and every step fails once. The real program is
   seen to make the same steps.

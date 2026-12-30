@@ -1,10 +1,11 @@
 //! Where a store is, how a place in it comes to be, and what keeps git out of it. A store is
 //! a folder named `.evid`: the nearest one above, or the one at home.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::bytes::{self, Failed, Hash, NotStaged, Placed};
 use crate::cite::{is_path_sign, quoted_path};
@@ -104,13 +105,38 @@ impl Store {
         Place::there(&there)
     }
 
-    /// The first folder on the way to a place that is a link, and where it leads. What `git`,
-    /// `rg` and `find` do not follow is no place.
+    /// Where a link leads that stands right in the store; nowhere, if none has this name.
+    pub fn lead(&self, name: &str) -> Option<Lead> {
+        let link = self.root.join(name);
+        let to = self.root.join(fs::read_link(&link).ok()?);
+        let to = to.components().fold(PathBuf::new(), |to, part| {
+            let is_up = part == Component::ParentDir;
+            if is_up { to.parent().unwrap_or(&to).to_owned() } else { to.join(part) }
+        });
+        let real = fs::canonicalize(&link).ok();
+        let store = real.as_ref().unwrap_or(&to).parent().filter(|store| store.ends_with(FOLDER));
+        let is_other = store
+            .is_some_and(|store| fs::canonicalize(&self.root).ok().is_none_or(|own| own != *store));
+        Some(match real {
+            Some(real) if is_other && real.is_dir() => Lead::Place(real),
+            None if is_other => Lead::Away(to),
+            _ => Lead::Astray,
+        })
+    }
+
+    /// The first folder on the way to a place that is a link, and where it leads: only one right
+    /// in the store is followed, and only to a place of another store, which has its own notes.
     pub fn link(&self, place: &Place) -> Option<(String, String)> {
         let mut folders: Vec<PathBuf> =
             place.folder(&self.root).ancestors().map(Path::to_owned).collect();
         folders.retain(|folder| folder.starts_with(&self.root) && *folder != self.root);
-        let link = folders.into_iter().rev().find(|folder| folder.is_symlink())?;
+        let is_followed = |folder: &PathBuf| {
+            let lead = folder.strip_prefix(&self.root).ok().and_then(Path::to_str);
+            let lead = lead.filter(|name| !name.contains('/')).and_then(|name| self.lead(name));
+            matches!(lead, Some(Lead::Place(_) | Lead::Away(_)))
+        };
+        let links = folders.into_iter().rev().filter(|folder| folder.is_symlink());
+        let link = links.into_iter().find(|link| !is_followed(link))?;
         let to = fs::canonicalize(&link).unwrap_or(link.clone());
         let shown = link.strip_prefix(&self.root).unwrap_or(&link).to_string_lossy().into_owned();
         Some((shown, to.to_string_lossy().into_owned()))
@@ -119,6 +145,14 @@ impl Store {
     /// Makes these places, and what a store needs beside them.
     pub fn make(&self, places: &[Place]) -> Result<Made, Failed> {
         let was_used = self.root.join(NOTES).is_dir();
+        for place in places {
+            match self.lead(place.outermost()) {
+                // The store there is at work too.
+                Some(Lead::Place(real)) => bytes::begin_work(real.parent().unwrap_or(&real)),
+                Some(Lead::Away(path)) => return Err(away(&path)),
+                Some(Lead::Astray) | None => {}
+            }
+        }
         bytes::make_folder(self.root.parent().unwrap_or(&self.root), &self.root)?;
         bytes::begin_work(&self.root);
         for folder in [NOTES, TEXT] {
@@ -145,9 +179,10 @@ impl Store {
         Ok(Made { new, is_mended })
     }
 
-    /// Whether another evid stores something in it now.
-    pub fn is_in_work(&self) -> bool {
-        bytes::is_at_work(&self.root)
+    /// Whether another evid stores something in it now, or in the stores where these places lie.
+    pub fn is_in_work<'p>(&self, places: impl Iterator<Item = &'p PathBuf>) -> bool {
+        let stores = places.filter_map(|place| place.parent()).chain([self.root.as_path()]);
+        stores.collect::<BTreeSet<_>>().into_iter().any(bytes::is_at_work)
     }
 
     /// What is not there of all that keeps git out: in the store, and in each folder of it.
@@ -164,6 +199,22 @@ impl Store {
         missing.retain(|(path, _)| fs::symlink_metadata(path).is_err_and(is_gone));
         missing
     }
+}
+
+/// Where a link leads that stands for a place.
+pub enum Lead {
+    /// To a place of another store, as one on a larger disk.
+    Place(PathBuf),
+    /// To such a one, and it is not there now: the disk may be away.
+    Away(PathBuf),
+    /// To something else, or back into the same store.
+    Astray,
+}
+
+/// What is said of a place on a disk that is away.
+pub fn away(to: &Path) -> Failed {
+    let (doing, cause) = ("following the link to", io::Error::other("it is not there now"));
+    Failed { doing, path: to.to_owned(), cause }
 }
 
 /// This folder and those above it, the nearest first, short of the home folder.

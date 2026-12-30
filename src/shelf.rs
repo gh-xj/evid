@@ -13,7 +13,7 @@ use crate::bytes::{is_temporary, open_plain};
 use crate::day::Moment;
 use crate::name::{Original, Place, is_notes, join_path};
 use crate::note::{Line, id_in};
-use crate::store::{NOTES, Store, TOP, own_notes};
+use crate::store::{Lead, NOTES, Store, TOP, away, own_notes};
 
 /// A line of notes, and what its file tells of it.
 #[derive(Debug)]
@@ -36,6 +36,10 @@ pub type Lacking = Vec<(PathBuf, String)>;
 pub struct Shelf {
     pub store: Store,
     pub places: BTreeSet<Place>,
+    /// The places that lie in another store, behind a link, and where.
+    pub links: BTreeMap<String, PathBuf>,
+    /// Those of them that are not there now.
+    away: BTreeSet<String>,
     /// The originals that lie there.
     pub files: BTreeSet<Original>,
     /// All lines of all notes files, each once.
@@ -89,6 +93,8 @@ impl Shelf {
         let mut shelf = Shelf {
             store: store.clone(),
             places: BTreeSet::new(),
+            links: BTreeMap::new(),
+            away: BTreeSet::new(),
             files: BTreeSet::new(),
             lines: Vec::new(),
             folders: Vec::new(),
@@ -105,7 +111,9 @@ impl Shelf {
             for (name, is_folder) in shelf.list(&place.folder(&store.root)) {
                 let path = join_path(place.as_str(), &name);
                 let is_top = place.as_str().is_empty();
-                if is_folder && name.starts_with('.') {
+                if is_top && !is_folder && shelf.follows(&name) {
+                    open.push(Place::there(&name));
+                } else if is_folder && name.starts_with('.') {
                     let is_own = is_top && (name == NOTES || name.starts_with(".text-"));
                     let is_guard = name == ".git" && place.outermost() == place.as_str();
                     shelf.strays.extend((!is_own && !is_guard).then(|| format!("{path}/")));
@@ -136,8 +144,51 @@ impl Shelf {
         }
         shelf.notes(&notes);
         shelf.look_again();
-        shelf.is_in_work = !shelf.is_whole() && store.is_in_work();
+        shelf.is_in_work = !shelf.is_whole() && store.is_in_work(shelf.links.values());
         shelf
+    }
+
+    /// Whether a place lies on a disk that is away. That is said once, and of the place.
+    pub fn is_away(&self, place: &Place) -> bool {
+        self.away.contains(place.outermost())
+    }
+
+    /// What nobody could look into, as far as it can matter to a place: a disk that is away
+    /// matters only to what lies on it.
+    pub fn missed_in(&self, place: &Place) -> Vec<Missed> {
+        let is_apart = |missed: &&Missed| {
+            let mut away = self.away.iter().filter(|name| **name != place.outermost());
+            away.any(|name| missed.what == join_path(&self.store.shown, name))
+        };
+        let is_all = place.as_str().is_empty();
+        self.missed.iter().filter(|missed| is_all || !is_apart(missed)).cloned().collect()
+    }
+
+    /// Why nobody can say that something of this place is nowhere, if that is so.
+    pub fn unseen(&self, place: &Place) -> Option<String> {
+        let own = self.missed_in(place);
+        let missed = if own.is_empty() { &self.missed } else { &own };
+        let missed = missed.iter().take(3).map(|one| format!("{}: {}", one.what, one.why));
+        let missed = missed.collect::<Vec<_>>().join("; ");
+        (!missed.is_empty()).then(|| format!("nobody could look everywhere for it; {missed}"))
+    }
+
+    /// Whether a name right in the store is a link to a place of another one, to which no other
+    /// link led before. If that is not there now, nobody could look into it.
+    fn follows(&mut self, name: &str) -> bool {
+        match self.store.lead(name) {
+            Some(Lead::Place(real)) if self.links.values().all(|one| *one != real) => {
+                self.links.insert(name.to_owned(), real);
+                true
+            }
+            Some(Lead::Away(to)) => {
+                self.missed.push(Missed::new(join_path(&self.store.shown, name), away(&to)));
+                self.links.insert(name.to_owned(), to);
+                self.away.insert(name.to_owned());
+                true
+            }
+            Some(Lead::Place(_) | Lead::Astray) | None => false,
+        }
     }
 
     /// Something may have been stored after the folders were read, and before the notes were:
@@ -153,9 +204,9 @@ impl Shelf {
         }
     }
 
-    /// The names in a folder, each with whether it is a folder. A link is none: neither git
-    /// nor rg would follow it. What macOS writes beside a file on a disk that has no room for
-    /// all it knows of it (`._NAME` beside `NAME`) belongs to that file, and is left out.
+    /// The names in a folder, each with whether it is a folder. A link is none. What macOS
+    /// writes beside a file on a disk that has no room for all it knows of it (`._NAME` beside
+    /// `NAME`) belongs to that file, and is left out.
     fn list(&mut self, folder: &Path) -> Vec<(String, bool)> {
         let entries = match fs::read_dir(folder).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
             Ok(entries) => entries,

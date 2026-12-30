@@ -37,10 +37,10 @@ pub struct Not {
 
 /// What names and notes tell of a thing that is not at its path.
 pub fn lies(story: &Story, thing: &Thing) -> Option<Not> {
-    told(story, &thing.lies)
+    told(story, thing, &thing.lies)
 }
 
-fn told(story: &Story, lies: &Lies) -> Option<Not> {
+fn told(story: &Story, thing: &Thing, lies: &Lies) -> Option<Not> {
     let (exit, word, why) = match lies {
         Lies::Here => return None,
         Lies::Moved(path) => {
@@ -56,8 +56,8 @@ fn told(story: &Story, lies: &Lies) -> Option<Not> {
         }
         Lies::Lost => (Exit::No, "lost", "its note is here, and it is not".to_owned()),
         Lies::Unseen => {
-            let why = "a folder could not be read, so nobody can say where it is";
-            (Exit::CouldNot, "could not look", why.to_owned())
+            let why = story.shelf.unseen(&thing.at.place).unwrap_or_default();
+            (Exit::CouldNot, "could not look", why)
         }
     };
     Some(Not { exit, word, why })
@@ -70,24 +70,26 @@ pub struct Opened {
 }
 
 /// Opens the bytes of a thing. They are compared with its digits first: these decide, and the
-/// path only leads. If other bytes lie there, any original with its digits will do, or a file
-/// that lost them.
+/// path only leads. If other bytes lie there, or nobody can look, any original with its digits
+/// will do, or a file that lost them.
 pub fn opened(story: &Story, thing: &Thing) -> Result<Opened, Not> {
-    if let Some(not) = lies(story, thing).filter(|not| not.exit != Exit::Yes) {
-        return Err(not);
-    }
     let open = |path: String| {
         let bytes = bytes::open(&story.shelf.store.root.join(&path), &thing.at.file.prefix())?;
         Ok(Opened { bytes, path })
     };
-    open(story.lies_at(thing)).or_else(|why| {
+    let other = || {
         let others = story.with_digits(&thing.at.file.digits);
         let mut others = others.filter(|other| other.lies == Lies::Here && other.at != thing.at);
-        let other = others.find_map(|other| open(other.at.to_string()).ok());
-        let other = other.or_else(|| open(story.renamed(thing)?).ok());
+        others.find_map(|other| open(other.at.to_string()).ok())
+    };
+    if let Some(not) = lies(story, thing).filter(|not| not.exit != Exit::Yes) {
+        return other().ok_or(not);
+    }
+    open(story.lies_at(thing)).or_else(|why| {
+        let other = other().or_else(|| open(story.renamed(thing)?).ok());
         other.ok_or_else(|| {
             let (not, path) = (not(why), story.shelf.store.cite(story.lies_at(thing)));
-            let nowhere = told(story, &story.nowhere(thing));
+            let nowhere = told(story, thing, &story.nowhere(thing));
             let nowhere = nowhere.filter(|_| not.exit == Exit::No && thing.lies != Lies::Here);
             nowhere.map_or(not, |not| Not { why: format!("{}; {path} is damaged", not.why), ..not })
         })
@@ -96,6 +98,10 @@ pub fn opened(story: &Story, thing: &Thing) -> Result<Opened, Not> {
 
 /// What is wrong with a thing where it lies, if anything is.
 pub fn harm(story: &Story, thing: &Thing) -> Option<Not> {
+    if thing.lies == Lies::Unseen {
+        // The same bytes elsewhere say nothing of these.
+        return lies(story, thing);
+    }
     let one = match opened(story, thing) {
         Ok(one) => one,
         Err(not) => return Some(not),
