@@ -1,6 +1,7 @@
 //! The words of an original, for whoever asks: from a copy of its text under `.text-1`, which
 //! is made when it is wanted first; or from the original itself, there and then.
 
+use std::fs::File;
 use std::io::{self, Cursor, Read};
 use std::path::Path;
 
@@ -16,6 +17,11 @@ use crate::words::{Quote, has_several, quote};
 pub struct Words {
     pub text: Box<dyn Read>,
     pub units: Units,
+    /// Whether it is a page of the web.
+    pub is_page: bool,
+    /// The copy of messages in which their escapes are read, if there is one: it has the same
+    /// words, line by line.
+    pub copy: Option<File>,
     /// Why what is not found in them may be there all the same, as `Text` has it.
     pub doubt: &'static str,
 }
@@ -29,9 +35,10 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
         let plain = open_proving(path, &at.file.prefix());
         plain.map_err(|why| NoWords::Unread(why.to_string()))
     };
-    let mut head = Vec::new();
-    plain()?.take(HEAD as u64).read_to_end(&mut head).map_err(unread)?;
+    let (mut whole, mut head) = (plain()?, Vec::new());
+    whole.by_ref().take(HEAD as u64).read_to_end(&mut head).map_err(unread)?;
     let (units, is_plain) = text::units(&at.file.ext, &head)?;
+    let is_page = text::is_page(&at.file.ext, &head);
     let view = store.root.join(TEXT).join(format!("{at}.txt"));
     let kept = open_plain(&view).ok();
     let is_message = units == Units::Messages;
@@ -46,12 +53,14 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
         }
         words = Some(text.plain());
     }
-    let text: Box<dyn Read> = match (words, kept) {
-        (Some(words), _) if !is_message => Box::new(Cursor::new(words)),
-        (None, Some(view)) if !is_plain && !is_message => Box::new(view),
-        (Some(_) | None, _) => Box::new(plain()?),
+    let (text, copy): (Box<dyn Read>, _) = match (words, kept) {
+        (Some(words), _) if !is_message => (Box::new(Cursor::new(words)), None),
+        (None, Some(view)) if !is_plain && !is_message => (Box::new(view), None),
+        (Some(_) | None, kept) => {
+            (Box::new(Cursor::new(head).chain(whole)), kept.filter(|_| is_message))
+        }
     };
-    Ok(Words { text, units, doubt })
+    Ok(Words { text, units, is_page, copy, doubt })
 }
 
 /// Whether there is a backslash in a file, or a sign that is no text at all.

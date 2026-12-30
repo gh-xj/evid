@@ -297,7 +297,8 @@ what `format.md` says already is not said again.
   JSON with escapes, UTF-16, and, through `pdftotext` or `textutil` if they are there, for PDF (its rows once
   more at the end), RTF and Word. A few zeros in a log do no harm; where every fourth byte is one, or the rest
   is no UTF-8, there is no text. Before each letter of a mailbox stands `[lines 120-134]`, the lines of the
-  original that it is. A view serves `rg` and `search` only.
+  original that it is. A view serves `rg` and `search` only. In JSON a search looks into the view first, and
+  reads the original only if the words can stand in it: that one without them was damaged, `check` finds out.
 
 ## 8. Known, and left so
 - A stored "nothing found" has the words that were searched for. The next search finds that finding, and its

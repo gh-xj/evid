@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -138,6 +139,9 @@ pub fn about(
                 Answer::refused(format!("{text:?} fits {many}: write one of them"))
             }
         };
+        // The run ends here: to give this memory back piece by piece takes longer than to end.
+        mem::forget(story);
+        mem::forget(shelf);
         return Answer { store: store.shown.clone(), ..answer };
     }
     Answer::unseen(format!("there is no store at {none}, and none above this folder"))

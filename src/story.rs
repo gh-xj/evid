@@ -2,12 +2,13 @@
 //! docs/format.md says: which originals there are, where their bytes lie, which hand-overs
 //! count and at what time, and which is the newest of a name.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::bytes::{self, Prefix};
 use crate::day::Moment;
+use crate::each;
 use crate::name::{Original, Place};
 use crate::note::{Kind, Line};
 use crate::shelf::{Noted, Shelf};
@@ -139,7 +140,7 @@ pub struct Story<'s> {
     pub shelf: &'s Shelf,
     /// In the order of their paths.
     pub things: Vec<Thing<'s>>,
-    by_digits: BTreeMap<String, Vec<usize>>,
+    by_digits: HashMap<String, Vec<usize>>,
     /// The versions of each name, the newest last; and what failed commands printed for it.
     versions: Named<'s>,
     tries: Named<'s>,
@@ -174,12 +175,14 @@ impl<'s> Story<'s> {
         let mut parts: BTreeMap<Original, Part> = BTreeMap::new();
         let void = void(shelf);
         let marks = marks(shelf, &void);
-        for noted in shelf.lines.iter().filter(|noted| noted.line.kind == Kind::Came) {
+        let came = shelf.lines.iter().filter(|noted| noted.line.kind == Kind::Came);
+        let came: Vec<&Noted> = came.collect();
+        let told = each(&came, |noted| (time(noted), judged(shelf, noted, &void, &marks)));
+        for (noted, (time, told)) in came.into_iter().zip(told) {
             let line = &noted.line;
-            let time = time(noted);
             let is_ahead = now.age(&time) > DAY;
             ahead.extend(is_ahead.then_some(line));
-            for (at, wrong) in judged(shelf, noted, &void, &marks) {
+            for (at, wrong) in told {
                 let part = parts.entry(at).or_insert(Part { is_news: true, ..Part::default() });
                 match wrong {
                     Some(wrong) => part.wrong.push((line, wrong)),
@@ -193,14 +196,16 @@ impl<'s> Story<'s> {
         }
         parts.values_mut().for_each(Part::settle);
         for file in &shelf.files {
-            parts.entry(file.clone()).or_default();
+            if !parts.contains_key(file) {
+                parts.insert(file.clone(), Part::default());
+            }
         }
         let mut things: Vec<Thing> = Vec::new();
         for (at, part) in parts {
             let (Part { looks, wrong, is_news }, lies, told) = (part, Lies::Here, Told::Beside);
             things.push(Thing { at, looks, wrong, is_news, lies, told, on_disk: 0 });
         }
-        let mut by_digits = BTreeMap::new();
+        let mut by_digits = HashMap::new();
         for (number, thing) in things.iter().enumerate() {
             by_digits.entry(thing.at.file.digits.clone()).or_insert_with(Vec::new).push(number);
         }
@@ -361,7 +366,8 @@ impl<'s> Story<'s> {
                 named.entry(key).or_default().push((order, number));
             }
         }
-        for all in self.versions.values_mut().chain(self.tries.values_mut()) {
+        let all = self.versions.values_mut().chain(self.tries.values_mut());
+        for all in all.filter(|all| all.len() > 1) {
             all.sort();
             // What was moved within its folder stands there twice: under its old path, which is
             // empty, and under its new one.
@@ -500,6 +506,10 @@ impl<'s> Story<'s> {
     /// Some things, none of them twice: what somebody moved by hand counts where it lies now,
     /// if that is one of them.
     pub fn once<'t>(&self, some: Vec<&'t Thing<'s>>) -> Vec<&'t Thing<'s>> {
+        let is_moved = |thing: &Thing| matches!(thing.lies, Lies::Moved(_));
+        if !some.iter().any(|thing| is_moved(thing)) {
+            return some;
+        }
         let there: BTreeSet<&Original> = some.iter().map(|thing| &thing.at).collect();
         let is_twice = |thing: &Thing| {
             let mut same = self.with_digits(&thing.at.file.digits);

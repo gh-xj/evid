@@ -458,6 +458,18 @@ fn e079_an_encoded_letter_a_page_and_escaped_data_are_read_the_same_four_ways() 
     }
 }
 
+// a sentence that a person sees when opening it is found by the search
+#[test]
+fn e079_the_codes_of_a_terminal_in_one_message_hide_none() {
+    let world = world();
+    let log = "{\"body\":\"caf\\u00e9 open\"}\n{\"body\":\"\u{1b}[31mclosed\"}\n";
+    keep(&world, "log", "run.jsonl", log.as_bytes());
+    for words in ["café open", "closed"] {
+        let found = search(&world, words);
+        assert_eq!(hits(&found), ["run.jsonl"], "{words}: {found:?}");
+    }
+}
+
 // and an agent without the program finds the same sentence by a plain text search over the folders,
 // or the written layout says which stored things such a search cannot reach.
 #[test]

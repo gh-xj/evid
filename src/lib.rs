@@ -116,19 +116,28 @@ fn run_on(surface: &Surface, words: Vec<OsString>) -> Exit {
 }
 
 /// Does the same work for each of many things, on all processors at once, and gives what came
-/// of it in their order.
+/// of it in their order. A few begin at the end: the system opens one file after another, however
+/// many ask, so where the biggest come first, it opens the small ones while these are read.
 fn each<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let [taken, front, back] = [(); 3].map(|()| AtomicUsize::new(0));
+    let done = Mutex::new(Vec::new());
     let workers = thread::available_parallelism().map_or(1, usize::from).min(all.len());
-    let taken = || {
-        let number = next.fetch_add(1, Ordering::Relaxed);
+    let next = |count: &AtomicUsize| count.fetch_add(1, Ordering::Relaxed);
+    let one = |is_back: bool| {
+        if next(&taken) >= all.len() {
+            return None;
+        }
+        let number = if is_back { all.len() - 1 - next(&back) } else { next(&front) };
         all.get(number).map(|one| (number, work(one)))
     };
-    let run = || {
-        let some: Vec<(usize, R)> = iter::from_fn(taken).collect();
+    let run = |is_back: bool| {
+        let some: Vec<(usize, R)> = iter::from_fn(|| one(is_back)).collect();
         done.lock().unwrap_or_else(|stopped| stopped.into_inner()).extend(some);
     };
-    thread::scope(|scope| (0..workers).for_each(|_| drop(scope.spawn(run))));
+    let run = &run;
+    thread::scope(|scope| {
+        (0..workers).for_each(|worker| drop(scope.spawn(move || run(worker % 4 == 0))));
+    });
     let mut done = done.into_inner().unwrap_or_else(|stopped| stopped.into_inner());
     done.sort_by_key(|(number, _)| *number);
     done.into_iter().map(|(_, result)| result).collect()

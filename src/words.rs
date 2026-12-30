@@ -1,9 +1,12 @@
 //! Words against a text: in which of its lines they stand, whether a quote is there letter by
 //! letter or only nearly, and which passage comes nearest to one that is not.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::iter;
+use std::str::CharIndices;
 
 use memchr::memmem;
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
@@ -14,6 +17,10 @@ use crate::text::{CELL, JOINT, Text};
 /// in the next one, so that a phrase which goes over the border is found.
 const PART: usize = 4 << 20;
 const AGAIN: usize = 4 << 10;
+/// So much, where it does not matter how a text is parted.
+const STEP: usize = 128 << 10;
+/// So many bytes a processor compares at once, or nearly.
+const BLOCK: usize = 32;
 /// So many signs are shown around a quote.
 const SHOWN: usize = 300;
 /// No number is as long as that.
@@ -21,98 +28,199 @@ const NUMBER: usize = 40;
 /// It begins a code by which a program colours what it prints.
 const ESC: char = '\u{1b}';
 
+thread_local! {
+    /// The memory for a part of a text, and for its folded form, from one text to the next:
+    /// to ask for new memory each time takes longer than the search.
+    static HELD: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    static SMALL: Cell<String> = const { Cell::new(String::new()) };
+}
+
 /// Reads a text part by part, each made of whole lines. With it come the number of its first
 /// line, and of the first one that comes again in the next part, with what follows it there.
 pub fn parts(source: &mut dyn Read, each: &mut dyn FnMut(usize, usize, &str)) -> io::Result<()> {
-    let (mut held, mut line) = (Vec::new(), 1);
+    let (mut held, mut line) = (HELD.take(), 1);
+    held.clear();
     loop {
         if source.take(PART as u64).read_to_end(&mut held)? == 0 {
             if !held.is_empty() {
-                each(line, usize::MAX, &String::from_utf8_lossy(&held));
+                each(line, usize::MAX, &as_text(&held));
             }
+            // A text that is one line of a gigabyte is not a reason to hold on to one.
+            held.clear();
+            held.shrink_to(PART * 2);
+            HELD.set(held);
             return Ok(());
         }
         let sure = held.get(..held.len().saturating_sub(AGAIN)).unwrap_or_default();
         let Some(end) = memchr::memrchr(b'\n', sure) else { continue };
         let again = line + memchr::memchr_iter(b'\n', sure).count();
         let whole = memchr::memrchr(b'\n', &held).unwrap_or(end);
-        each(line, again, &String::from_utf8_lossy(held.get(..whole).unwrap_or_default()));
+        each(line, again, &as_text(held.get(..whole).unwrap_or_default()));
         held.drain(..=end);
         line = again;
     }
 }
 
-/// The letters of a text with their places, without the codes by which a program colours what it
-/// prints: `ESC [`, some signs and a letter, or `ESC ]` up to its end.
-fn seen(text: &str) -> impl Iterator<Item = (usize, char)> {
+/// Bytes as text, with a mark where they are none. The first way does the same as the second
+/// for nearly all, and is several times faster.
+fn as_text(bytes: &[u8]) -> Cow<'_, str> {
+    str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Cow::Borrowed)
+}
+
+/// Passes over a code by which a program colours what it prints, from behind its `ESC`: `[`,
+/// some signs and a letter, or `]` up to its end.
+fn pass_colour(signs: &mut CharIndices) {
+    match signs.next() {
+        Some((_, '[')) => signs.find(|(_, sign)| ('@'..='~').contains(sign)),
+        Some((_, ']')) => signs.find(|(_, sign)| matches!(sign, '\u{7}' | '\\')),
+        _ => None,
+    };
+}
+
+/// The letters of a text, without the codes that colour it.
+fn seen(text: &str) -> impl Iterator<Item = char> {
     let mut signs = text.char_indices();
     iter::from_fn(move || {
         loop {
-            let (at, sign) = signs.next()?;
+            let (_, sign) = signs.next()?;
             if sign != ESC {
-                return Some((at, sign));
+                return Some(sign);
             }
-            match signs.next()? {
-                (_, '[') => signs.by_ref().find(|(_, sign)| ('@'..='~').contains(sign)),
-                (_, ']') => signs.by_ref().find(|(_, sign)| matches!(sign, '\u{7}' | '\\')),
-                _ => None,
-            };
+            pass_colour(&mut signs);
         }
     })
 }
 
+/// What a folded text is written into, each letter with the place where it stands in the text.
+trait Folded {
+    fn letter(&mut self, letter: char, at: usize);
+
+    /// The same for signs of ASCII without a blank between them, as they stand there. Nearly
+    /// all of a big text comes this way: what can take them at once has to.
+    fn run(&mut self, run: &str, at: usize) {
+        for (behind, sign) in run.char_indices() {
+            self.letter(sign.to_ascii_lowercase(), at + behind);
+        }
+    }
+}
+
+impl Folded for String {
+    fn letter(&mut self, letter: char, _: usize) {
+        self.push(letter);
+    }
+
+    fn run(&mut self, run: &str, _: usize) {
+        let from = self.len();
+        self.push_str(run);
+        self.get_mut(from..).unwrap_or_default().make_ascii_lowercase();
+    }
+}
+
+/// How many printable signs of ASCII stand at the beginning of a text. After a few it looks at
+/// many at once: an address or an encoded picture is one run of thousands.
+fn run_of(text: &[u8]) -> usize {
+    let is_sign = |byte: &&u8| byte.is_ascii_graphic();
+    let few = text.iter().take(BLOCK).take_while(is_sign).count();
+    if few < BLOCK {
+        return few;
+    }
+    let is_run = |block: &&[u8]| block.iter().fold(true, |all, byte| all & byte.is_ascii_graphic());
+    let many = text.chunks_exact(BLOCK).take_while(is_run).count() * BLOCK;
+    many + text.iter().skip(many).take_while(is_sign).count()
+}
+
 /// Gives the letters of a text as a search sees them, each with where it stands: without
 /// capitals, width and accents, any run of blanks as one, and none beside a Chinese letter.
-fn fold(text: &str, mut put: impl FnMut(char, usize)) {
-    // Whether the letter before is one that takes no blank; none, at the beginning.
-    let (mut before, mut blank) = (None, None);
-    for (at, letter) in seen(text) {
-        if letter.is_whitespace() {
-            blank = blank.or(Some(at));
-            continue;
-        }
-        let is_tight = is_tight(letter);
-        let mut one = |small: char| {
-            if let Some(blank) = blank.take()
-                && before == Some(false)
-                && !is_tight
-            {
-                put(' ', blank);
-            }
-            before = Some(is_tight);
-            put(small, at);
-        };
-        match letter {
-            '!'..='~' => one(letter.to_ascii_lowercase()),
-            '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' => {}
-            '‘' | '’' | '‚' | '′' => one('\''),
-            '“' | '”' | '„' | '″' | '«' | '»' => one('"'),
-            '−' | '\u{2010}' | '\u{2011}' => one('-'),
-            '\u{4e00}'..='\u{9fff}' => one(letter),
-            // Only accents go: in Japan and India such marks make another letter.
-            _ => decompose_compatible(letter, |part| {
-                if !matches!(part, '\u{300}'..='\u{36f}') && !part.is_whitespace() {
-                    part.to_lowercase().for_each(&mut one);
+fn fold(text: &str, out: &mut impl Folded) {
+    Folding::default().go_on(text, out);
+}
+
+/// What has to be known of a text up to a place in order to go on from there.
+#[derive(Default)]
+struct Folding {
+    /// Whether the letter before is one that takes no blank; none, at the beginning.
+    before: Option<bool>,
+    /// Where the blanks began that stand behind it.
+    blank: Option<usize>,
+}
+
+impl Folding {
+    fn go_on(&mut self, text: &str, out: &mut impl Folded) {
+        let Folding { before, blank } = self;
+        let mut next = 0;
+        loop {
+            let (at, rest) = (next, text.get(next..).unwrap_or_default());
+            let run = run_of(rest.as_bytes());
+            if run > 0 {
+                if let Some(blank) = blank.take()
+                    && *before == Some(false)
+                {
+                    out.letter(' ', blank);
                 }
-            }),
+                *before = Some(false);
+                out.run(rest.get(..run).unwrap_or_default(), at);
+                next += run;
+                continue;
+            }
+            let mut signs = rest.char_indices();
+            let Some((_, letter)) = signs.next() else { return };
+            if letter == ESC {
+                pass_colour(&mut signs);
+            }
+            next += signs.offset();
+            if letter == ESC {
+                continue;
+            }
+            if letter.is_whitespace() {
+                *blank = blank.or(Some(at));
+                continue;
+            }
+            let is_tight = is_tight(letter);
+            let mut one = |small: char| {
+                if let Some(blank) = blank.take()
+                    && *before == Some(false)
+                    && !is_tight
+                {
+                    out.letter(' ', blank);
+                }
+                *before = Some(is_tight);
+                out.letter(small, at);
+            };
+            match letter {
+                '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' => {}
+                '‘' | '’' | '‚' | '′' => one('\''),
+                '“' | '”' | '„' | '″' | '«' | '»' => one('"'),
+                '−' | '\u{2010}' | '\u{2011}' => one('-'),
+                '\u{4e00}'..='\u{9fff}' => one(letter),
+                // Only accents go: in Japan and India such marks make another letter.
+                _ => decompose_compatible(letter, |part| {
+                    if !matches!(part, '\u{300}'..='\u{36f}') && !part.is_whitespace() {
+                        part.to_lowercase().for_each(&mut one);
+                    }
+                }),
+            }
         }
     }
 }
 
 pub fn folded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    fold(text, |letter, _| out.push(letter));
+    fold(text, &mut out);
     out
 }
 
-/// The same, with the place in the text of each of its bytes.
+/// A folded text, and the place in the text of each of its bytes.
+impl Folded for (String, Vec<usize>) {
+    fn letter(&mut self, letter: char, at: usize) {
+        self.0.push(letter);
+        self.1.extend(iter::repeat_n(at, letter.len_utf8()));
+    }
+}
+
 fn folded_with_places(text: &str) -> (String, Vec<usize>) {
-    let (mut small, mut places) = (String::with_capacity(text.len()), Vec::new());
-    fold(text, |letter, at| {
-        places.extend(iter::repeat_n(at, letter.len_utf8()));
-        small.push(letter);
-    });
-    (small, places)
+    let mut both = (String::with_capacity(text.len()), Vec::with_capacity(text.len()));
+    fold(text, &mut both);
+    both
 }
 
 /// Chinese and Japanese letters: their writers set no blanks between words.
@@ -298,17 +406,45 @@ pub struct Seen {
     pub inside: u128,
 }
 
+/// A folded text that is made of lines or of letters: where these begin in the text, and in
+/// what it became; and where cells begin or end there.
+struct Lined<'s> {
+    starts: &'s [usize],
+    small: String,
+    at_small: Vec<usize>,
+    borders: Vec<usize>,
+}
+
+impl Lined<'_> {
+    /// All that begins up to this place of the text begins here.
+    fn begin(&mut self, at: usize) {
+        while self.starts.get(self.at_small.len()).is_some_and(|start| *start <= at) {
+            self.at_small.push(self.small.len());
+        }
+    }
+}
+
+impl Folded for Lined<'_> {
+    fn letter(&mut self, letter: char, at: usize) {
+        self.begin(at);
+        if letter == CELL { self.borders.push(self.small.len()) } else { self.small.push(letter) }
+    }
+
+    /// A line begins behind the end of another: never inside a run, which has no blank.
+    fn run(&mut self, run: &str, at: usize) {
+        self.begin(at);
+        self.small.run(run, at);
+    }
+}
+
 /// Finds words, each a phrase in its folded form, in a text that is made of lines or of
 /// letters: `starts` are the places where these begin, the first of them 0.
 pub fn find(text: &str, starts: &[usize], words: &[String]) -> BTreeMap<usize, Seen> {
-    let (mut small, mut at_small) = (String::with_capacity(text.len()), Vec::new());
-    let mut borders = Vec::new();
-    fold(text, |letter, at| {
-        while starts.get(at_small.len()).is_some_and(|start| *start <= at) {
-            at_small.push(small.len());
-        }
-        if letter == CELL { borders.push(small.len()) } else { small.push(letter) }
-    });
+    let mut small = SMALL.take();
+    small.clear();
+    let mut lined = Lined { starts, small, at_small: Vec::new(), borders: Vec::new() };
+    fold(text, &mut lined);
+    let Lined { mut small, at_small, borders, .. } = lined;
     let mut found: BTreeMap<usize, Seen> = BTreeMap::new();
     for (number, word) in words.iter().enumerate().filter(|(_, word)| !word.is_empty()) {
         for at in memmem::find_iter(small.as_bytes(), word.as_bytes()) {
@@ -320,7 +456,55 @@ pub fn find(text: &str, starts: &[usize], words: &[String]) -> BTreeMap<usize, S
             }
         }
     }
+    small.clear();
+    small.shrink_to(PART * 2);
+    SMALL.set(small);
     found
+}
+
+/// Which of the words can stand somewhere in a text, be it inside longer ones: one bit for each;
+/// `None` where that is not sure. It asks nothing of lines, so a text goes through it in steps
+/// that are small enough to stay near the processor.
+pub fn inside(source: &mut dyn Read, words: &[String]) -> io::Result<Option<u128>> {
+    let longest = words.iter().map(String::len).max().unwrap_or_default();
+    let (mut held, mut small, mut folding) = (HELD.take(), SMALL.take(), Folding::default());
+    small.clear();
+    held.resize(STEP.max(held.len()), 0);
+    let mut lined = Lined { starts: &[], small, at_small: Vec::new(), borders: Vec::new() };
+    let (mut seen, mut cut) = (0, 0);
+    loop {
+        let read = source.read(held.get_mut(cut..).unwrap_or_default())?;
+        let bytes = held.get(..cut + read).unwrap_or_default();
+        // The last letter may be cut.
+        let (text, rest) = match str::from_utf8(bytes) {
+            Ok(text) => (text, 0),
+            Err(at) => {
+                let (whole, rest) = bytes.split_at_checked(at.valid_up_to()).unwrap_or_default();
+                (str::from_utf8(whole).unwrap_or_default(), rest.len())
+            }
+        };
+        if rest > 3 || read == 0 && rest > 0 || memchr::memchr(ESC as u8, bytes).is_some() {
+            return Ok(None);
+        }
+        folding.go_on(text, &mut lined);
+        for (number, word) in words.iter().enumerate().filter(|(_, word)| !word.is_empty()) {
+            let is_there = || memmem::find(lined.small.as_bytes(), word.as_bytes()).is_some();
+            seen |= u128::from(seen >> number & 1 == 1 || is_there()) << number;
+        }
+        if read == 0 {
+            break;
+        }
+        let end = text.len();
+        held.copy_within(end..end + rest, 0);
+        cut = rest;
+        // A word may begin in this step and end in the next.
+        let from = lined.small.len().saturating_sub(longest);
+        lined.small.drain(..lined.small.floor_char_boundary(from));
+        lined.borders.clear();
+    }
+    HELD.set(held);
+    SMALL.set(lined.small);
+    Ok(Some(seen))
 }
 
 /// The places where the lines of a text begin.
@@ -427,7 +611,7 @@ fn visible(text: &str) -> String {
     if text.is_ascii() && !text.contains(ESC) {
         return text.to_owned();
     }
-    seen(text).map(|(_, sign)| sign).filter(is_seen).collect()
+    seen(text).filter(is_seen).collect()
 }
 
 /// The sentence that stands at a place of a text without line ends. No more is looked at than
@@ -488,4 +672,60 @@ fn nearest(text: &str, words: &str) -> Option<String> {
     }
     let at = places.get(best.1).copied().unwrap_or_default();
     (best.0 > 0 && best.0 * 2 >= wanted.len()).then(|| cut(text, at, SHOWN))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hands a text out in pieces of so many bytes.
+    struct Pieces<'t>(&'t [u8], usize);
+
+    impl Read for Pieces<'_> {
+        fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+            let (piece, rest) = self.0.split_at(self.1.min(self.0.len()));
+            self.0 = rest;
+            (&mut &*piece).read(room)
+        }
+    }
+
+    #[test]
+    fn the_quick_look_sees_the_same_words_as_the_search_wherever_a_text_is_parted() {
+        let parts = [
+            "a",
+            "B",
+            "1",
+            ",",
+            " ",
+            "\n",
+            "\u{a0}",
+            "\u{ad}",
+            "\u{1e}",
+            "\u{1f}",
+            "\u{1b}[1m",
+            "é",
+            "e\u{301}",
+            "ﬁ",
+            "Ａ",
+            "ß",
+            "费",
+            "，",
+            "か\u{3099}",
+            "😀",
+        ];
+        let words = ["ab", "a b", "a a", "1,1", "e", "fi", "ssa", "费", "a费", "费a", "，", "が"];
+        let words = words.map(phrase);
+        for number in 0..parts.len().pow(3) {
+            let part = |at: u32| parts[number / parts.len().pow(at) % parts.len()];
+            let text = [part(0), part(1), part(2)].concat();
+            let found = find(&text, &lines(&text), &words);
+            let there = found.values().fold(0, |all, seen| all | seen.inside);
+            for size in [1, 2, 3, 100] {
+                let seen = inside(&mut Pieces(text.as_bytes(), size), &words).unwrap();
+                // It leaves a text with the codes of a terminal to the search.
+                let is_same = seen == Some(there) || seen.is_none() && text.contains(ESC);
+                assert!(is_same, "{text:?} in pieces of {size}: {seen:?}, and not {there:b}");
+            }
+        }
+    }
 }

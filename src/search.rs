@@ -2,6 +2,7 @@
 //! answers one question. If it finds nothing, looser questions are asked in the same way, and
 //! what they find is marked with what was loosened.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -20,7 +21,7 @@ use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, rows_of, wi
 use crate::view;
 use crate::what::{self, Meant};
 use crate::words::{
-    Seen, around, find, folded, has_several, lines, parts, phrase, pieces, squeezed,
+    Seen, around, find, folded, has_several, inside, lines, parts, phrase, pieces, squeezed,
 };
 use crate::{Exit, each};
 
@@ -35,9 +36,26 @@ const WORDS: usize = 100;
 /// Lines of an original, from and to.
 type Lines = Option<(usize, usize)>;
 
-/// How many parts of a thing were not read, and why what was not found in it may be there all
-/// the same; or why it has no words.
-type Unread = Result<(usize, &'static str), NoWords>;
+/// How near the lines come to a question, whoever they are from and of whatever time: the
+/// words are in none of them, or only inside longer ones, or as they were asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Near {
+    #[default]
+    Nowhere,
+    Inside,
+    There,
+}
+
+/// What there is to know of a thing that was read; or why it has no words.
+type Known = Result<Whole, NoWords>;
+
+/// How many parts of a thing were not read; why what was not found in it may be there all the
+/// same; and whether it is a page, which carries data beside what a reader sees.
+struct Whole {
+    unread: usize,
+    doubt: &'static str,
+    is_page: bool,
+}
 
 /// What puts hits in order, the best first.
 type Rank = (Reverse<u32>, Duration, Reverse<Moment>, Lines);
@@ -115,7 +133,10 @@ struct Found<'a, 's> {
     things: Vec<&'a Thing<'s>>,
     count: usize,
     of: usize,
+    near: Near,
     hits: Vec<(usize, Hit)>,
+    /// Those of the things that are pages, or could be.
+    pages: Vec<&'a Thing<'s>>,
     mute: usize,
     /// Parts of letters that nothing here reads.
     unread: usize,
@@ -193,7 +214,7 @@ impl Asks {
         }
         let older = self.loosened(Loose::Version).map_or(0, |asks| asks.things(story).len());
         let outside = self.loosened(Loose::Place).map(|asks| asks.pass(story));
-        let (more, unread) = outside.map_or((0, 0), |all| (all.count, all.not_read()));
+        let (more, unread) = outside.as_ref().map_or((0, 0), |all| (all.count, all.not_read()));
         let wrong = story.things.iter().filter(|thing| thing.is_mistake() && self.is_meant(thing));
         for (count, what) in [
             (older, "older versions passed over"),
@@ -232,18 +253,38 @@ impl Asks {
             (Exit::CouldNot, why.to_owned())
         };
         let mut answer = Answer::new(exit, Some(format!("no line has {asked}; {read}; {why}")));
+        answer.rows = self.nearly(story, &found, outside);
+        answer.missing(found.missed, Exit::No)
+    }
+
+    /// What looser questions find where no line fits: the best of each. Each of them reads all
+    /// things once more, but where it is known what it will find.
+    fn nearly(&self, story: &Story, found: &Found, mut outside: Option<Found>) -> Vec<Row> {
+        let mut rows = Vec::new();
         for loose in
             [Loose::Version, Loose::Border, Loose::Data, Loose::Time, Loose::Whom, Loose::Place]
         {
             let Some(asks) = self.loosened(loose) else { continue };
-            answer.rows.extend(asks.rows(story, &asks.pass(story), NEAR));
+            let more = match loose {
+                Loose::Border if found.near < Near::Inside => None,
+                Loose::Time | Loose::Whom if found.near < Near::There => None,
+                Loose::Data => Some(asks.pass_over(story, found.pages.clone())),
+                Loose::Place => outside.take(),
+                Loose::Nothing
+                | Loose::Version
+                | Loose::Border
+                | Loose::Time
+                | Loose::Whom
+                | Loose::Words => Some(asks.pass(story)),
+            };
+            rows.extend(more.map(|more| asks.rows(story, &more, NEAR)).unwrap_or_default());
         }
-        if let Some(asks) = self.loosened(Loose::Words).filter(|_| answer.rows.is_empty()) {
-            let words = self.words.iter().flat_map(|word| pieces(word)).take(WORDS).collect();
-            let asks = Asks { words, ..asks };
-            answer.rows = asks.rows(story, &asks.pass(story), NEAR);
-        }
-        answer.missing(found.missed, Exit::No)
+        let words = self.words.iter().flat_map(|word| pieces(word)).take(WORDS);
+        let asks = self.loosened(Loose::Words).filter(|_| rows.is_empty());
+        let asks = asks.map(|asks| Asks { words: words.collect(), ..asks });
+        // One word is no looser than itself.
+        let asks = asks.filter(|asks| self.words.len() > 1 || asks.words != self.words);
+        asks.map_or(rows, |asks| asks.rows(story, &asks.pass(story), NEAR))
     }
 
     /// The question, as it was understood.
@@ -285,25 +326,41 @@ impl Asks {
     }
 
     fn things<'a, 's>(&self, story: &'a Story<'s>) -> Vec<&'a Thing<'s>> {
-        story.once(story.things.iter().filter(|thing| self.is_in_reach(story, thing)).collect())
+        let is_in_reach = each(&story.things, |thing| self.is_in_reach(story, thing));
+        let things = story.things.iter().zip(is_in_reach).filter(|(_, is_in_reach)| *is_in_reach);
+        story.once(things.map(|(thing, _)| thing).collect())
     }
 
     fn pass<'a, 's>(&self, story: &'a Story<'s>) -> Found<'a, 's> {
-        let mut found = Found { things: self.things(story), ..Found::default() };
-        let read = each(&found.things, |thing| self.read(story, thing));
-        for (number, (count, hits, unread)) in read.into_iter().enumerate() {
-            let Some(thing) = found.things.get(number) else { continue };
+        self.pass_over(story, self.things(story))
+    }
+
+    fn pass_over<'a, 's>(&self, story: &'a Story<'s>, things: Vec<&'a Thing<'s>>) -> Found<'a, 's> {
+        let mut found = Found { things, ..Found::default() };
+        // The biggest first: else one that comes last is waited for.
+        let mut order: Vec<(usize, &Thing)> = found.things.iter().copied().enumerate().collect();
+        order.sort_by_key(|(_, thing)| Reverse(thing.size()));
+        let read = each(&order, |(_, thing)| self.read(story, thing));
+        let mut read: Vec<_> = order.into_iter().zip(read).collect();
+        read.sort_by_key(|((number, _), _)| *number);
+        for ((number, thing), (count, hits, near, known)) in read {
+            found.pages.extend(match &known {
+                Ok(whole) => whole.is_page.then_some(thing),
+                Err(NoWords::Unread(_)) => Some(thing),
+                Err(NoWords::Mute) => None,
+            });
+            found.near = found.near.max(near);
             found.count += count;
             found.of += usize::from(count > 0);
             found.hits.extend(hits.into_iter().map(|hit| (number, hit)));
-            match unread {
+            match known {
                 Err(NoWords::Unread(_)) if story.shelf.is_away(&thing.at.place) => {
                     found.away.push(&thing.at.place);
                 }
                 Err(NoWords::Unread(why)) => found.missed.push(Missed::new(story.cite(thing), why)),
                 Err(NoWords::Mute) => found.mute += 1,
-                Ok((parts, doubt)) => {
-                    found.unread += parts;
+                Ok(Whole { unread, doubt, .. }) => {
+                    found.unread += unread;
                     let missed = || Missed::new(story.cite(thing), doubt);
                     found.missed.extend((!doubt.is_empty()).then(missed));
                 }
@@ -379,9 +436,9 @@ impl Asks {
         hits().filter_map(row).collect()
     }
 
-    /// Reads one thing: how many of its lines fit, the best of them, and what was not read of
-    /// it. Its name and its notes count as standing in each of its lines.
-    fn read(&self, story: &Story, thing: &Thing) -> (usize, Vec<Hit>, Unread) {
+    /// Reads one thing: how many of its lines fit, the best of them, how near the others come,
+    /// and what was not read of it. Its name and its notes count as standing in each of its lines.
+    fn read(&self, story: &Story, thing: &Thing) -> (usize, Vec<Hit>, Near, Known) {
         let mut told = format!("{} {}", thing.at.place, thing.at.file.given());
         for look in &thing.looks {
             for key in ["name", "from", "by", "ran", "quote"] {
@@ -390,9 +447,13 @@ impl Asks {
             }
         }
         let told = find(&told, &[0], &self.words).remove(&0).unwrap_or_default();
-        let (mut count, mut hits) = (0, Vec::new());
+        let (mut count, mut hits, mut near) = (0, Vec::new(), Near::Nowhere);
         let mut worst = None;
         let mut judge = |one: OneLine| {
+            near = near.max(self.near(one.seen, told));
+            if !self.has_words(one.seen, told) {
+                return;
+            }
             let own = told_by(one.raw, one.units);
             // Without words, a line that tells neither its time nor its sender is no answer.
             if self.words.is_empty() && own.whom.is_empty() && own.time.is_none() {
@@ -411,14 +472,15 @@ impl Asks {
                 worst = self.best(&mut hits);
             }
         };
-        let unread = match lies(story, thing).filter(|not| not.exit != Exit::Yes) {
+        let known = match lies(story, thing).filter(|not| not.exit != Exit::Yes) {
             Some(not) => Err(NoWords::Unread(not.why)),
-            None => self.lines_of(story, thing, &mut judge),
+            None => self.lines_of(story, thing, told, &mut judge),
         };
         // It was found out at its end that the bytes are not what they were.
-        if unread.is_err() {
+        if known.is_err() {
             (count, hits) = (0, Vec::new());
         }
+        near = near.max(self.near(told, told));
         if count == 0
             && self.has_words(told, told)
             && let Some(hit) = self.judge(thing, told, told, Own::default())
@@ -426,7 +488,7 @@ impl Asks {
             (count, hits) = (1, vec![hit]);
         }
         self.best(&mut hits);
-        (count, hits, unread)
+        (count, hits, near, known)
     }
 
     /// Leaves of some hits the best, in their order, and gives the rank of the last of them.
@@ -437,8 +499,14 @@ impl Asks {
     }
 
     /// Hands over the lines of a thing that could fit, and counts the parts of letters that
-    /// nothing here reads.
-    fn lines_of(&self, story: &Story, thing: &Thing, each: &mut dyn FnMut(OneLine)) -> Unread {
+    /// nothing here reads. `told` are the words that stand in its name and its notes.
+    fn lines_of(
+        &self,
+        story: &Story,
+        thing: &Thing,
+        told: Seen,
+        each: &mut dyn FnMut(OneLine),
+    ) -> Known {
         if self.loose == Loose::Data {
             for one in view::data(&story.path(thing), &thing.at).unwrap_or_default() {
                 // A word alone is a name or a number there.
@@ -448,24 +516,31 @@ impl Asks {
                 let whole = Part { first: 1, raw: &text, shown: &text, names };
                 self.part(&whole, [&starts, &starts], one.units, each);
             }
-            return Ok((0, ""));
+            return Ok(Whole { unread: 0, doubt: "", is_page: true });
         }
         let text = view::open(&story.shelf.store, &story.path(thing), &thing.at)?;
-        let (units, doubt) = (text.units, text.doubt);
+        let units = text.units;
+        let whole = Whole { unread: 0, doubt: text.doubt, is_page: text.is_page };
+        let copy = text.copy.as_ref().filter(|_| !self.words.is_empty());
+        let seen = copy.and_then(|mut copy| inside(&mut copy, &self.words).ok()?);
+        if seen.is_some_and(|seen| !self.can_have_words(seen, told)) {
+            return Ok(whole);
+        }
         if units == Units::Letters {
             let text = view::all(text)?;
             let (starts, names): (Vec<usize>, Vec<Lines>) = letters(&text).into_iter().unzip();
-            let whole = Part { first: 1, raw: &text, shown: &without_own(&text), names };
-            self.part(&whole, [&starts, &starts], units, each);
-            return Ok((text.lines().filter(|line| line.ends_with(UNREAD)).count(), doubt));
+            let all = Part { first: 1, raw: &text, shown: &without_own(&text), names };
+            self.part(&all, [&starts, &starts], units, each);
+            let unread = text.lines().filter(|line| line.ends_with(UNREAD)).count();
+            return Ok(Whole { unread, ..whole });
         }
         let mut source = text.text;
         let read = parts(&mut source, &mut |first, again, raw| {
             let shown = match units {
-                Units::Messages => json::text(raw),
-                Units::Cells => cells(raw),
-                Units::Paragraphs => without_own(raw),
-                Units::Lines | Units::Letters => raw.to_owned(),
+                Units::Messages => Cow::Owned(json::text(raw)),
+                Units::Cells => Cow::Owned(cells(raw)),
+                Units::Paragraphs => Cow::Owned(without_own(raw)),
+                Units::Lines | Units::Letters => Cow::Borrowed(raw),
             };
             let (mut raws, mut starts, mut names) = (lines(raw), lines(&shown), Vec::new());
             if units == Units::Cells {
@@ -484,7 +559,7 @@ impl Asks {
                 }
             });
         });
-        read.map(|()| (0, doubt)).map_err(|why| NoWords::Unread(why.to_string()))
+        read.map(|()| whole).map_err(|why| NoWords::Unread(why.to_string()))
     }
 
     /// The same for a part of a text; `starts` is where its lines begin, as they stand there
@@ -512,17 +587,35 @@ impl Asks {
 
     /// Whether something that has these words, or is told of a thing with those, has enough.
     fn has_words(&self, seen: Seen, told: Seen) -> bool {
-        let all = (1_u128 << self.words.len()) - 1;
         match self.loose {
             Loose::Words => seen.whole != 0,
-            Loose::Border => seen.inside != 0 && (seen.inside | told.inside) == all,
+            Loose::Border => self.near(seen, told) >= Near::Inside,
             Loose::Nothing
             | Loose::Version
             | Loose::Data
             | Loose::Time
             | Loose::Whom
-            | Loose::Place => (seen.whole != 0 || all == 0) && (seen.whole | told.whole) == all,
+            | Loose::Place => self.near(seen, told) == Near::There,
         }
+    }
+
+    /// How near something that has these words comes, if it is told of a thing with those.
+    fn near(&self, seen: Seen, told: Seen) -> Near {
+        let all = (1_u128 << self.words.len()) - 1;
+        if (seen.whole != 0 || all == 0) && (seen.whole | told.whole) == all {
+            Near::There
+        } else if seen.inside != 0 && (seen.inside | told.inside) == all {
+            Near::Inside
+        } else {
+            Near::Nowhere
+        }
+    }
+
+    /// Whether some line of a text can have enough of the words, if these are all that stand in
+    /// it, be it inside longer ones.
+    fn can_have_words(&self, seen: u128, told: Seen) -> bool {
+        let all = Seen { whole: 0, inside: seen };
+        self.loose == Loose::Words && seen != 0 || self.near(all, told) >= Near::Inside
     }
 
     /// Whether a line fits, with the sender and the time that it tells of itself; if it tells

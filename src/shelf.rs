@@ -1,9 +1,10 @@
 //! Reads all that a store says of itself: which files lie where, and the lines of notes. It
 //! judges nothing (`story` does), opens no original, and says what it could not read.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
@@ -11,6 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::answer::Missed;
 use crate::bytes::{is_temporary, open_plain};
 use crate::day::Moment;
+use crate::each;
 use crate::name::{Original, Place, is_notes, join_path};
 use crate::note::{Line, id_in};
 use crate::store::{Lead, NOTES, Store, TOP, away, own_notes};
@@ -64,9 +66,9 @@ impl Shelf {
     /// Reads it. Where something is lacking and nobody is at work, somebody may have been until
     /// a moment ago: if so, it is read once more.
     pub fn read(store: &Store) -> Shelf {
-        let mut shelf = Shelf::read_once(store);
-        if !shelf.is_whole() && !shelf.is_in_work && shelf.is_behind() {
-            shelf = Shelf::read_once(store);
+        let (mut shelf, is_whole) = Shelf::read_once(store);
+        if !is_whole && !shelf.is_in_work && shelf.is_behind() {
+            (shelf, _) = Shelf::read_once(store);
         }
         shelf.cut.retain(|path| store.root.join(path).exists());
         shelf
@@ -82,14 +84,15 @@ impl Shelf {
     /// Whether nothing was cut short, and each line stands in both files, and tells of each
     /// original.
     fn is_whole(&self) -> bool {
-        let noted: BTreeSet<&str> = self.lines.iter().map(|noted| noted.line.get("file")).collect();
-        let mut files = self.files.iter().map(Original::to_string);
+        let noted: HashSet<&str> = self.lines.iter().map(|noted| noted.line.get("file")).collect();
+        let files: Vec<&Original> = self.files.iter().collect();
         self.cut.is_empty()
             && self.lacking.is_empty()
-            && files.all(|file| noted.contains(file.as_str()))
+            && !each(&files, |file| noted.contains(file.to_string().as_str())).contains(&false)
     }
 
-    fn read_once(store: &Store) -> Shelf {
+    /// Reads it, and says whether it is whole.
+    fn read_once(store: &Store) -> (Shelf, bool) {
         let mut shelf = Shelf {
             store: store.clone(),
             places: BTreeSet::new(),
@@ -106,46 +109,58 @@ impl Shelf {
             lacking: Vec::new(),
             missed: Vec::new(),
         };
-        let (mut open, mut notes) = (vec![Place::default()], Vec::new());
-        while let Some(place) = open.pop() {
-            for (name, is_folder) in shelf.list(&place.folder(&store.root)) {
-                let path = join_path(place.as_str(), &name);
-                let is_top = place.as_str().is_empty();
-                if is_top && !is_folder && shelf.follows(&name) {
-                    open.push(Place::there(&name));
-                } else if is_folder && name.starts_with('.') {
-                    let is_own = is_top && (name == NOTES || name.starts_with(".text-"));
-                    let is_guard = name == ".git" && place.outermost() == place.as_str();
-                    shelf.strays.extend((!is_own && !is_guard).then(|| format!("{path}/")));
-                } else if is_folder {
-                    open.push(Place::there(&path));
-                } else if let Some(original) = Original::read(&path) {
-                    shelf.files.insert(original);
-                } else if is_notes(&name) {
-                    notes.push(store.root.join(path));
-                } else if is_temporary(name.as_ref()) {
-                    // At the top only evid's own files are written.
-                    shelf.cut.extend((!is_top).then_some(path));
-                } else if !(is_top && TOP.iter().any(|(own, _)| *own == name)) {
-                    shelf.strays.push(path);
-                }
-            }
-            if !place.as_str().is_empty() {
-                shelf.places.insert(place);
-            }
-        }
-        let twins = store.root.join(NOTES);
-        for (name, is_folder) in shelf.list(&twins) {
-            if is_notes(&name) {
-                notes.push(twins.join(name));
-            } else if !is_folder && !is_temporary(name.as_ref()) {
-                shelf.strays.push(join_path(NOTES, &name));
-            }
-        }
+        let notes = shelf.walk();
         shelf.notes(&notes);
         shelf.look_again();
-        shelf.is_in_work = !shelf.is_whole() && store.is_in_work(shelf.links.values());
-        shelf
+        let is_whole = shelf.is_whole();
+        shelf.is_in_work = !is_whole && store.is_in_work(shelf.links.values());
+        (shelf, is_whole)
+    }
+
+    /// Looks into all folders, those of one depth at once, and gives the files of notes in them.
+    fn walk(&mut self) -> Vec<PathBuf> {
+        let root = self.store.root.clone();
+        let (mut open, mut files, mut notes) = (vec![Place::default()], Vec::new(), Vec::new());
+        while !open.is_empty() {
+            let mut listed = each(&open, |place| Names::of(place, &place.folder(&root)));
+            for (place, names) in mem::take(&mut open).into_iter().zip(&mut listed) {
+                self.missed.extend(names.missed.take());
+                files.append(&mut names.originals);
+                let is_top = place.as_str().is_empty();
+                for (name, is_folder) in names.others.drain(..) {
+                    let path = join_path(place.as_str(), &name);
+                    if is_top && !is_folder && self.follows(&name) {
+                        open.push(Place::there(&name));
+                    } else if is_folder && name.starts_with('.') {
+                        let is_own = is_top && (name == NOTES || name.starts_with(".text-"));
+                        let is_guard = name == ".git" && place.outermost() == place.as_str();
+                        self.strays.extend((!is_own && !is_guard).then(|| format!("{path}/")));
+                    } else if is_folder {
+                        open.push(Place::there(&path));
+                    } else if is_notes(&name) {
+                        notes.push(root.join(path));
+                    } else if is_temporary(name.as_ref()) {
+                        // At the top only evid's own files are written.
+                        self.cut.extend((!is_top).then_some(path));
+                    } else if !(is_top && TOP.iter().any(|(own, _)| *own == name)) {
+                        self.strays.push(path);
+                    }
+                }
+                self.places.extend((!is_top).then_some(place));
+            }
+        }
+        self.files = files.into_iter().collect();
+        notes.sort();
+        let twins = Names::of(&Place::there(NOTES), &root.join(NOTES));
+        self.missed.extend(twins.missed);
+        for (name, is_folder) in twins.others {
+            if is_notes(&name) {
+                notes.push(root.join(NOTES).join(name));
+            } else if !is_folder && !is_temporary(name.as_ref()) {
+                self.strays.push(join_path(NOTES, &name));
+            }
+        }
+        notes
     }
 
     /// Whether a place lies on a disk that is away. That is said once, and of the place.
@@ -194,79 +209,59 @@ impl Shelf {
     /// Something may have been stored after the folders were read, and before the notes were:
     /// where a file seems to be gone, its folder is read once more.
     fn look_again(&mut self) {
-        let noted = self.lines.iter().filter_map(|noted| Original::read(noted.line.get("file")));
-        let gone = noted.filter(|at| !self.files.contains(at)).map(|at| at.place);
-        let gone: BTreeSet<Place> = gone.filter(|_| self.missed.is_empty()).collect();
-        for place in gone {
-            for (name, _) in self.list(&place.folder(&self.store.root)) {
-                self.files.extend(Original::read(&join_path(place.as_str(), &name)));
-            }
+        let gone = each(&self.lines, |noted| {
+            let at = Original::read(noted.line.get("file"));
+            at.filter(|at| !self.files.contains(at)).map(|at| at.place)
+        });
+        let gone = gone.into_iter().flatten().filter(|_| self.missed.is_empty());
+        for place in gone.collect::<BTreeSet<Place>>() {
+            let names = Names::of(&place, &place.folder(&self.store.root));
+            self.missed.extend(names.missed);
+            self.files.extend(names.originals);
         }
-    }
-
-    /// The names in a folder, each with whether it is a folder. A link is none. What macOS
-    /// writes beside a file on a disk that has no room for all it knows of it (`._NAME` beside
-    /// `NAME`) belongs to that file, and is left out.
-    fn list(&mut self, folder: &Path) -> Vec<(String, bool)> {
-        let entries = match fs::read_dir(folder).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
-            Ok(entries) => entries,
-            Err(none) if none.kind() == ErrorKind::NotFound => return Vec::new(),
-            Err(refused) => {
-                self.missed.push(Missed::new(folder.display(), refused));
-                return Vec::new();
-            }
-        };
-        // Some disks and programs write `é` as two signs. Where the disk also knows the name with
-        // one, that is what it is called.
-        let name = |entry: &fs::DirEntry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let one: String = name.nfc().collect();
-            if one != name && folder.join(&one).exists() { one } else { name }
-        };
-        let is_folder = |entry: &fs::DirEntry| entry.file_type().is_ok_and(|kind| kind.is_dir());
-        let mut names: Vec<_> =
-            entries.iter().map(|entry| (name(entry), is_folder(entry))).collect();
-        names.sort();
-        let is_there =
-            |name: &str| names.binary_search_by(|(one, _)| one.as_str().cmp(name)).is_ok();
-        let is_beside = |name: &str| name.strip_prefix("._").is_some_and(is_there);
-        let own = names.iter().filter(|(name, _)| !is_beside(name));
-        own.cloned().collect()
     }
 
     /// Reads the lines of these files, each once, and finds what twins lack of each other.
     fn notes(&mut self, paths: &[PathBuf]) {
         let own = own_notes();
-        let mut known: HashMap<String, usize> = HashMap::new();
-        let mut damaged = Vec::new();
-        // The lines of this computer in the places, and in the second copy: in their order,
-        // because so they are numbered.
-        let mut has = [BTreeMap::new(), BTreeMap::new()];
-        for path in paths {
+        let read = each(paths, |path| {
             let mut read = Vec::new();
             let why = match open_plain(path) {
                 Ok(mut file) => file.read_to_end(&mut read).err().map(|why| why.to_string()),
                 Err(why) => Some(why.to_string()),
             };
-            self.missed.extend(why.map(|why| Missed::new(path.display(), why)));
-            self.sizes.insert(path.clone(), read.len() as u64);
-            let text = String::from_utf8_lossy(&read).into_owned();
+            (read.len() as u64, String::from_utf8_lossy(&read).into_owned(), why)
+        });
+        let is_line = |text: &&str| !text.is_empty();
+        let (texts, numbers) =
+            once(read.iter().flat_map(|(_, text, _)| text.lines()).filter(is_line));
+        // Each with the number that it has among `self.lines`, once it is there.
+        let mut parsed: Vec<(Option<Line>, Option<usize>)> =
+            each(&texts, |text| (Line::read(text), None));
+        let (mut numbers, mut damaged) = (numbers.into_iter(), Vec::new());
+        // The lines of this computer in the places, and in the second copy: in their order,
+        // because so they are numbered.
+        let mut has = [BTreeMap::new(), BTreeMap::new()];
+        for (path, (size, text, why)) in paths.iter().zip(&read) {
+            self.missed.extend(why.as_ref().map(|why| Missed::new(path.display(), why)));
+            self.sizes.insert(path.clone(), *size);
             let is_own = is_of(path, &own);
             // A line that stands in a file twice counts where it stands first.
-            let (mut lines, mut once) = (Vec::new(), BTreeSet::new());
-            for (number, text) in text.lines().enumerate().filter(|(_, text)| !text.is_empty()) {
-                if !known.contains_key(text) {
-                    let Some(line) = Line::read(text) else {
-                        let at = format!("{}:{}", path.display(), number + 1);
-                        damaged.push((id_in(text).to_owned(), at));
-                        continue;
-                    };
-                    known.insert(text.to_owned(), self.lines.len());
+            let (mut lines, mut here) = (Vec::new(), HashSet::new());
+            let texts = text.lines().enumerate().filter(|(_, text)| is_line(text));
+            for ((number, text), once) in texts.zip(numbers.by_ref()) {
+                let Some((line, at)) = parsed.get_mut(once) else { continue };
+                if let Some(line) = line.take() {
+                    *at = Some(self.lines.len());
                     let (below, folders) = (Moment::FIRST, Vec::new());
                     self.lines.push(Noted { line, is_own, below, folders });
                 }
-                let at = known.get(text).copied().unwrap_or_default();
-                lines.extend(once.insert(at).then(|| (at, text.to_owned())));
+                match *at {
+                    Some(at) => lines.extend(here.insert(at).then_some((at, text))),
+                    None => {
+                        damaged.push((id_in(text), format!("{}:{}", path.display(), number + 1)))
+                    }
+                }
             }
             let is_twin = path.parent().is_some_and(|folder| folder.ends_with(NOTES));
             let folder = (!is_twin).then(|| self.number_of(path));
@@ -282,9 +277,10 @@ impl Shelf {
                 has.extend(lines);
             }
         }
-        let whole: BTreeSet<&str> = self.lines.iter().map(|noted| noted.line.id.as_str()).collect();
-        let damaged = damaged.into_iter().map(|(id, at)| (at, whole.contains(id.as_str())));
-        self.damaged = damaged.collect();
+        let ids: HashSet<&str> = damaged.iter().map(|(id, _)| *id).collect();
+        let whole = self.lines.iter().map(|noted| noted.line.id.as_str());
+        let whole: HashSet<&str> = whole.filter(|id| ids.contains(id)).collect();
+        self.damaged = damaged.into_iter().map(|(id, at)| (at, whole.contains(id))).collect();
         self.lacking = self.lacking(&own, has);
     }
 
@@ -316,10 +312,10 @@ impl Shelf {
 
     /// What the notes of this computer in the places have and their second copy lacks, and the
     /// other way round: the lines for each file.
-    fn lacking(&self, own: &str, [places, twins]: [BTreeMap<usize, String>; 2]) -> Lacking {
+    fn lacking(&self, own: &str, [places, twins]: [BTreeMap<usize, &str>; 2]) -> Lacking {
         let mut lacking: BTreeMap<PathBuf, String> = BTreeMap::new();
         let gone = places.iter().filter(|(at, _)| !twins.contains_key(*at));
-        let mut gone: Vec<(&usize, &String)> = gone.collect();
+        let mut gone: Vec<(&usize, &&str)> = gone.collect();
         // They come from the files of several places: by their times, and in their order.
         let time = |at: usize| self.lines.get(at).map(|noted| noted.below.min(noted.line.at));
         gone.sort_by_key(|(at, _)| time(**at));
@@ -349,6 +345,71 @@ impl Shelf {
     pub fn noted(&self, id: &str) -> Option<&Noted> {
         self.lines.iter().find(|noted| noted.line.id == id)
     }
+}
+
+/// What a folder has in it: originals, other names, each with whether it is a folder, and why
+/// nobody could look, if so.
+#[derive(Default)]
+struct Names {
+    originals: Vec<Original>,
+    others: Vec<(String, bool)>,
+    missed: Option<Missed>,
+}
+
+impl Names {
+    /// A link is no folder. What macOS writes beside a file on a disk that has no room for all
+    /// it knows of it (`._NAME` beside `NAME`) belongs to that file, and is left out.
+    fn of(place: &Place, folder: &Path) -> Names {
+        let entries = match fs::read_dir(folder).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
+            Ok(entries) => entries,
+            Err(none) if none.kind() == ErrorKind::NotFound => return Names::default(),
+            Err(refused) => {
+                let missed = Some(Missed::new(folder.display(), refused));
+                return Names { missed, ..Names::default() };
+            }
+        };
+        // Some disks and programs write `é` as two signs. Where the disk also knows the name with
+        // one, that is what it is called.
+        let name = |entry: &fs::DirEntry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let one: String = name.nfc().collect();
+            if one != name && folder.join(&one).exists() { one } else { name }
+        };
+        let is_folder = |entry: &fs::DirEntry| entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let mut names: Vec<_> =
+            entries.iter().map(|entry| (name(entry), is_folder(entry))).collect();
+        names.sort();
+        let is_there =
+            |name: &str| names.binary_search_by(|(one, _)| one.as_str().cmp(name)).is_ok();
+        let is_beside = |name: &str| name.strip_prefix("._").is_some_and(is_there);
+        let mut all = Names::default();
+        for (name, is_folder) in names.iter().filter(|(name, _)| !is_beside(name)) {
+            let path = join_path(place.as_str(), name);
+            match Original::read(&path).filter(|_| !is_folder) {
+                Some(original) => all.originals.push(original),
+                None => all.others.push((name.clone(), *is_folder)),
+            }
+        }
+        all
+    }
+}
+
+/// Some lines, each once, for nearly all stand in two files; and for all of them, in their
+/// order, the number that each has among those.
+fn once<'t>(lines: impl Iterator<Item = &'t str>) -> (Vec<&'t str>, Vec<usize>) {
+    let (mut once, mut numbers) = (Vec::new(), Vec::new());
+    // By the id that is written in it. More than one line has the same only if one is damaged.
+    let mut by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+    for line in lines {
+        let same = by_id.entry(id_in(line)).or_default();
+        let known = same.iter().copied().find(|number| once.get(*number) == Some(&line));
+        numbers.push(known.unwrap_or(once.len()));
+        if known.is_none() {
+            same.push(once.len());
+            once.push(line);
+        }
+    }
+    (once, numbers)
 }
 
 /// Whether a notes file is of the computer whose own is called like that. It is known by its
