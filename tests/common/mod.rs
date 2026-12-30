@@ -60,11 +60,26 @@ thread_local! {
     static WORLDS: Cell<u32> = const { Cell::new(0) };
 }
 
+/// The folder in which all worlds lie: the build's temporary folder, or one of the system's. Above
+/// it lies no store: a test that stood below a real one, as below that of whoever builds evid in
+/// the own home, would write into it.
+pub fn ground() -> &'static Path {
+    static GROUND: OnceLock<PathBuf> = OnceLock::new();
+    GROUND.get_or_init(|| {
+        let build = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let name = build.to_string_lossy().replace('/', "-");
+        let system = std::env::temp_dir().join(format!("evid-tests{name}"));
+        let is_free = |ground: &Path| ground.ancestors().all(|up| !up.join(".evid").exists());
+        let ground = [build, &system].into_iter().find(|ground| is_free(ground));
+        ground.expect("a store lies above both temporary folders: set TMPDIR").to_owned()
+    })
+}
+
 impl World {
     /// A new world: its three folders, and nothing in them. A test that needs two computers
     /// makes two.
     ///
-    /// It lies under the build's temporary folder and is called after the test. When the test
+    /// It lies under the `ground` and is called after the test. When the test
     /// ends well, the world is removed. When the test fails, the world stays to be looked at,
     /// until the same test runs again.
     pub fn empty() -> World {
@@ -72,8 +87,7 @@ impl World {
         let test = thread.name().expect("a world is made on the thread that its test runs on");
         let number = WORLDS.with(|made| made.replace(made.get() + 1)) + 1;
         let without = std::env::var(WITHOUT).unwrap_or_default();
-        let tests = concat!(env!("CARGO_TARGET_TMPDIR"), "/", env!("CARGO_CRATE_NAME"));
-        let tests = PathBuf::from(tests.to_owned() + &without);
+        let tests = ground().join(env!("CARGO_CRATE_NAME").to_owned() + &without);
         one_run_at_a_time(&tests);
         let made = tests.join(format!("{test}-{number}"));
         remove(&made);

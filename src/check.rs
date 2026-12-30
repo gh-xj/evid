@@ -1,10 +1,10 @@
 //! `evid check`: whether all that a store or a place has is there and is what it was;
 //! whether somebody looked into a place in time; and, in `cited`, whether a text holds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::answer::{Answer, Missed, Row, many, once};
 use crate::args::Asked;
@@ -13,7 +13,7 @@ use crate::name::Place;
 use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{EVERY, IN, TEXT};
-use crate::tell::{elsewhere, facts, harm, row, size};
+use crate::tell::{Fact, elsewhere, facts, harm, last_look, row, size};
 use crate::what::{self, Meant, shell_path};
 use crate::{Exit, cited, each};
 
@@ -62,6 +62,7 @@ fn whole(story: &Story, place: &Place) -> Answer {
         (not, elsewhere)
     });
     let (mut rows, mut missed, mut said) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut doubted, mut doubtful) = (Vec::new(), 0);
     let (mut count, mut taken, mut bytes, mut files) = (0, 0, 0, BTreeSet::new());
     for (thing, (not, elsewhere)) in things.iter().zip(seen) {
         let (cite, is_there) = (story.cite(thing), not.is_none());
@@ -90,8 +91,12 @@ fn whole(story: &Story, place: &Place) -> Answer {
         // What was called a mistake raises no doubts any more, but its bytes are looked at.
         if is_there && !thing.is_mistake() {
             let facts = facts(story, thing, story.name_as(thing, ""));
-            let facts = facts.into_iter().filter(|fact| fact.key != "newer");
-            said.extend(facts.map(|fact| (fact.said, cite.clone())));
+            let facts: Vec<Fact> = facts.into_iter().filter(|fact| fact.key != "newer").collect();
+            if facts.iter().any(|fact| !fact.said.is_empty()) {
+                doubted.push(Value::from(row(story, thing, thing.name()).keys));
+            }
+            doubtful += usize::from(facts.iter().any(Fact::is_doubt));
+            said.extend(facts.into_iter().map(|fact| (fact.said, cite.clone())));
         }
     }
     let of = story.shelf.store.cite(place);
@@ -111,14 +116,23 @@ fn whole(story: &Story, place: &Place) -> Answer {
     };
     let aside = once(said).into_iter().chain(of_the_store(story, place)).collect();
     missed.extend(story.shelf.missed.clone());
-    let mut answer = Answer { rows, aside, ..Answer::new(exit, Some(first)) };
-    for (paths, what) in [(&story.shelf.cut, "cut short"), (&story.shelf.strays, "not evid's")] {
-        let paths = paths.iter().filter(|path| is_in(path, place));
-        answer.also(paths.map(|path| json!({"file": path, "bytes": what})));
-    }
-    let damaged = story.shelf.damaged.iter();
-    answer.also(damaged.map(|(at, twin)| json!({"line": at, "bytes": "damaged", "twin": twin})));
+    let doubtful = Some(doubtful);
+    let mut answer = Answer { rows, doubtful, aside, ..Answer::new(exit, Some(first)) };
+    answer.also(doubted.into_iter().chain(no_originals(story, place)));
     answer.missing(missed, Exit::Yes)
+}
+
+/// What lies in a place and is no original, and the damaged lines of the notes, for a program.
+fn no_originals(story: &Story, place: &Place) -> Vec<Value> {
+    let shelf = story.shelf;
+    let files = [(&shelf.cut, "cut short"), (&shelf.strays, "not evid's")];
+    let files = files.into_iter().flat_map(|(paths, what)| {
+        let paths = paths.iter().filter(|path| is_in(path, place));
+        paths.map(move |path| json!({"file": path, "bytes": what}))
+    });
+    let lines = shelf.damaged.iter();
+    let lines = lines.map(|(at, twin)| json!({"line": at, "bytes": "damaged", "twin": twin}));
+    files.chain(lines).collect()
 }
 
 /// Whether the file at this path of the store lies in a place.
@@ -176,28 +190,15 @@ fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
 /// Whether the last look into a place, and the last new thing in it, are recent enough.
 fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
     let now = Moment::now();
-    let errors = story.shelf.lines.iter().map(|noted| noted.line.get("errors"));
-    let errors: BTreeSet<&str> = errors.collect();
     let last = |place: &Place| {
-        let (mut look, mut firsts) = (Moment::FIRST, BTreeMap::<&str, Moment>::new());
-        for thing in story.things.iter().filter(|thing| thing.at.place.is_in(place)) {
-            for one in thing.looks.iter().filter(|one| !one.line.is_no_look()) {
-                look = look.max(one.time);
-                // Nothing at all is not new, nor is what a command had to say besides.
-                if one.line.size() > 0 && !errors.contains(one.line.get("file")) {
-                    let first = firsts.entry(&thing.at.file.digits).or_insert(one.time);
-                    *first = one.time.min(*first);
-                }
-            }
-        }
-        (look, firsts.into_values().max().unwrap_or(Moment::FIRST))
+        last_look(story, story.things.iter().filter(|thing| thing.at.place.is_in(place)))
     };
     let told = |time: Moment| {
         let ago = format!("{}, {}", time.short(), time.ago(&now));
         if time == Moment::FIRST { "never".to_owned() } else { ago }
     };
     let (of, (look, new)) = (story.shelf.store.cite(place), last(place));
-    let (mut exit, mut first) = (Exit::Yes, of);
+    let (mut exit, mut first, mut said) = (Exit::Yes, of, Vec::new());
     let spans = [("last look", look, Some(due.look)), ("last new thing", new, due.new)];
     for (what, time, span) in spans {
         let Some(span) = span else { continue };
@@ -216,6 +217,7 @@ fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
     if !tried.is_empty() {
         exit = Exit::No;
         first.push_str(&format!("; tried since, and not got: {}", tried.join("  ")));
+        said = vec![format!("not needed any more? evid add {} --wrong \"WHY\"", tried.join(" "))];
     }
     let below = story.shelf.places.iter().filter(|below| below.is_in(place) && *below != place);
     let mut below: Vec<_> = below.map(|below| (last(below), below)).collect();
@@ -225,7 +227,9 @@ fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
         let time = |time: &Moment| (*time != Moment::FIRST).then(|| time.text());
         Row::new(text, json!({"place": below.as_str(), "look": time(look), "new": time(new)}))
     };
-    let answer = Answer { rows: below.iter().map(row).collect(), ..Answer::new(exit, Some(first)) };
+    let rows = below.iter().map(row).collect();
+    let answer = Answer { rows, aside: said, ..Answer::new(exit, Some(first)) };
     let answer = answer.missing(story.shelf.torn(), Exit::NotUnderstood);
-    answer.missing(story.shelf.missed.clone(), Exit::No)
+    // A later look, or a try that failed, may stand where nobody could read.
+    answer.missing(story.shelf.missed.clone(), exit)
 }

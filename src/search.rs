@@ -19,7 +19,9 @@ use crate::tell::{bare, lies, row};
 use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, rows_of, without_own};
 use crate::view;
 use crate::what::{self, Meant};
-use crate::words::{Seen, around, find, folded, lines, parts, phrase, pieces, squeezed};
+use crate::words::{
+    Seen, around, find, folded, has_several, lines, parts, phrase, pieces, squeezed,
+};
 use crate::{Exit, each};
 
 /// So many lines are shown, and so many of what a looser question found.
@@ -46,6 +48,7 @@ enum Loose {
     Nothing,
     Version,
     Border,
+    Data,
     Time,
     Whom,
     Place,
@@ -153,7 +156,7 @@ impl Asks {
     fn loosened(&self, loose: Loose) -> Option<Asks> {
         let has_it = match loose {
             Loose::Nothing | Loose::Version => true,
-            Loose::Border | Loose::Words => !self.words.is_empty(),
+            Loose::Border | Loose::Data | Loose::Words => !self.words.is_empty(),
             Loose::Time => self.when.is_some(),
             Loose::Whom => !self.from.is_empty(),
             Loose::Place => !self.place.as_str().is_empty(),
@@ -199,18 +202,26 @@ impl Asks {
             return Answer { rows, missed: found.missed, ..Answer::yes(first) };
         }
         let whom = Asks { words: Vec::new(), when: None, ..self.clone() };
+        let came = |asks: Asks| asks.pass(story).count > 0;
+        let is_whom = self.from.is_empty() || came(whom.clone());
         let control = control(story, &found.things);
-        let (exit, why) = if !self.from.is_empty() && whom.pass(story).count == 0 {
+        let (exit, why) = if !is_whom && whom.loosened(Loose::Version).is_some_and(came) {
+            (Exit::No, format!("only older versions came from {:?}", self.from))
+        } else if !is_whom {
             (Exit::CouldNot, format!("nothing here ever came from {:?}", self.from))
         } else if self.when.zip(last).is_some_and(|(when, last)| when.is_after(last)) {
             (Exit::CouldNot, "that is after the last look".to_owned())
         } else if let Some((word, cite)) = control {
             (Exit::No, format!("the same search does find {word:?} in {cite}"))
         } else {
-            (Exit::CouldNot, "nothing with words is there".to_owned())
+            let is_seen = found.missed.is_empty();
+            let why = if is_seen { "nothing with words is there" } else { "nobody could read it" };
+            (Exit::CouldNot, why.to_owned())
         };
         let mut answer = Answer::new(exit, Some(format!("no line has {asked}; {read}; {why}")));
-        for loose in [Loose::Version, Loose::Border, Loose::Time, Loose::Whom, Loose::Place] {
+        for loose in
+            [Loose::Version, Loose::Border, Loose::Data, Loose::Time, Loose::Whom, Loose::Place]
+        {
             let Some(asks) = self.loosened(loose) else { continue };
             answer.rows.extend(asks.rows(story, &asks.pass(story), NEAR));
         }
@@ -305,6 +316,7 @@ impl Asks {
             Loose::Nothing => "",
             Loose::Version => "in an older version",
             Loose::Border => "inside longer words",
+            Loose::Data => "in the data of a page, where a reader may not see it",
             Loose::Time => "at another time",
             Loose::Whom => "from somebody else",
             Loose::Place => "in another place",
@@ -411,6 +423,17 @@ impl Asks {
     /// Hands over the lines of a thing that could fit, and counts the parts of letters that
     /// nothing here reads.
     fn lines_of(&self, story: &Story, thing: &Thing, each: &mut dyn FnMut(OneLine)) -> Unread {
+        if self.loose == Loose::Data {
+            for one in view::data(&story.path(thing), &thing.at).unwrap_or_default() {
+                // A word alone is a name or a number there.
+                let some = one.words.lines().filter(|line| has_several(line));
+                let text = without_own(&some.collect::<Vec<_>>().join("\n"));
+                let (starts, names) = (lines(&text), Vec::new());
+                let whole = Part { first: 1, raw: &text, shown: &text, names };
+                self.part(&whole, [&starts, &starts], one.units, each);
+            }
+            return Ok((0, ""));
+        }
         let text = view::open(&story.shelf.store, &story.path(thing), &thing.at)?;
         let (units, doubt) = (text.units, text.doubt);
         if units == Units::Letters {
@@ -477,9 +500,12 @@ impl Asks {
         match self.loose {
             Loose::Words => seen.whole != 0,
             Loose::Border => seen.inside != 0 && (seen.inside | told.inside) == all,
-            Loose::Nothing | Loose::Version | Loose::Time | Loose::Whom | Loose::Place => {
-                (seen.whole != 0 || all == 0) && (seen.whole | told.whole) == all
-            }
+            Loose::Nothing
+            | Loose::Version
+            | Loose::Data
+            | Loose::Time
+            | Loose::Whom
+            | Loose::Place => (seen.whole != 0 || all == 0) && (seen.whole | told.whole) == all,
         }
     }
 

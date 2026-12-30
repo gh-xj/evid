@@ -2,6 +2,8 @@
 //! But for the table of what it understands, these tests know nothing of the inside.
 #![cfg(test)]
 
+mod common;
+
 use std::fs;
 use std::io;
 use std::process::{Command, Output, Stdio};
@@ -108,7 +110,7 @@ fn a_reader_that_has_gone_ends_it_quietly() {
 #[cfg(unix)]
 #[test]
 fn it_says_that_the_folder_it_was_called_in_is_gone() {
-    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-gone");
+    let folder = common::ground().join("cli-gone");
     std::fs::create_dir_all(&folder).unwrap();
     let gone = format!("cd '{}' && rmdir '{0}' && exec \"$0\" ls", folder.display());
     let said = Command::new("sh").args(["-c", &gone, env!("CARGO_BIN_EXE_evid")]).output().unwrap();

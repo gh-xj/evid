@@ -13,7 +13,7 @@ use crate::day::Moment;
 use crate::name::{Place, loose};
 use crate::note::Line;
 use crate::story::{Story, Thing};
-use crate::tell::{facts, first_words, row, siblings, size};
+use crate::tell::{facts, first_words, last_look, row, siblings, size};
 use crate::what::{self, Meant, counted, shell};
 
 pub fn run(asked: &Asked<'_>) -> Answer {
@@ -43,9 +43,9 @@ fn places(story: &Story) -> Answer {
     }
     let row = |(place, all): (&&Place, &Vec<&Thing>)| {
         let things: Vec<&&Thing> = all.iter().filter(|thing| !thing.is_mistake()).collect();
-        let look = things.iter().map(|thing| thing.time()).max().unwrap_or(Moment::FIRST);
-        let new = things.iter().filter_map(|thing| thing.looks.first().map(|look| look.time));
-        let (look, new) = (look.short(), new.max().unwrap_or(Moment::FIRST).short());
+        let (look, new) = last_look(story, things.iter().map(|thing| **thing));
+        let short = |time: Moment| (time != Moment::FIRST).then(|| time.short());
+        let (look, new) = (short(look), short(new));
         let bytes: u64 = things.iter().map(|thing| thing.size()).sum();
         let count = |is: &dyn Fn(&Thing) -> bool| things.iter().filter(|thing| is(thing)).count();
         let wrong = all.len() - things.len();
@@ -58,8 +58,9 @@ fn places(story: &Story) -> Answer {
         let some = some.iter().filter(|(count, _)| *count > 0);
         let some: String = some.map(|(count, what)| format!(", {count} {what}")).collect();
         let (count, big) = (things.len(), size(bytes));
-        let text =
-            format!("{place}  things: {count}, {big}, last look {look}, last new {new}{some}");
+        let told = |time: &Option<String>| time.clone().unwrap_or("never".to_owned());
+        let last = format!("last look {}, last new {}", told(&look), told(&new));
+        let text = format!("{place}  things: {count}, {big}, {last}{some}");
         let keys = json!({
             "place": place.as_str(), "count": count, "size": bytes, "look": look, "new": new,
             "wrong": wrong, "doubts": doubt, "by_nobody": nobody,

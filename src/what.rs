@@ -105,7 +105,13 @@ pub fn about(
     text: &str,
     tell: impl FnOnce(&Story, Meant, Option<(usize, usize)>) -> Answer,
 ) -> Answer {
-    let cite = cite::read(text);
+    let cite = match cite::read(text) {
+        Ok(cite) => cite,
+        Err(odd) => {
+            let how = "write #88 or #120-134, or nothing for the whole of it";
+            return Answer::refused(format!("{odd} names no line: {how}"));
+        }
+    };
     let (path, rest) = match &cite {
         Some(cite) => (Some(cite.store.as_str()), join_path(&cite.place, &cite.file.to_string())),
         None => {

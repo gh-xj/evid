@@ -23,18 +23,21 @@ what `format.md` says already is not said again.
   an original or notes, whose bytes are not on this computer (a sync service holds them) is never opened:
   missed.
 - `--json` prints the same answer as one object: `answer`, `exit`, `evid` (the build), `store`, `say` (the
-  sentences), `missed` (`what`, `why`), and `things`, all of them where a sentence names only some. Of an
-  original: the keys of its note, and of the store's own knowledge `cite`, `doubts` (a list), `bytes` (of `ls`
-  only if it is not simply there), `lies` (the path where its bytes are, if that is another), `wrong` with the
-  reason if it was called a mistake, `newer` with the citation
-  of the newest version if this is not it, `version` (its number among those of the name asked for), `tried`
-  with the citation of a later try that failed, `exit` if the command that printed it failed, `errors` with the
-  citation of what it wrote as errors, `strange` (what a newer evid wrote of it), `note` (`none`). Of a citation
-  in a text: `at` (`FILE:LINE`), `cite`, `bytes`, `means` (the path where its bytes lie), `words`, `places` (how
-  many times they stand there), `why`, `text` (with `--text`), and what is worth knowing of the original; `cite`
-  is `null` for a text without any, for one that is not whole (`path`), and for a web address that nothing
-  stored came from (`from`). Order is by path, then line; of `search` newest first. From the first release on,
-  commands, flags, keys and these words are only ever added, and none changes its meaning.
+  sentences), `missed` (`what`, `why`), and `things`, all of them where a sentence names only some; of a check
+  also `doubtful`, how many things or citations are in doubt. Of an original: the keys of its note, and of the
+  store's own knowledge `cite`, `doubts` (a list), `bytes` (of `ls` only if it is not simply there), `lies` (the
+  path where its bytes are, if that is another), `wrong` with the reason if it was called a mistake, `newer`
+  with the citation of the newest version if this is not it, `version` (its number among those of the name asked
+  for), `tried` with the citation of a later try that failed, `exit` if the command that printed it failed,
+  `errors` with the citation of what it wrote as errors, `strange` (what a newer evid wrote of it), `note`
+  (`none`). Of a citation in a text: `at` (`FILE:LINE`), `cite`, `bytes`, `means` (the path where its bytes
+  lie), `words`, `places` (how many times they stand there), `why`, `text` (with `--text`), `quotes` (each quote
+  with its own `words`, `places`, `why` and `text`; those of the citation are the worst of them), and what is
+  worth knowing of the original; `cite` is `null` for a text without any, for one that is not whole (`path`),
+  and for a web address that nothing stored came from (`from`). (The
+  recipe for a gate stands in the [README](../README.md).) Order is by path, then line; of `search` newest
+  first. From the first release on, commands, flags, keys and these words are only ever added, and none changes
+  its meaning.
   - `bytes`: `good` `moved` `damaged` `lost` `taken out` `not here yet` `never stored` `a mistake` (a name
     under which nothing else came) `could not look`; and for what is no original `cut short` (a `.~evid-…`),
     `not evid's`; of a line of the notes `damaged`.
@@ -162,10 +165,10 @@ what `format.md` says already is not said again.
   lies at the cited name now; the mistakes, with why; its doubts. A name that only failed commands printed has
   no version: evid names the last of these, and gives out nothing (1). For bytes that were taken out: the day
   and the reason of the `wrong` line (to take something out: `--wrong` first, then delete the file). `#88` gives
-  that line of the file, and says of how many; `#120-134` those lines, as for one letter in a mailbox. `--text`
-  is what a reader sees. To a screen it writes no more than 1 MB and nothing that is not text, but says where
-  the file lies, its size, and `> FILE`. A file into which all of the original went, and nothing else, gets its
-  date: stored again, it is an old copy and not a new version.
+  that line of the file, and says of how many; `#120-134` those lines, as for one letter in a mailbox; what else
+  stands behind a `#` is not understood (2). `--text` is what a reader sees. To a screen it writes no more than
+  1 MB and nothing that is not text, but says where the file lies, its size, and `> FILE`. A file into which all
+  of the original went, and nothing else, gets its date: stored again, it is an old copy and not a new version.
 - `search` looks at lines: a row of a table or of JSON lines, a message, a paragraph of a page. It finds those
   that have all the words, at least one of them in the line itself, the others there or in the name of the thing
   or its notes; and a thing that has them all in its name and notes alone. Words in quotes are one phrase;
@@ -189,11 +192,12 @@ what `format.md` says already is not said again.
   things could not be read, and how many attachments of letters. The bytes are compared on the way: a line of a
   file that is not what it was is not shown, and the file is named as missed. With `--in` also how many outside
   it have the words. Then the newest 20.
-- Nothing found? It goes on by itself, one condition less each time: older versions, inside longer words,
-  another time (the nearest first), another sender, another place; and if all that finds nothing, some of the
-  words (Chinese in pairs). Of each the five best are shown, marked with what was loosened, and the exit stays
-  1. A `no` names a word of the newest thing in reach that the same pass did find; if it found none, or if DAY
-  lies after the last look into the place, or if nothing ever came from WHOM, it could not look (3).
+- Nothing found? It goes on by itself, one condition less each time: older versions, inside longer words, in the
+  data of a page (its scripts, the values of its tags), another time (the nearest first), another sender,
+  another place; and if all that finds nothing, some of the words (Chinese in pairs). Of each the five best are
+  shown, marked with what was loosened, and the exit stays 1. A `no` names a word of the newest thing in reach
+  that the same pass did find; if it found none, or if DAY lies after the last look into the place, or if
+  nothing ever came from WHOM, it could not look (3).
 
 ## 5. check
 - **Of the store or a place** (no TEXT; with nothing in it, there is nothing to check, 3): every original is
@@ -214,16 +218,17 @@ what `format.md` says already is not said again.
   paths lead to it; in UTF-8, or in UTF-16 if its first two bytes say so; what is no plain file is named as not
   read, with what it is): a string with `.evid/` in it is taken for a citation, a line of a diff (`+.evid/…`)
   too; so are 16 digits that stand alone, if an original here has them. One that is not whole, as with too few
-  digits, is listed apart as not checked, with its line. The first sentence names what was read and counts:
-  files; citations; how many open; how many hold their words; how many have none; and how many have a doubt
-  (called a mistake since, printed by a command that failed, gone from the newest version). Then a line for each
-  that does not hold, `FILE:LINE`, what and why. `--text` also prints the text: for absent words the passage of
-  the original that is nearest, for words that hold the whole sentence and in how many places they stand. Then
-  what is worth knowing of the others: which have no words behind them (more than 20 are only counted); moved;
-  wrong; a newer version, and whether the words, or the cited line, still stand in it (if a reader sees the same
-  in both, that is said instead); printed by a command that failed; its doubts. Then the texts without a
-  citation, by name, and how many files are no text; and the web addresses in the texts that nothing stored came
-  from, all of them: one that only begins like a stored one is another page.
+  digits, is listed apart as not checked, with its line. The first sentence names what was read and of which
+  store, and counts: files; citations; how many open; how many hold their words; how many have none; how many
+  have a doubt (called a mistake since, printed by a command that failed, gone from the newest version); and how
+  many are not whole. Then a line for each that does not hold, `FILE:LINE`, what and why. `--text` also prints
+  the text: for absent words the passage of the original that is nearest, for words that hold the whole sentence
+  and in how many places they stand. Then what is worth knowing of the others: which have no words behind them
+  (more than 20 are only counted); moved; wrong; a newer version, and whether the words, or the cited line,
+  still stand in it (if a reader sees the same in both, that is said instead); printed by a command that failed;
+  its doubts. Then the texts without a citation, by name, and how many files are no text; and the web addresses
+  in the texts that nothing stored came from, all of them: one that only begins like a stored one is another
+  page.
 - A text, or a folder, without any citation: `could not look: nothing to check` (3). An argument that is
   itself a citation, alone or with its words, is checked as if it stood in a text; `-` is a text from standard
   input.
@@ -243,8 +248,17 @@ what `format.md` says already is not said again.
   marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the thing does not have is a
   `no`. Quotation marks that never close before an empty line, or the end of the string they stand in: could not
   look.
+- Several quotes may stand behind a citation, as `"…", "…"` or `“…”“…”` ([format.md](format.md) says how): each
+  is compared, and one that is not there is a `no`, by its words, and with how to part from them what the
+  writer says. In a list of citations the next one is no quote, also if it is only digits that are known here.
+- Words that a reader does not see, but that an HTML page has in one of its scripts or in one value of a tag, are
+  `there` with a doubt that says so: many a page has its text only there, for a script to show. One word alone
+  proves nothing in them. Behind a `#` only what a reader sees in those lines counts.
 - An original that is what `shasum -a 256` prints speaks of bytes held elsewhere: each line of it is looked at
-  and said to be the same there, changed, gone (its folder is there, and it is not), or could not look.
+  and said to be the same there, changed, gone (its folder is there, and it is not), or could not look. In a
+  list that came as a file, a path that begins with no `/` is looked for from the folder where that file lay; if
+  nothing is there, nobody can say whether that is the right folder (3). If the same list came from several
+  folders, it speaks of each that is still there, and the answer names them.
 
 ## 6. What is said, and never decided
 - Doubts, worked out each time: it is empty; words that it should have are absent; the words relied on stand

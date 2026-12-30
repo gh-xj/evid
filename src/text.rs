@@ -152,6 +152,18 @@ pub fn of(
     Ok(Text { is_made: text.is_made && doubt.is_empty(), doubt, ..text })
 }
 
+pub fn is_page(ext: &str, head: &[u8]) -> bool {
+    hides(ext, head) == Some(Hides::Html)
+}
+
+/// What a page carries besides what a reader sees: the data of its scripts and of its tags, each by
+/// itself. Many a page has only there what a script shows later.
+pub fn data(page: &[u8]) -> Vec<Text> {
+    let text = decode(page, "").unwrap_or_else(|| guess(page).decode(page).0.into_owned());
+    let one = |words| Text { words, units: Units::Paragraphs, is_made: false, doubt: "" };
+    html::data(&text).into_iter().map(one).collect()
+}
+
 /// The lines in which something stands apart, as the cells of a table do.
 fn rows(laid_out: &str) -> String {
     let lines = laid_out.lines().map(|line| line.trim_matches([' ', '\u{c}']));

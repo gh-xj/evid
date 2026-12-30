@@ -8,6 +8,7 @@ use crate::bytes::{self, NotRead, open_plain, open_proving};
 use crate::name::Original;
 use crate::store::{Store, TEXT, put_all};
 use crate::text::{self, HEAD, NoWords, Text, Units};
+use crate::words::{Quote, has_several, quote};
 
 /// The words of an original, to be read from the beginning. Those of messages may still have
 /// their escapes, as the original has them. If the bytes are not what they were, the read
@@ -72,6 +73,30 @@ pub fn fresh(path: &Path, at: &Original, lines: Option<(usize, usize)>) -> Resul
     let bytes = bytes::read(path, &at.file.prefix());
     let bytes = bytes.map_err(|why: NotRead| NoWords::Unread(why.to_string()))?;
     text::of(path, &at.file.ext, &bytes, lines)
+}
+
+/// What a page carries besides what a reader sees, piece by piece, if it is a page.
+pub fn data(path: &Path, at: &Original) -> Option<Vec<Text>> {
+    let mut head = Vec::new();
+    open_plain(path).ok()?.take(HEAD as u64).read_to_end(&mut head).ok()?;
+    if !text::is_page(&at.file.ext, &head) {
+        return None;
+    }
+    Some(text::data(&bytes::read(path, &at.file.prefix()).ok()?))
+}
+
+/// The places where words stand in that, with what is around them. One word alone proves
+/// nothing there: data is full of names and numbers.
+pub fn in_data(path: &Path, at: &Original, words: &str) -> Option<Vec<String>> {
+    if !has_several(words) {
+        return None;
+    }
+    let there = |one: &Text| match quote(one, words) {
+        Quote::There(shown) => shown,
+        Quote::Nearly(_) | Quote::Absent(_) => Vec::new(),
+    };
+    let there: Vec<String> = data(path, at)?.iter().flat_map(there).collect();
+    (!there.is_empty()).then_some(there)
 }
 
 /// All of it at once.

@@ -13,6 +13,7 @@ BARE = r"""[^\s'"`()<>\[\]“”「」]*"""
 QUOTED = r"(?:[^'\n]|'\\'')*"  # as in a shell
 CITE = re.compile(rf"'(?P<q>{QUOTED}\.evid/[^'\n]*?{END})'|(?P<b>{BARE}?\.evid/{BARE}{END})")
 PAIRS = {'"': '"', "“": "”", "「": "」"}
+BETWEEN = ",;/…、，；"  # may part one quote from the next
 
 def read(*parts):
     return Path(*parts).read_bytes()
@@ -187,6 +188,16 @@ def seen(store, found, rel):
         text = html.unescape(re.sub(r"(?is)<(script|style)\b.*?</\1>|<!--.*?-->|<[^>]*>", "", text))
     return text
 
+def data(store, rel):
+    """What a page holds as data, unseen: its scripts and the values in its tags."""
+    if not rel.lower().endswith((".html", ".htm")):
+        return []
+    text = re.sub(r"(?s)<!--.*?-->", "", read(store, rel).decode("utf-8", "replace"))
+    out = re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", text)
+    for tag in re.findall(r"""<[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*>""", text):
+        out += [a or b for a, b in re.findall(r"""=\s*(?:"([^"]*)"|'([^']*)')""", tag)]
+    return [html.unescape(piece) for piece in out]
+
 def holds(store, wanted):
     """Every file of a store with these digits, by its name or by its bytes; originals first."""
     found = scan(store)
@@ -232,8 +243,35 @@ def resolve(path, folder, wanted):  # -> (path below its store, the store), or (
             break  # the nearest store that has the digits, and holds other bytes now
     return None, None
 
+def quoted(rest, own):
+    """The words whose opening mark begins `rest`, and what follows them; None if they never close."""
+    if rest.startswith('\\"'):  # in a string of JSON or YAML
+        inner = re.match(r'((?:[^"\\]|\\\\\\"|\\[^"])*?)\\"', rest[2:])
+        if not inner or re.search(r"\n\s*\n", inner[1]):
+            return None
+        after = rest[2 + inner.end():]
+        try:
+            words = json.loads('"' + re.sub(r"\s*\n\s*", " ", inner[1]) + '"')
+        except ValueError:
+            return inner[1], after
+        return words.replace('\\"', '"'), after
+    first, last, out, inner = rest[0], PAIRS[rest[0]], "", 0
+    lines = rest[1:].split("\n")
+    for number, line in enumerate(lines):
+        line = own(line) if number else line
+        if number and not line.strip():
+            return None  # the paragraph ends, and they never closed
+        out += "\n" if number else ""
+        for m in re.finditer(r'\\"|.', line, re.S):
+            sign = m[0]
+            if sign == last and not inner:
+                return out, "\n".join([line[m.end():], *lines[number + 1:]])
+            inner += (first != last) * ((sign == first) - (sign == last))
+            out += '"' if sign == '\\"' else sign
+    return None
+
 def said(text, begin, end):
-    """The words in quotation marks right behind the citation that stands there, or None."""
+    """The words in quotation marks behind the citation that stands there, each quote by itself."""
     line = text[text.rfind("\n", 0, begin) + 1:begin]
     lead = re.match(r"[ \t>#*+\-/;%|]*", line).group().strip()  # of a quotation, of a comment
     own = lambda rest: re.sub(rf"^[ \t]*{re.escape(lead)}", "", rest) if lead else rest
@@ -241,28 +279,26 @@ def said(text, begin, end):
     rest = text[end:].lstrip(closed)
     if rest.startswith("\n"):
         rest = own(rest[1:]).lstrip(closed)
-    if rest.startswith('\\"'):  # in a string of JSON or YAML
-        inner = re.match(r'((?:[^"\\]|\\\\\\"|\\[^"])*?)\\"', rest[2:])
-        if not inner or re.search(r"\n\s*\n", inner[1]):
-            return None
-        try:
-            return json.loads('"' + re.sub(r"\s*\n\s*", " ", inner[1]) + '"').replace('\\"', '"')
-        except ValueError:
-            return inner[1]
-    if rest[:1] not in PAIRS:
-        return None
-    first, last, out, inner = rest[0], PAIRS[rest[0]], "", 0
-    for number, line in enumerate(rest[1:].split("\n")):
-        line = own(line) if number else line
-        if number and not line.strip():
-            return None  # the paragraph ends, and they never closed
-        out += "\n" if number else ""
-        for sign in re.findall(r'\\"|.', line, re.S):
-            if sign == last and not inner:
-                return out
-            inner += (first != last) * ((sign == first) - (sign == last))
-            out += '"' if sign == '\\"' else sign
-    return None
+    mark = '\\"' if rest.startswith('\\"') else rest[:1]
+    if mark != '\\"' and mark not in PAIRS:
+        return []
+    out = []
+    while True:
+        if CITE.match(rest, len(mark)):  # marks around a path hold no words: the next citation
+            return out
+        one = quoted(rest, own)
+        if one is None:
+            return []  # one is open: none count
+        out.append(one[0])
+        after = one[1]
+        rest = after.lstrip(" \t\r")
+        if rest[:1] and rest[0] in BETWEEN:  # a line end only behind a sign
+            rest = rest[1:].lstrip(" \t\r")
+            if rest.startswith("\n"):
+                rest = own(rest[1:]).lstrip(" \t\r")
+        touching = rest == after
+        if not rest.startswith(mark) or touching and mark not in ("“", "「"):
+            return out
 
 def cites(name):
     file = os.path.realpath(os.path.expanduser(name))
@@ -273,7 +309,7 @@ def cites(name):
         before, _, below = path.partition(".evid/")
         if not before.endswith("/"):  # no part of the path, as the mark in `_.evid/...`
             path = ".evid/" + below
-        wanted, end, lines, words, holds = digits(path), m.end(), None, None, None
+        wanted, end, lines = digits(path), m.end(), None
         hashed = re.compile(r"#(\d+)(?:-(\d+))?").match(text, end)
         if hashed:
             end, lines = hashed.end(), [int(hashed[1]), int(hashed[2] or hashed[1])]
@@ -281,16 +317,28 @@ def cites(name):
         closer = '\\"' if text[:m.start()].endswith('\\"') else closer
         if closer and text.startswith(closer, end):
             end += len(closer)  # the quotation marks were around the path, they do not open words
-        words = plain(said(text, m.start(), end) or "") or None
+        quotes = [{"words": w, "holds": None}
+                  for w in map(plain, said(text, m.start(), end)) if w]
         example = wanted == "0" * 16
         means, store = (None, None) if example else resolve(path, os.path.dirname(file), wanted)
-        body = seen(store, scan(store), means) if means and words is not None else None
+        body = seen(store, scan(store), means) if means and quotes else None
         if body is not None:
+            part = body
             if lines:
-                body = "\n".join(body.split("\n")[max(lines[0] - 1, 0):lines[1]])
-            holds = any(is_whole(w, plain(body)) for w in (words, words.replace("''", "'")))
+                part = "\n".join(body.split("\n")[max(lines[0] - 1, 0):lines[1]])
+            unseen = data(store, means)
+            for q in quotes:
+                has = lambda t: any(is_whole(w, plain(t))
+                                    for w in (q["words"], q["words"].replace("''", "'")))
+                lone = q["words"].isascii() and " " not in q["words"]  # in any script or tag
+                in_data = not lines and not lone and any(map(has, unseen))  # in doubt, but there
+                q["holds"] = has(part) or in_data
+        each = [q["holds"] for q in quotes]
+        holds = False if False in each else None if None in each or not each else True
+        words = quotes[0]["words"] if quotes else None
         out.append({"line": text.count("\n", 0, m.start()) + 1, "cite": path, "means": means,
-                    "store": store, "lines": lines, "words": words, "holds": holds})
+                    "store": store, "lines": lines, "words": words, "holds": holds,
+                    "quotes": quotes})
     return out
 
 def main(store, me, now, *texts):

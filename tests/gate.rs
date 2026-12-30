@@ -177,7 +177,7 @@ fn every_command_and_flag_is_needed_by_the_case_that_it_names() {
         runs.into_iter().filter_map(|run| run.join().unwrap()).collect()
     });
     for (word, _) in all {
-        let worlds = fs::read_dir(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let worlds = fs::read_dir(common::ground()).unwrap();
         let worlds = worlds.map(|entry| entry.unwrap().path());
         let is_of_it = |path: &PathBuf| path.to_string_lossy().ends_with(word);
         worlds

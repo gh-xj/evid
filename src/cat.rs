@@ -25,7 +25,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         return Answer::refused("one thing at a time: write evid cat WHAT");
     };
     // Digits say which bytes are meant. Of a name, a newer version may lie where nobody could look.
-    let is_cite = cite::read(what).is_some();
+    let is_cite = matches!(cite::read(what), Ok(Some(_)));
     let spoils = if is_cite { Exit::NotUnderstood } else { Exit::Yes };
     what::about(what, |story, meant, lines| match meant {
         // What a failed command printed is no version of its name.

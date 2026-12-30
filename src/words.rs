@@ -129,10 +129,17 @@ pub fn is_money(sign: char) -> bool {
     matches!(sign, '$' | '＄' | '£' | '¥' | '￥' | '\u{20a0}'..='\u{20cf}')
 }
 
+/// Whether there may be more than one word: Chinese sets no blanks between them.
+pub fn has_several(text: &str) -> bool {
+    text.trim().contains(char::is_whitespace) || !text.is_ascii()
+}
+
 /// A letter or a mark of Chinese or Japanese. A blank beside it, or the end of a line, means
-/// nothing.
+/// nothing; but beside a Latin letter or a digit it does, also in their wide form.
 fn is_tight(letter: char) -> bool {
-    is_chinese(letter) || matches!(letter, '\u{3001}'..='\u{303f}' | '\u{ff01}'..='\u{ffef}')
+    let is_latin = matches!(letter, '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ');
+    let is_mark = matches!(letter, '\u{3001}'..='\u{303f}' | '\u{ff01}'..='\u{ffef}');
+    is_chinese(letter) || is_mark && !is_latin
 }
 
 /// A phrase that is searched for, in its folded form: without quotation marks around it, and

@@ -1,6 +1,7 @@
 //! The words of a page: its text without tags, scripts and styles, a line for each block.
 
-use super::JOINT;
+use super::{JOINT, json};
+use crate::words::has_several;
 use crate::words::is_money;
 
 /// Tags that begin a new line, and those that end up beside each other in one.
@@ -29,6 +30,9 @@ const OTHERS: &str = "amp & lt < gt > quot \" apos ' ndash – mdash — lsquo �
     lpar ( rpar ) lsqb [ rsqb ] comma , period . colon : semi ; excl ! quest ? dollar $ plus + \
     equals = sol / bsol \\ lowbar _ ast * commat @ grave ` vert | NewLine \u{a0} Tab \u{a0} \
     ensp \u{2002} emsp \u{2003} thinsp \u{2009} zwnj \u{200c} zwj \u{200d}";
+
+/// So often data may stand as a string in other data.
+const DEEP: usize = 3;
 
 /// What has to come before the next word.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -86,6 +90,81 @@ pub(super) fn text(html: &str) -> String {
     page.words(rest);
     page.text.push('\n');
     page.text
+}
+
+/// What a page has besides that: what stands in each of its scripts and in each value of its tags,
+/// with the signs that JSON and HTML write in another way as they are meant. Each string of it
+/// that ends a pair or an entry ends a line.
+pub(super) fn data(html: &str) -> Vec<String> {
+    let (mut all, mut rest) = (Vec::new(), html);
+    while let Some((_, behind)) = rest.split_once('<') {
+        let begin = behind.chars().next();
+        if behind.starts_with("!--") {
+            rest = after(behind, "-->");
+        } else if begin.is_some_and(|sign| sign.is_ascii_alphabetic()) {
+            let (tag, more) = behind.split_at(tag_end(behind));
+            let more = more.get(1..).unwrap_or_default();
+            let name = tag.split(|c| !is_name(c)).next().unwrap_or_default().to_ascii_lowercase();
+            all.extend(values(tag).map(|value| plain(&unescaped(value))));
+            let is_alone = tag.ends_with('/') && !is_ended(more, &name);
+            let is_silent = SILENT.contains(&format!(" {name} ")) && !is_alone;
+            rest = if is_silent { after_silent(more, &name) } else { more };
+            let inside = more.get(..more.len() - rest.len()).unwrap_or_default();
+            all.extend((is_silent && name != "style").then(|| plain(inside)));
+        } else {
+            rest = behind;
+        }
+    }
+    all.retain(|one: &String| has_several(one));
+    all
+}
+
+/// The values of the attributes of a tag in which more than one word stands.
+fn values(tag: &str) -> impl Iterator<Item = &str> {
+    let mut rest = tag;
+    std::iter::from_fn(move || {
+        loop {
+            let (_, behind) = rest.split_once('=')?;
+            let behind = behind.trim_start();
+            let quote = behind.chars().next().filter(|c| matches!(c, '"' | '\''));
+            let Some((value, more)) = quote.and_then(|quote| behind.get(1..)?.split_once(quote))
+            else {
+                rest = behind;
+                continue;
+            };
+            rest = more;
+            if has_several(value) {
+                return Some(value);
+            }
+        }
+    })
+}
+
+/// The same with the letters for which `&amp;` and its kin stand.
+fn unescaped(text: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
+    while let Some((before, behind)) = rest.split_once('&') {
+        let (letter, taken) = entity(behind).unwrap_or(('&', 0));
+        out.push_str(before);
+        out.push(letter);
+        rest = behind.get(taken..).unwrap_or_default();
+    }
+    out + rest
+}
+
+/// What data says, line by line: a string may hold a piece of a page, or data once more.
+fn plain(data: &str) -> String {
+    let (mut data, mut lines) = (data.to_owned(), Vec::new());
+    for _ in 0..DEEP {
+        if data.contains('\\') {
+            data = json::text(&data);
+        }
+    }
+    for line in data.split_inclusive("\",").flat_map(str::lines) {
+        let line = text(line);
+        lines.extend(line.lines().filter(|line| !line.is_empty()).map(str::to_owned));
+    }
+    lines.join("\n")
 }
 
 impl Page {

@@ -13,18 +13,20 @@ use crate::args::Asked;
 use crate::bytes::{self, is_placeholder};
 use crate::cite::{self, Cite, Found, Kind, Words, quoted};
 use crate::intake::Files;
-use crate::name::{Original, Place};
+use crate::name::{Original, Place, is_digits};
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
 use crate::surface::TEXT;
-use crate::tell::{Fact, echo, elsewhere, facts, keys, opened};
+use crate::tell::{Fact, echo, elsewhere, facts, keys, only_data, opened};
 use crate::text::{UNREAD, Units, some_lines, written};
 use crate::words::{Quote, quote};
 use crate::{Exit, each, view, what};
 
 /// So many citations without words are named to a person; more are only counted.
 const NAMED: usize = 20;
+/// What is said of words that no reader may ever have seen.
+const DATA: &str = ", only in the data of the page, where a reader may not see them";
 /// A file that is longer is not read as a text.
 const LONG: u64 = 512 << 20;
 
@@ -40,9 +42,75 @@ struct Text {
 /// What came of one citation: of its bytes, and of its words.
 struct Followed {
     exit: Exit,
+    /// The store that has it, if one does.
+    store: String,
     bytes: &'static str,
-    words: Held,
+    words: Relied,
     facts: Vec<Fact>,
+}
+
+/// What came of all words that stand behind a citation: of the worst of them, and of each.
+struct Relied {
+    exit: Exit,
+    word: &'static str,
+    why: String,
+    each: Vec<(String, Held)>,
+}
+
+impl Relied {
+    /// One answer for all.
+    fn new(exit: Exit, word: &'static str, why: &str) -> Relied {
+        Relied { exit, word, why: why.to_owned(), each: Vec::new() }
+    }
+
+    fn of(each: Vec<(String, Held)>) -> Relied {
+        // One that does not hold is a no, whatever could not be looked at.
+        let worst = each.iter().max_by_key(|(_, held)| (held.exit == Exit::No, held.exit));
+        let (exit, word) =
+            worst.map_or((Exit::Yes, "none given"), |(_, held)| (held.exit, held.word));
+        let not = each.iter().filter(|(_, held)| !held.why.is_empty());
+        let why = |(words, held): &(String, Held)| {
+            if each.len() > 1 { format!("{words:?}: {}", held.why) } else { held.why.clone() }
+        };
+        let why = not.map(why).collect::<Vec<_>>().join("; ");
+        Relied { exit, word, why, each }
+    }
+
+    /// The same in words: of several quotes a line for each, but of those that hold only if what
+    /// the original says is asked for.
+    fn text(&self, is_asked: Shown) -> String {
+        match self.each.as_slice() {
+            [] if self.why.is_empty() => format!("words {}", self.word),
+            [] => format!("words {}: {}", self.word, self.why),
+            [(_, held)] => held.text(is_asked),
+            each => {
+                let told =
+                    |(_, held): &&(String, Held)| held.exit != Exit::Yes || is_asked == Shown::Yes;
+                let line = |(words, held): &(String, Held)| {
+                    format!("\n  {}: {}", quoted(words), held.text(is_asked))
+                };
+                let lines: String = each.iter().filter(told).map(line).collect();
+                format!("words {}{lines}", self.word)
+            }
+        }
+    }
+
+    /// Each quote for a program.
+    fn quotes(&self, is_asked: Shown) -> Value {
+        let one = |(words, held): &(String, Held)| {
+            let mut keys = json!({"quote": words, "words": held.word});
+            let shown = if is_asked == Shown::Yes { held.shown.as_slice() } else { &[] };
+            if let Value::Object(keys) = &mut keys {
+                keys.extend((held.places() > 0).then(|| ("places".into(), held.places().into())));
+                keys.extend(
+                    (!held.why.is_empty()).then(|| ("why".into(), held.why.as_str().into())),
+                );
+                keys.extend((!shown.is_empty()).then(|| ("text".into(), shown.into())));
+            }
+            keys
+        };
+        self.each.iter().map(one).collect()
+    }
 }
 
 /// Whether words stand in an original. `why` says why not, and nothing of what the original
@@ -52,17 +120,25 @@ pub struct Held {
     word: &'static str,
     why: String,
     shown: Vec<String>,
+    /// They stand only in what a page carries for its scripts.
+    is_data: bool,
 }
 
 impl Held {
     fn new(exit: Exit, word: &'static str, why: impl Into<String>) -> Held {
-        Held { exit, word, why: why.into(), shown: Vec::new() }
+        Held { exit, word, why: why.into(), shown: Vec::new(), is_data: false }
+    }
+
+    /// In how many places they stand.
+    fn places(&self) -> usize {
+        if self.word == "there" { self.shown.len() } else { 0 }
     }
 
     /// The same in words; with what the original says, if that is asked for.
     pub fn text(&self, is_asked: Shown) -> String {
-        let places = if self.word == "there" { self.shown.len() } else { 0 };
-        let places = if places > 1 { format!(", in {places} places") } else { String::new() };
+        let places = self.places();
+        let mut places = if places > 1 { format!(", in {places} places") } else { String::new() };
+        places.push_str(if self.is_data { DATA } else { "" });
         let why = if self.why.is_empty() { String::new() } else { format!(": {}", self.why) };
         let shown = self.shown.iter().filter(|_| is_asked == Shown::Yes);
         let shown: String = shown.map(|text| format!("\n    {text}")).collect();
@@ -84,7 +160,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         Ok(understood) => understood,
         Err(answer) => return answer,
     };
-    let (mut missed, mut said, mut mute) = (files.missed, Vec::new(), 0);
+    let (mut missed, mut said, mut mute, mut cut) = (files.missed, Vec::new(), 0, 0);
     let mut rows = Vec::new();
     for (path, what) in files.passed {
         said.push((format!("not read, it is {what}"), path.display().to_string()));
@@ -112,11 +188,22 @@ pub fn run(asked: &Asked<'_>) -> Answer {
                 Kind::NotWhole(path) => {
                     let why = "not checked: it names no original, which has 16 digits";
                     said.push((why.to_owned(), format!("{at} {path}")));
-                    rows.push(json!({"at": at, "cite": null, "path": path}));
+                    rows.push(json!({"at": at, "cite": null, "path": path, "why": why}));
+                    cut += 1;
                 }
-                // Sixteen zeros are an example.
-                Kind::Cite(cite) if cite.file.digits.bytes().all(|digit| digit == b'0') => {}
-                Kind::Cite(cite) => cites.push((at, text, cite, &one.words)),
+                Kind::Cite(cite) if cite.file.digits.bytes().all(|digit| digit == b'0') => {
+                    let why = "not checked: sixteen zeros are an example";
+                    said.push((why.to_owned(), format!("{at} {}", cite.path())));
+                    rows.push(json!({"at": at, "cite": null, "path": cite.path(), "why": why}));
+                }
+                Kind::Cite(cite) => {
+                    if !one.odd.is_empty() {
+                        let why =
+                            "names no line, as #88 and #120-134 do: the whole of it was meant";
+                        said.push((why.to_owned(), format!("{at} {}", one.odd)));
+                    }
+                    cites.push((at, text, cite, &one.words));
+                }
             }
         }
         if !text.found.iter().any(|one| matches!(one.kind, Kind::Cite(_))) {
@@ -130,7 +217,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     };
     // Digits alone that nothing here has are no citation: of these nothing came.
     let followed = each(&cites, follow).into_iter().flatten().collect();
-    let mut answer = verdict(asked, texts.len(), followed, said);
+    let mut answer = verdict(asked, (texts.len(), cut), followed, said);
     answer.aside.extend((mute > 0).then(|| format!("no text: {}", many(mute, "file"))));
     let web = web(&texts, &stories);
     let none =
@@ -141,19 +228,21 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     answer.missing(missed, Exit::Yes)
 }
 
-/// Counts what came of all citations, and gives a line to each that does not hold.
-fn verdict(
+/// Counts what came of all citations, for the first sentence and for a gate.
+fn counted(
     asked: &Asked<'_>,
-    files: usize,
-    followed: Vec<(String, String, Followed)>,
-    mut said: Vec<(String, String)>,
+    (files, cut): (usize, usize),
+    followed: &[(String, String, Followed)],
 ) -> Answer {
     let count =
         |is: &dyn Fn(&Followed) -> bool| followed.iter().filter(|(.., one)| is(one)).count();
     let (all, bad) = (followed.len(), count(&|one| one.exit == Exit::No));
     let held = |word: &str| count(&|one| one.words.word == word);
-    let is_asked = if asked.has(&TEXT) { Shown::Yes } else { Shown::No };
+    let doubtful = count(&|one| one.facts.iter().any(Fact::is_doubt));
     let open = count(&|one| matches!(one.bytes, "good" | "moved"));
+    let stores: BTreeSet<&str> = followed.iter().map(|(.., one)| one.store.as_str()).collect();
+    let stores: Vec<&str> = stores.into_iter().filter(|store| !store.is_empty()).collect();
+    let store = if let [store] = stores.as_slice() { (*store).to_owned() } else { String::new() };
     let (names, files) = (asked.all(), many(files, "file"));
     let names = if names.len() > 3 { many(names.len(), "text") } else { names.join(", ") };
     let (exit, first) = if all == 0 {
@@ -161,13 +250,30 @@ fn verdict(
     } else {
         let (there, none) = (held("there"), held("none given"));
         let words = format!("words there: {there}, no words given: {none}");
-        let doubtful = count(&|one| one.facts.iter().any(Fact::is_doubt));
-        let doubt =
-            if doubtful > 0 { format!(", with a doubt: {doubtful}") } else { String::new() };
+        let some = [(doubtful, "with a doubt"), (cut, "not whole, and not checked")];
+        let some = some.iter().filter(|(count, _)| *count > 0);
+        let some: String = some.map(|(count, what)| format!(", {what}: {count}")).collect();
         let all = many(all, "citation");
-        let first = format!("{names}, {files}: {all}; open: {open}, {words}{doubt}");
+        let of = match stores.len() {
+            0 => String::new(),
+            1 => format!(" of {store}"),
+            count => format!(" of {count} stores"),
+        };
+        let first = format!("{names}, {files}: {all}{of}; open: {open}, {words}{some}");
         (if bad > 0 { Exit::No } else { Exit::Yes }, first)
     };
+    Answer { doubtful: Some(doubtful), store, ..Answer::new(exit, Some(first)) }
+}
+
+/// What came of all citations, with a line for each that does not hold.
+fn verdict(
+    asked: &Asked<'_>,
+    read: (usize, usize),
+    followed: Vec<(String, String, Followed)>,
+    mut said: Vec<(String, String)>,
+) -> Answer {
+    let answer = counted(asked, read, &followed);
+    let is_asked = if asked.has(&TEXT) { Shown::Yes } else { Shown::No };
     let mute = followed.iter().filter(|(.., one)| one.words.word == "none given");
     let mute: Vec<&String> = mute.map(|(at, ..)| at).collect();
     if mute.len() <= NAMED {
@@ -182,19 +288,29 @@ fn verdict(
     for (at, cite, one) in followed {
         let facts = one.facts.iter().filter(|fact| !fact.said.is_empty());
         said.extend(facts.map(|fact| (fact.said.clone(), at.clone())));
-        let Held { word, why, shown, .. } = &one.words;
+        let Relied { word, why, each, .. } = &one.words;
         let what = match one.bytes {
+            "good" | "moved" if one.words.exit == Exit::Yes && one.exit == Exit::No => why.clone(),
             "good" | "moved" => one.words.text(is_asked),
             bytes => format!("{bytes}: {why}"),
         };
-        let is_told = one.exit == Exit::No || is_asked == Shown::Yes && !shown.is_empty();
+        if let [(_, first), more @ ..] = each.as_slice()
+            && first.exit == Exit::Yes
+            && more.iter().any(|(_, held)| held.exit == Exit::No)
+        {
+            let how = "not all of them its words? let a word without marks part those from them";
+            said.push((how.to_owned(), at.clone()));
+        }
+        let is_shown = each.iter().any(|(_, held)| !held.shown.is_empty());
+        let is_told = one.exit == Exit::No || is_asked == Shown::Yes && is_shown;
         let line = if is_told { format!("{at}  {cite}  {what}") } else { String::new() };
         if one.exit == Exit::CouldNot {
             missed.push(Missed::new(format!("{at}  {cite}"), why));
         }
         let mut row = Row::new(line, keys(&one.facts).into());
-        let places = if *word == "there" { shown.len() } else { 0 };
-        let shown = if is_asked == Shown::Yes { shown.as_slice() } else { &[] };
+        let places = if let [(_, held)] = each.as_slice() { held.places() } else { 0 };
+        let shown = each.iter().filter(|_| is_asked == Shown::Yes);
+        let shown: Vec<&String> = shown.flat_map(|(_, held)| &held.shown).collect();
         for (key, value) in [
             ("at", at.into()),
             ("cite", cite.into()),
@@ -202,15 +318,15 @@ fn verdict(
             ("words", Value::from(*word)),
             ("why", why.as_str().into()),
             ("places", places.into()),
-            ("text", shown.into()),
+            ("text", json!(shown)),
+            ("quotes", one.words.quotes(is_asked)),
         ] {
             let is_empty = value == "" || value == 0 || value == json!([]);
             row.keys.extend((!is_empty).then(|| (key.to_owned(), value)));
         }
         rows.push(row);
     }
-    let answer = Answer { rows, aside: once(said), ..Answer::new(exit, Some(first)) };
-    answer.missing(missed, Exit::Yes)
+    Answer { rows, aside: once(said), ..answer }.missing(missed, Exit::Yes)
 }
 
 /// Finds out what the words of the command line mean: files, a text from standard input, or
@@ -239,7 +355,8 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
             // A shell takes the marks off words that stand alone.
             let is_bare = found.iter().all(|one| one.words == Words::None);
             let is_said = |next: &&str| {
-                is_bare && *next != "-" && !Path::new(next).exists() && cite::read(next).is_none()
+                let is_words = || matches!(cite::read(next), Ok(None));
+                is_bare && *next != "-" && !Path::new(next).exists() && is_words()
             };
             let said = words.next_if(is_said).map(|said| format!(" {}", quoted(said)));
             let text = format!("{text}{}", said.unwrap_or_default());
@@ -316,7 +433,8 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
     let ways: Vec<&Story> = ways.collect();
     let not = |exit, bytes, why: &str, facts| {
         let word = if *words == Words::None { "none given" } else { "could not look" };
-        Some(Followed { exit, bytes, words: Held::new(exit, word, why), facts })
+        let (words, store) = (Relied::new(exit, word, why), String::new());
+        Some(Followed { exit, store, bytes, words, facts })
     };
     let found = ways.iter().find_map(|story| Some((*story, story.meant_by(&original)?)));
     let Some((story, thing)) = found else {
@@ -350,23 +468,41 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
     };
     let (means, way) = way(story, &original, &there);
     facts.push(Fact::new("means", story.shelf.store.cite(&there), means));
-    match words {
-        Words::None => {}
-        Words::Some(words) => {
-            let echo = thing.last().and_then(|line| echo(line, words));
-            let echo = echo.map(|echo| Fact::new("doubt", echo.as_str(), format!("doubt: {echo}")));
-            facts.extend(echo);
+    let path = story.shelf.store.root.join(there);
+    let mut words = relied(&path, &thing.at, cite.lines, &own(&ways, words));
+    for (quote, held) in &words.each {
+        let echo = thing.last().and_then(|line| echo(line, quote));
+        let hidden = held.is_data.then(|| only_data(quote));
+        for doubt in echo.into_iter().chain(hidden) {
+            // The words given when it was stored may be the same.
+            let said = format!("doubt: {doubt}");
+            let is_new = !facts.iter().any(|fact| fact.said == said);
+            facts.extend(is_new.then(|| Fact::new("doubt", doubt, said)));
         }
-        Words::Open => {}
     }
-    let words = relied(&story.shelf.store.root.join(there), &thing.at, cite.lines, words);
     let mut exit = words.exit;
     for (path, not) in elsewhere(story, thing) {
         let (ends, why) = not.map_or((Exit::Yes, "the same".to_owned()), |not| (not.exit, not.why));
         facts.push(Fact::new("", Value::Null, format!("it speaks of {path}: {why}")));
-        exit = if exit == Exit::Yes { ends } else { exit };
+        exit = if exit == Exit::Yes || ends == Exit::No { ends } else { exit };
     }
-    Some(Followed { exit, bytes: way, words, facts })
+    if exit != words.exit && words.why.is_empty() {
+        let is_seen = exit == Exit::No;
+        let ends = if is_seen { "is the same" } else { "could be looked at" };
+        words.why = format!("not all that it speaks of {ends}");
+    }
+    let store = story.shelf.store.shown.clone();
+    Some(Followed { exit, store, bytes: way, words, facts })
+}
+
+/// The words up to the next citation: in a list it may be digits alone, in marks as they are.
+fn own(ways: &[&Story], words: &Words) -> Words {
+    let Words::Some(all) = words else { return words.clone() };
+    let is_cite = |quote: &&String| {
+        is_digits(quote) && ways.iter().any(|story| story.with_digits(quote).next().is_some())
+    };
+    let own: Vec<String> = all.iter().take_while(|one| !is_cite(one)).cloned().collect();
+    if own.is_empty() { Words::None } else { Words::Some(own) }
 }
 
 /// How a citation leads to the path where the bytes lie: in words, and in one for a program.
@@ -378,26 +514,36 @@ fn way(story: &Story, original: &Original, there: &str) -> (String, &'static str
         (format!("in full {cite}"), "good")
     } else {
         let is_harmed = story.shelf.files.contains(original);
-        let what = if is_harmed { "other bytes lie" } else { "nothing lies" };
+        let what = match () {
+            () if is_harmed => "other bytes lie",
+            () => "nothing lies",
+        };
         (format!("{what} at that path; its digits lead to {cite}"), "moved")
     }
 }
 
 /// Whether what stands behind a citation holds: its lines, and its words.
-fn relied(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &Words) -> Held {
+fn relied(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &Words) -> Relied {
     let has_lines = |lines| {
         let bytes = bytes::read(path, &at.file.prefix()).unwrap_or_default();
         let (some, count) = some_lines(&bytes, lines);
         !some.is_empty() && lines.1 <= count
     };
-    match words {
-        _ if !lines.is_none_or(has_lines) => Held::new(Exit::No, "absent", "it has no such line"),
-        Words::None => Held::new(Exit::Yes, "none given", ""),
-        Words::Open => {
-            let why = "the quotation marks behind it never close";
-            Held::new(Exit::CouldNot, "could not look", why)
+    let none = (!lines.is_none_or(has_lines)).then_some("it has no such line");
+    match (words, none) {
+        (Words::Some(all), _) => {
+            let judged = |one: &String| {
+                let gone = none.map(|why| Held::new(Exit::No, "absent", why));
+                (one.clone(), gone.unwrap_or_else(|| held(path, at, lines, one)))
+            };
+            Relied::of(all.iter().map(judged).collect())
         }
-        Words::Some(words) => held(path, at, lines, words),
+        (Words::None | Words::Open, Some(why)) => Relied::new(Exit::No, "absent", why),
+        (Words::None, None) => Relied::new(Exit::Yes, "none given", ""),
+        (Words::Open, None) => {
+            let why = "the quotation marks behind it never close";
+            Relied::new(Exit::CouldNot, "could not look", why)
+        }
     }
 }
 
@@ -410,6 +556,11 @@ pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &s
     };
     let is_there = |text: &_, words: &str| matches!(quote(text, words), Quote::There(_));
     let not = |word, why: String, shown| Held { shown, ..Held::new(Exit::No, word, why) };
+    let is_seen = is_there(&there, words);
+    let data = lines.is_none().then(|| view::in_data(path, at, words)).filter(|_| !is_seen);
+    if let Some(shown) = data.flatten() {
+        return Held { shown, is_data: true, ..Held::new(Exit::Yes, "there", "") };
+    }
     match quote(&there, words) {
         Quote::There(shown) => Held { shown, ..Held::new(Exit::Yes, "there", "") },
         Quote::Nearly(near) => {
@@ -455,15 +606,19 @@ fn still<'s>(
     let (new, old) = (of(newer, None)?, of(thing, None)?.words);
     let relied = match (words, cite.lines) {
         (Words::Some(words), _) => words.clone(),
-        (Words::None | Words::Open, Some(lines)) => of(thing, Some(lines))?.words,
-        (Words::None | Words::Open, None) => old.clone(),
+        (Words::None | Words::Open, Some(lines)) => vec![of(thing, Some(lines))?.words],
+        (Words::None | Words::Open, None) => vec![old.clone()],
     };
-    Some(match quote(&new, &relied) {
-        _ if new.words == old => (", and a reader sees the same in it", true),
-        Quote::There(..) => (", and what is relied on still stands in it", true),
-        Quote::Nearly(_) | Quote::Absent(_) => {
-            (", and what is relied on no longer stands in it", false)
-        }
+    let stands = |words: &String| {
+        matches!(quote(&new, words), Quote::There(_))
+            || view::in_data(&story.path(newer), &newer.at, words).is_some()
+    };
+    Some(if new.words == old {
+        (", and a reader sees the same in it", true)
+    } else if relied.iter().all(stands) {
+        (", and what is relied on still stands in it", true)
+    } else {
+        (", and what is relied on no longer stands in it", false)
     })
 }
 

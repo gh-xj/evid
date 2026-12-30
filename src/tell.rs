@@ -3,7 +3,7 @@
 //! without another look. It is worked out each time, it is said, and it decides nothing.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use crate::Exit;
 use crate::answer::Row;
 use crate::bytes::{self, Checked, NotRead, Prefix};
-use crate::day::is_day;
+use crate::day::{Moment, is_day};
 use crate::name::Original;
 use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
@@ -118,7 +118,7 @@ fn not(why: NotRead) -> Not {
 }
 
 /// What an original says of bytes that are held elsewhere, if it is what `shasum -a 256`
-/// prints: each of its paths, and the hash of the bytes there.
+/// prints: each of its paths, and the hash of the bytes there. Empty lines say nothing.
 pub fn hashes(story: &Story, thing: &Thing) -> Vec<(Prefix, String)> {
     let is_short = thing.size() > 66 && thing.size() < 16 << 20;
     let bytes = is_short.then(|| bytes::read(&story.path(thing), &thing.at.file.prefix()).ok());
@@ -128,21 +128,74 @@ pub fn hashes(story: &Story, thing: &Thing) -> Vec<(Prefix, String)> {
         let (line, is_plain) = line.strip_prefix('\\').map_or((line, true), |line| (line, false));
         let (hash, path) = line.split_at_checked(64)?;
         let path = path.strip_prefix("  ").or(path.strip_prefix(" *"))?;
-        let path = if is_plain { path.to_owned() } else { path.replace("\\\\", "\\") };
+        let meant = || path.replace("\\\\", "\0").replace("\\n", "\n").replace("\\r", "\r");
+        let path = if is_plain { path.to_owned() } else { meant().replace('\0', "\\") };
         Some((Prefix::parse(hash)?, path))
     };
-    text.lines().map(line).collect::<Option<_>>().unwrap_or_default()
+    let lines = text.lines().filter(|line| !line.trim().is_empty());
+    lines.map(line).collect::<Option<_>>().unwrap_or_default()
 }
 
 /// Each of these paths, and why the bytes there are not those, if they are not.
 pub fn elsewhere(story: &Story, thing: &Thing) -> Vec<(String, Option<Not>)> {
-    // A path may start at the folder in which the program ran.
-    let folder = Path::new(thing.last().map(|line| line.get("path")).unwrap_or_default());
-    let look = |(hash, path): (Prefix, String)| {
-        let seen = bytes::open(&folder.join(&path), &hash).err().map(not);
-        (path, seen)
-    };
-    hashes(story, thing).into_iter().map(look).collect()
+    let all = hashes(story, thing);
+    // The same list may have come from several folders: it speaks of each that is there.
+    let looks = thing.looks.iter().map(|look| look.line).chain(thing.last());
+    let known: BTreeSet<(&Path, bool)> = looks.map(starts_at).collect();
+    let there = known.iter().filter(|(folder, _)| folder.is_dir()).copied();
+    let mut folders: Vec<(&Path, bool)> = there.collect();
+    if folders.is_empty() {
+        folders.extend(thing.last().map(starts_at));
+    }
+    let mut seen = Vec::new();
+    for (hash, path) in &all {
+        let is_whole = Path::new(path).is_absolute();
+        for (folder, is_file) in folders.iter().take(if is_whole { 1 } else { usize::MAX }) {
+            let there = folder.join(path);
+            let is_apart = *is_file && !is_whole && !there.exists();
+            let not = if is_apart {
+                let why = format!("it is not in {}, and nothing says from where", folder.display());
+                Some(Not { exit: Exit::CouldNot, word: "could not look", why })
+            } else {
+                bytes::open(&there, hash).err().map(not)
+            };
+            let named = if known.len() > 1 { there.as_path() } else { Path::new(path) };
+            let named = named.to_string_lossy().into_owned();
+            // A name with a line end in it may not pass for a second line.
+            let is_plain = !named.contains(char::is_control);
+            seen.push((if is_plain { named } else { format!("{named:?}") }, not));
+        }
+    }
+    seen
+}
+
+/// The folder at which the paths start that a thing speaks of: where the program ran that printed
+/// it. Of a list that came as a file, as is said beside it, nobody knows that folder, and mostly
+/// it is the one where the list lay.
+fn starts_at(line: &Line) -> (&Path, bool) {
+    let folder = Path::new(line.get("path"));
+    let is_file = !line.get("dated").is_empty();
+    (if is_file { folder.parent().unwrap_or(folder) } else { folder }, is_file)
+}
+
+/// The last look at some things, and when the last new one of them came; the first moment of
+/// all, if there never was one. What a failed command printed is no look, and neither nothing
+/// at all is new nor what a command had to say besides.
+pub fn last_look<'a, 's: 'a>(
+    story: &Story,
+    things: impl Iterator<Item = &'a Thing<'s>>,
+) -> (Moment, Moment) {
+    let (mut look, mut firsts) = (Moment::FIRST, BTreeMap::<&str, Moment>::new());
+    for thing in things {
+        for one in thing.looks.iter().filter(|one| !one.line.is_no_look()) {
+            look = look.max(one.time);
+            if one.line.size() > 0 && !story.is_errors(one.line) {
+                let first = firsts.entry(&thing.at.file.digits).or_insert(one.time);
+                *first = one.time.min(*first);
+            }
+        }
+    }
+    (look, firsts.into_values().max().unwrap_or(Moment::FIRST))
 }
 
 /// How big something is, in two or three digits.
@@ -277,6 +330,9 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
         for words in quotes {
             match text.as_ref().map(|text| quote(text, words)) {
                 Ok(Quote::There(..)) => {}
+                Ok(_) if view::in_data(&story.path(thing), &thing.at, words).is_some() => {
+                    all.push(only_data(words));
+                }
                 Ok(_) if doubt.is_empty() => {
                     all.push(format!("words relied on are not in it: {words:?}"));
                 }
@@ -306,6 +362,13 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
         }
     }
     all
+}
+
+/// Words that a page carries for its scripts alone.
+pub fn only_data(words: &str) -> String {
+    format!(
+        "words relied on stand only in the data of the page, where a reader may not see them: {words:?}"
+    )
 }
 
 /// Words that stand in the command itself may be there only because it was asked for them.

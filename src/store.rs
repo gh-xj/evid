@@ -37,6 +37,7 @@ pub struct Store {
 }
 
 /// What came of making places.
+#[derive(Default)]
 pub struct Made {
     pub new: Vec<Place>,
     /// What keeps git out had been taken away, and is back.

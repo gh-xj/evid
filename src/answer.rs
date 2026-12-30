@@ -47,6 +47,8 @@ pub struct Answer {
     /// What else is worth knowing.
     pub aside: Vec<String>,
     pub missed: Vec<Missed>,
+    /// Of a check: how many things have a doubt, a mistake among them.
+    pub doubtful: Option<usize>,
     pub store: String,
     /// The bytes that were asked for: they go out before all words.
     pub body: Option<Box<dyn Read>>,
@@ -57,9 +59,8 @@ pub struct Answer {
 impl Answer {
     pub fn new(exit: Exit, first: Option<String>) -> Answer {
         let (rows, aside, missed) = (Vec::new(), Vec::new(), Vec::new());
-        let store = String::new();
-        let (body, dated) = (None, None);
-        Answer { exit, first, is_verdict: false, rows, aside, missed, store, body, dated }
+        let (store, doubtful, body, dated) = (String::new(), None, None, None);
+        Answer { exit, first, is_verdict: false, rows, aside, missed, doubtful, store, body, dated }
     }
 
     pub fn yes(first: impl Into<String>) -> Answer {
@@ -119,7 +120,7 @@ impl Answer {
     /// The same for a program.
     pub fn json(self) -> String {
         let missed = self.missed.iter().map(|one| json!({"what": one.what, "why": one.why}));
-        let whole = json!({
+        let mut whole = json!({
             "answer": self.exit.word(),
             "exit": self.exit as u8,
             "evid": crate::build(),
@@ -128,6 +129,9 @@ impl Answer {
             "missed": missed.collect::<Vec<_>>(),
             "things": self.rows.into_iter().map(|row| row.keys).collect::<Vec<_>>(),
         });
+        if let (Some(doubtful), Value::Object(keys)) = (self.doubtful, &mut whole) {
+            keys.insert("doubtful".to_owned(), doubtful.into());
+        }
         format!("{whole}\n")
     }
 }

@@ -149,6 +149,8 @@ pub struct Story<'s> {
     pub strange: Vec<(&'s Line, String)>,
     void: Void<'s>,
     marks: Marks<'s>,
+    /// The paths of what commands wrote as their errors.
+    errors: BTreeSet<&'s str>,
 }
 
 /// Lines that others call a mistake by their ids, each in a folder where both stand, with the
@@ -214,6 +216,7 @@ impl<'s> Story<'s> {
             ahead,
             void,
             marks,
+            errors: shelf.lines.iter().map(|noted| noted.line.get("errors")).collect(),
         };
         story.find_the_gone();
         story.pass_on();
@@ -397,8 +400,12 @@ impl<'s> Story<'s> {
         let (newest, tried) = (last(&self.versions), last(&self.tries)?);
         let tried = Some(tried).filter(|tried| newest.is_none_or(|newest| newest.0 < tried.0));
         let tried = self.things.get(tried?.1)?;
-        let (path, mut lines) = (tried.at.to_string(), self.shelf.lines.iter());
-        (!lines.any(|noted| noted.line.get("errors") == path)).then_some(tried)
+        (!self.errors.contains(tried.at.to_string().as_str())).then_some(tried)
+    }
+
+    /// Whether a line tells of what a command wrote as its errors.
+    pub fn is_errors(&self, line: &Line) -> bool {
+        self.errors.contains(line.get("file"))
     }
 
     /// All names in the store that have versions or tries, each with its place.

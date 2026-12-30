@@ -173,6 +173,9 @@ impl Writer<'_> {
             "one\n",
             "two and\nthree\n",
             "<p>four</p>\n",
+            // No word of the script is one of another content: the same bytes lie as `x.txt` too,
+            // and who opens that one sees them all.
+            "<p>four</p><script>{\"said\": \"nine plus ten\"}</script>\n",
             "五六，\n七 v2 八\n10.5\n",
             "",
             "of \"8\" in C:\\one\n",
@@ -255,6 +258,20 @@ impl Writer<'_> {
                 r#" \"two \\\"and\\\" three\""#,
                 r#" \"two \u0061nd three\""#,
                 r#" \"two" and three\""#,
+                " \"nine plus ten\"",
+                " \"four\" \"nine plus ten\"",
+                " \"one\" \"never\"",
+                " \"two\"\n\"never\"",
+                " \"two\", \".evid/a/x\"",
+                " \"two\", \"three\"",
+                " “two”“three”",
+                " 「v2」、「八」",
+                " “five” / “10.5”",
+                " \"two\";\r\n\"and\"",
+                " \"two\" and \"never\"",
+                " \"two\" “never”",
+                " \"two\" \"and\n\nthree\"",
+                r#" \"two\" \"three\"", "is": "two""#,
             ];
             let words = *self.chance.one(&words);
             let mark = *self.chance.one(&["", "", "\"", "_"]);
@@ -367,12 +384,21 @@ impl Compared<'_> {
             let means = [&cite, row].map(|cite| means(cite).map(|path| self.digits(&path)));
             let [reader, evid] = means;
             self.same(&format!("{at} means"), reader, evid);
-            let holds = match row["words"].as_str().unwrap() {
+            let holds = |words: &Value| match words.as_str().unwrap_or_default() {
                 "there" => json!(true),
                 "absent" | "nearly" if !cite["words"].is_null() => json!(false),
                 _ => Value::Null,
             };
-            self.same(&format!("{at} holds"), cite["holds"].clone(), holds);
+            self.same(&format!("{at} holds"), cite["holds"].clone(), holds(&row["words"]));
+            if !cite["means"].is_null() {
+                let quotes =
+                    |list: &Value| list.as_array().cloned().unwrap_or_default().into_iter();
+                let reader: Vec<Value> =
+                    quotes(&cite["quotes"]).map(|one| one["holds"].clone()).collect();
+                let evid: Vec<Value> =
+                    quotes(&row["quotes"]).map(|one| holds(&one["words"])).collect();
+                self.same(&format!("{at} quotes"), reader, evid);
+            }
         }
     }
 }
@@ -391,6 +417,40 @@ fn differences(world: &World, own: &str) -> Vec<String> {
     compared.versions();
     compared.citations();
     compared.differ
+}
+
+/// What a release has written is read for good. A folder is kept from some, made by the published
+/// program (kept/make.sh), with a text that cites what lies in it: evid says of that text today what
+/// it said then, and so does the other reader.
+#[test]
+fn what_a_release_stored_and_cited_means_the_same_today() {
+    let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/kept");
+    let files = fs::read_dir(kept).unwrap().map(|file| file.unwrap().path());
+    let files = files.filter(|file| file.extension().is_some_and(|ext| ext == "json"));
+    let mut count = 0;
+    for file in files {
+        let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let world = World::empty();
+        for (path, text) in kept["files"].as_object().unwrap() {
+            world.write(&format!("work/{path}"), text.as_str().unwrap().as_bytes());
+        }
+        world.write("work/text.md", kept["text"].as_str().unwrap().as_bytes());
+        let before = world.listing("work");
+        let said = run(world.evid("work", ["check", "text.md", "--json"])).json();
+        let mut says = said["things"].as_array().unwrap().clone();
+        says.retain(|row| !row["cite"].is_null());
+        for row in &mut says {
+            let known = ["at", "cite", "bytes", "words", "means"];
+            row.as_object_mut().unwrap().retain(|key, _| known.contains(&key.as_str()));
+        }
+        assert_eq!(Value::from(says), kept["says"], "{}", file.display());
+        let whole = kept["whole"].as_i64().unwrap() as i32;
+        assert_eq!(run(world.evid("work", ["check"])).end, End::Exit(whole), "{}", file.display());
+        assert_eq!(differences(&world, &own_digits(&world)), Vec::<String>::new());
+        assert_eq!(world.listing("work"), before, "{}", file.display());
+        count += 1;
+    }
+    assert!(count > 1, "no folders are kept");
 }
 
 #[test]

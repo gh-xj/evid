@@ -44,6 +44,23 @@ cargo install --locked --git https://github.com/gh-xj/evid
 An agent needs no skill or plugin for it. One line in its instructions is enough, such as: *Whatever you take
 from outside and rely on, store with `evid add` and cite by the line that it prints; `evid --help` says how.*
 
+## In a gate, and when it grows
+
+This lets a text pass only if each citation is whole, each quote stands there, and nothing is in doubt:
+
+```sh
+evid check --json report.md | jq -e '.exit == 0 and .doubtful == 0
+  and all(.things[] | select(.cite or .path); .words == "there")'
+```
+
+What is too big or too private to be copied at all stays where it is: store what `shasum -a 256` prints of it, and
+`evid check` looks whether it is still the same there.
+
+evid never cleans up, and nothing in it expires: when a thing comes, nobody knows yet who will lean on it. To take
+something out, first say why, `evid add WHAT --wrong "WHY"`, then delete the file: whoever follows the citation
+reads when and why. What is only for now goes into a place of its own, `--in tmp`: its citations show that, and it
+can be cleaned as a whole, `evid add tmp --wrong "a trial"` and then its files.
+
 ## What it holds to
 
 In one sentence: **what comes in is what stays; later it can be found, and it still matches.** Each belief has a
@@ -69,7 +86,7 @@ So a store is as private as what you put into it: evid keeps git out of it, and 
 
 ## Why you might believe it
 
-- What real use asked of the program before it is its [exam](docs/exam.jsonl): 184 questions that must hold, each
+- What real use asked of the program before it is its [exam](docs/exam.jsonl): 188 questions that must hold, each
   with a test or a [written reason](docs/not-done.md) why not.
 - On a simulated disk the power goes after every single step, and every step fails once. The real program is
   seen to make the same steps.

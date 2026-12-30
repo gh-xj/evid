@@ -18,7 +18,7 @@ use crate::day::Moment;
 use crate::intake::{self, Files, Handed, Stored, Told};
 use crate::name::{FileName, Original, Place, with};
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, Store};
+use crate::store::{FOLDER, Made, Store};
 use crate::story::{Look, Story, Thing};
 use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
 use crate::tell::{facts, first_words, hashes, row, siblings, size};
@@ -174,23 +174,24 @@ impl<'a> Ask<'a> {
         let places: BTreeSet<Place> = files.found.iter().map(|(_, place)| place.clone()).collect();
         let own = self.has_streams().then(|| self.place.clone());
         let places: Vec<Place> = places.into_iter().chain(own).collect();
-        let mut new = Vec::new();
-        if !places.is_empty() {
-            match self.store.make(&places) {
-                Ok(made) => {
-                    new = made.new;
-                    let mended = "what keeps git out of the store was gone, and is back";
-                    self.said.extend(made.is_mended.then(|| mended.to_owned()));
-                }
-                Err(failed) => self.missed.push(Missed::new(&self.store.shown, failed)),
-            }
-        }
+        let made = if places.is_empty() { Ok(Made::default()) } else { self.store.make(&places) };
+        let (made, refused) = match made {
+            Ok(made) => (made, None),
+            Err(failed) => (Made::default(), Some(failed.to_string())),
+        };
+        let mended = "what keeps git out of the store was gone, and is back";
+        self.said.extend(made.is_mended.then(|| mended.to_owned()));
+        let mut count = 0;
         for some in files.found.chunks(AT_ONCE) {
             let mut handed = Vec::new();
             for (path, place) in some {
                 match intake::file(&self.store, path, place, self.file_name()) {
                     Ok(one) => handed.push(one),
-                    Err(why) => self.missed.push(Missed::new(path.display(), why)),
+                    Err(why) => {
+                        count += 1;
+                        let why = refused.clone().unwrap_or(why);
+                        self.missed.push(Missed::new(path.display(), why));
+                    }
                 }
             }
             let store = self.store.clone();
@@ -200,8 +201,10 @@ impl<'a> Ask<'a> {
         }
         if self.has_streams() {
             self.streams();
+        } else if let Some(why) = refused.filter(|_| count == 0) {
+            self.missed.push(Missed::new(&self.store.shown, why));
         }
-        self.answer(&new)
+        self.answer(&made.new)
     }
 
     /// Stores some things, and gives back those that got no name.
@@ -234,6 +237,8 @@ impl<'a> Ask<'a> {
                     let why = "nothing was read or run";
                     return self.missed.push(Missed::new("standard input, or the command", why));
                 };
+                let kept = "it exists only once, so it is kept at home instead";
+                self.said.push(kept.to_owned());
                 other
             }
         };
@@ -394,7 +399,8 @@ impl<'a> Ask<'a> {
         let spoils = answer.exit;
         // What cannot be looked into may have the same bytes, or a newer version: it is said,
         // and the thing is stored all the same.
-        answer.missing(self.missed, spoils).missing(shelf.missed.clone(), Exit::NotUnderstood)
+        let more = shelf.missed.iter().filter(|one| !self.missed.contains(one)).cloned().collect();
+        answer.missing(self.missed, spoils).missing(more, Exit::NotUnderstood)
     }
 }
 
