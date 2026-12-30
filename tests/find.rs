@@ -470,6 +470,17 @@ fn e079_the_codes_of_a_terminal_in_one_message_hide_none() {
     }
 }
 
+// a sentence that a person sees when opening it is found by the search
+#[test]
+fn e079_data_with_two_bytes_a_letter_is_found() {
+    let world = world();
+    let data: Vec<u16> = "\u{feff}{\"body\":\"caf\\u00e9 open\"}\n".encode_utf16().collect();
+    let data: Vec<u8> = data.into_iter().flat_map(u16::to_le_bytes).collect();
+    keep(&world, "log", "wide.jsonl", &data);
+    let found = search(&world, "café open");
+    assert_eq!(hits(&found), ["wide.jsonl"], "{found:?}");
+}
+
 // all four from one worked-out text that can be thrown away and made again from the stored bytes
 // alone
 #[test]

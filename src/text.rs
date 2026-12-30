@@ -145,6 +145,7 @@ pub fn of(
     };
     let text = match hides {
         Some(Hides::Html) => made(page(&text, lines), Units::Paragraphs),
+        Some(Hides::Json) if is_wide(bytes) => made(json::text(&text), Units::Paragraphs),
         Some(Hides::Json) => {
             let is_made = text.contains('\\');
             Text { is_made, ..made(json::text(&text), Units::Messages) }
@@ -322,8 +323,8 @@ fn is_letter(bytes: &[u8]) -> bool {
 pub fn units(ext: &str, head: &[u8]) -> Result<(Units, bool), NoWords> {
     match hides(ext, head) {
         Some(Hides::Mail) => Ok((Units::Letters, false)),
-        Some(Hides::Json) => Ok((Units::Messages, false)),
-        Some(Hides::Html | Hides::For(..)) => Ok((Units::Paragraphs, false)),
+        Some(Hides::Json) if !is_wide(head) => Ok((Units::Messages, false)),
+        Some(Hides::Json | Hides::Html | Hides::For(..)) => Ok((Units::Paragraphs, false)),
         None if is_wide(head) => Ok((Units::Paragraphs, false)),
         None if is_mute(head) => Err(NoWords::Mute),
         None => Ok((plain(ext, head), is_utf8(head))),
