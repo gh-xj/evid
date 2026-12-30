@@ -5,10 +5,13 @@
 //! clippy.toml, are ceilings of the same kind.
 #![cfg(test)]
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::ceiling;
 use evid::surface::SURFACE;
 
 /// Crates that Cargo.toml names, of every kind.
@@ -17,21 +20,6 @@ const DIRECT_DEPENDENCIES: usize = 8;
 const FILES_THAT_PRINT: usize = 1;
 /// Characters in a line of the help and of docs/format.md.
 const WIDTH: usize = 100;
-
-/// The number in bold that stands before these words on the page of the charter.
-fn ceiling(what: &str) -> usize {
-    let page = read("docs/TASTE.md");
-    let (_, page) = page.split_once("\n## Staying small\n").unwrap();
-    let ceilings = page.lines().next().unwrap();
-    let mut before = ceilings.split(what);
-    let (Some(before), Some(_)) = (before.next(), before.next()) else {
-        panic!("docs/TASTE.md gives no ceiling for {what:?} in the line under \"Staying small\"");
-    };
-    let number = before.trim_end().strip_suffix("**").and_then(|before| before.rsplit("**").next());
-    number.and_then(|number| number.parse().ok()).unwrap_or_else(|| {
-        panic!("docs/TASTE.md has no number in bold right before {what:?}");
-    })
-}
 
 #[test]
 fn commands() {

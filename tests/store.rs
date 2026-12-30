@@ -865,9 +865,10 @@ fn e019_thousands_of_hand_overs_and_a_gigabyte_elsewhere_do_not_slow_one_small_t
     for world in [&empty, &full] {
         world.write("work/one.txt", b"one small thing\n");
     }
+    let ceiling = common::ceiling("MB of memory") as u64;
     for words in ["add one.txt --in other", "cat other/one.txt", "ls other", "check --in other"] {
         let (small, large) = (memory(&empty, words), memory(&full, words));
-        assert!(large < 64, "evid {words}: {small} MB empty, {large} MB full");
+        assert!(large <= ceiling, "evid {words}: {small} MB empty, {large} MB full");
     }
 
     let start = Instant::now();

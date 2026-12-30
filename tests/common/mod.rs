@@ -9,6 +9,7 @@
 //! - a command in it: `World::evid`, `World::sh`
 //! - running one: `run`, `run_with_stdin`, `kill_after`, `kill_at_line`, `at_once`, which give
 //!   what it `Said`: `stdout`, `stderr`, and its `End`; and `Said::json`
+//! - a number that the charter gives as the most that may be: `ceiling`
 //!
 //! Plain functions over the standard library, for macOS and Linux. tests/harness.rs proves each.
 #![cfg(test)]
@@ -31,6 +32,23 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The evid that this build made.
 const EVID: &str = env!("CARGO_BIN_EXE_evid");
+
+/// The number in bold that stands before these words on the page of the charter, in the line under
+/// "Staying small": a ceiling, which only the owner raises.
+pub fn ceiling(what: &str) -> usize {
+    let page = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/TASTE.md"));
+    let page = page.unwrap();
+    let (_, page) = page.split_once("\n## Staying small\n").unwrap();
+    let ceilings = page.lines().next().unwrap();
+    let mut before = ceilings.split(what);
+    let (Some(before), Some(_)) = (before.next(), before.next()) else {
+        panic!("docs/TASTE.md gives no ceiling for {what:?} in the line under \"Staying small\"");
+    };
+    let number = before.trim_end().strip_suffix("**").and_then(|before| before.rsplit("**").next());
+    number.and_then(|number| number.parse().ok()).unwrap_or_else(|| {
+        panic!("docs/TASTE.md has no number in bold right before {what:?}");
+    })
+}
 
 /// Set to a command or a flag, it makes every world one in which evid does not know that word.
 /// So tests/gate.rs finds out which tests go red without it.
