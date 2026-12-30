@@ -3,6 +3,9 @@
 
 # A function is at most this long.
 too-many-lines-threshold = 70
+# An answer is handed back as it is where a question could not be understood. That happens once
+# in a run, so its size is of no matter.
+large-error-threshold = 200
 # No bool as a parameter, at most one in a struct.
 max-fn-params-bools = 0
 max-struct-bools = 1
