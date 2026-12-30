@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,9 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::answer::Missed;
-use crate::bytes::{self, ELSEWHERE, Failed, Placed, Staged, is_placeholder, is_temporary};
+use crate::bytes::{
+    self, ELSEWHERE, Failed, Placed, Staged, is_placeholder, is_temporary, open_plain,
+};
 use crate::day::Moment;
 use crate::name::{FileName, Original, Place, clean, with};
 use crate::note::{CUT, Kind, Line};
@@ -257,8 +259,8 @@ pub fn put(store: &Store, handed: Vec<Handed>, told: &Told) -> Put {
     put
 }
 
-/// Writes lines into the notes of the folders that they speak of, and into the second copy.
-/// One of these files that is gone gets its old lines back first: they belong above the new.
+/// Writes lines into the notes of the folders that they speak of, and into the second copy: one
+/// evid after the other, so that no other one finds them in one file only, and mends that.
 pub fn note(store: &Store, lines: &[(String, String)]) -> Result<(), Failed> {
     let (own, mut files) = (own_notes(), BTreeMap::<PathBuf, String>::new());
     for (folder, line) in lines {
@@ -266,18 +268,50 @@ pub fn note(store: &Store, lines: &[(String, String)]) -> Result<(), Failed> {
             files.entry(store.root.join(folder).join(&own)).or_default().push_str(line);
         }
     }
-    let twin = fs::read(store.root.join(NOTES).join(&own)).unwrap_or_default();
-    let is_lost = |(folder, _): &(String, String)| {
-        let told = format!("\"file\":\"{folder}/");
-        let is_told = twin.is_empty() || memmem::find(&twin, told.as_bytes()).is_some();
-        is_told && store.root.join(folder).join(&own).exists() == twin.is_empty()
-    };
-    if lines.iter().any(is_lost) {
-        let mut lacking = Shelf::read(store).lacking;
-        lacking.retain(|(path, _)| files.contains_key(path) && !path.exists());
-        bytes::append_all(&store.root, &lacking)?;
+    let folders: BTreeSet<&str> = lines.iter().map(|(folder, _)| folder.as_str()).collect();
+    bytes::in_turn(&store.root.join(NOTES), || {
+        // One of these files that is gone gets its old lines back first: they belong above the new.
+        if folders.iter().any(|folder| is_gone(store, folder, &own)) {
+            let mut lacking = Shelf::read(store).lacking;
+            lacking.retain(|(path, _)| files.contains_key(path) && !path.exists());
+            bytes::append_all(&store.root, &lacking)?;
+        }
+        bytes::append_all(&store.root, &files.into_iter().collect::<Vec<_>>())
+    })
+}
+
+/// Whether one of the two files with the notes of a folder is gone: the other one tells of it.
+fn is_gone(store: &Store, folder: &str, own: &str) -> bool {
+    let is_there = store.root.join(folder).join(own).exists();
+    let twin = store.root.join(NOTES).join(own);
+    if fs::metadata(&twin).map_or(0, |twin| twin.len()) == 0 {
+        return is_there;
     }
-    bytes::append_all(&store.root, &files.into_iter().collect::<Vec<_>>())
+    // Only for a new place, or one whose notes are gone, all of the second copy is read.
+    let told = format!("\"file\":\"{folder}/");
+    let is_told = |line: &Vec<u8>| memmem::find(line, told.as_bytes()).is_some();
+    let lines =
+        open_plain(&twin).map(BufReader::new).into_iter().flat_map(|file| file.split(b'\n'));
+    !is_there && lines.map_while(Result::ok).any(|line| is_told(&line))
+}
+
+/// Gives each of the two notes files the lines that it lacks of the other: all but those that
+/// were on their way when they were read, and stand there by now.
+pub fn mend(shelf: &Shelf) -> Result<(), Failed> {
+    if shelf.lacking.is_empty() {
+        return Ok(());
+    }
+    let root = &shelf.store.root;
+    bytes::in_turn(&root.join(NOTES), || {
+        let still = |(path, lines): &(PathBuf, String)| {
+            let new = shelf.added(path);
+            let lines = lines.lines().filter(|line| !new.contains(*line));
+            (path.clone(), lines.map(|line| format!("{line}\n")).collect::<String>())
+        };
+        let mut lacking: Vec<(PathBuf, String)> = shelf.lacking.iter().map(still).collect();
+        lacking.retain(|(_, lines)| !lines.is_empty());
+        bytes::append_all(root, &lacking)
+    })
 }
 
 /// A name is given by a move, and nothing moves from one disk to another in one step, or out

@@ -281,6 +281,35 @@ fn checks_while_others_store_raise_no_alarm() {
     }
 }
 
+/// Each line stands once in the notes of its place, and once in the second copy. Whoever saw one
+/// that was on its way in the first of them would else mend what is not broken: a real store had
+/// more lines twice than once.
+#[test]
+fn what_two_dozen_store_at_once_is_noted_once_in_each_of_the_two_files() {
+    let world = project();
+    let store = "for n in 1 2 3 4; do echo $0 $n > $0-$n.txt; evid add $0-$n.txt --in T; done";
+    let writers = (0..24).map(|number| {
+        let mut writer = world.sh("work", store);
+        writer.arg(number.to_string());
+        writer
+    });
+    for said in at_once(writers) {
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+    }
+    let listing = world.listing("work/.evid");
+    let files = listing.lines().filter(|path| path.contains("/notes.") && path.ends_with(".jsonl"));
+    let files: Vec<&str> = files.collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+    for file in files {
+        let notes = String::from_utf8(read(&world, &format!("work/.evid/{file}"))).unwrap();
+        let mut lines: Vec<&str> = notes.lines().collect();
+        assert_eq!(lines.len(), 96, "{file}");
+        lines.sort_unstable();
+        lines.dedup();
+        assert_eq!(lines.len(), 96, "{file}");
+    }
+}
+
 // Handing over one file or the output of one command already in hand, together with the name of a
 // matter, where it came from and when, and the words relied on, returns in one step, without
 // waiting for any other thing to be collected, one line that can be pasted, leads to the stored

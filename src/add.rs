@@ -350,7 +350,7 @@ impl<'a> Ask<'a> {
             answer.aside.push(own_store(&self.place));
         }
         let shelf = Shelf::read(&self.store);
-        if let Err(failed) = bytes::append_all(&self.store.root, &shelf.lacking) {
+        if let Err(failed) = intake::mend(&shelf) {
             answer.aside.push(format!("some notes are there only once: {failed}"));
         }
         let story = Story::of(&shelf);

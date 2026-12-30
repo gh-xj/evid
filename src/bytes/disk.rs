@@ -157,7 +157,7 @@ fn settle_one(folder: &File) -> io::Result<()> {
 /// name. The lock goes when the handle does, also when this process is killed.
 fn in_two_steps(from: &Path, to: &Path) -> io::Result<Option<Doubt>> {
     let folder = File::open(folder_of(to))?;
-    lock_soon(&folder)?;
+    lock_soon(&folder, 100)?;
     match fs::symlink_metadata(to) {
         Ok(_) => Err(ErrorKind::AlreadyExists.into()),
         Err(free) if free.kind() == ErrorKind::NotFound => {
@@ -168,11 +168,11 @@ fn in_two_steps(from: &Path, to: &Path) -> io::Result<Option<Doubt>> {
     }
 }
 
-/// Locks a folder, or goes on without after half a second. Whoever is at work holds `.evid` until
-/// it ends, this run too (`begin_work`): to wait for that is to wait for oneself. What gets a
-/// name there has the same bytes, whoever writes it.
-fn lock_soon(folder: &File) -> io::Result<()> {
-    for _ in 0..100 {
+/// Locks a folder, or goes on without after so many times five milliseconds. Whoever is at work
+/// holds `.evid` until it ends, this run too (`begin_work`): to wait for that is to wait for
+/// oneself. What gets a name there has the same bytes, whoever writes it.
+fn lock_soon(folder: &File, times: u32) -> io::Result<()> {
+    for _ in 0..times {
         match folder.try_lock() {
             Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(5)),
             Err(TryLockError::Error(refused)) if !cannot(&refused) => return Err(refused),
@@ -227,6 +227,16 @@ pub fn is_at_work(folder: &Path) -> bool {
         is_held()
     };
     (0..5).all(again)
+}
+
+/// Does something while no other run does the like in this folder. It waits its turn, but not for
+/// ever: one that was stopped in the middle of it would hold up all others.
+pub fn in_turn<T>(folder: &Path, work: impl FnOnce() -> T) -> T {
+    let folder = open_no_link(folder);
+    if let Ok(folder) = &folder {
+        drop(lock_soon(folder, 1000));
+    }
+    work()
 }
 
 /// Dates the file into which an output went, if it has so many bytes and no more: those that

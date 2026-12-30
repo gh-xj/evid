@@ -70,7 +70,7 @@ use std::io;
 use std::path::PathBuf;
 
 pub use disk::Doubt;
-pub(crate) use disk::{begin_work, date_output, is_at_work, is_placeholder};
+pub(crate) use disk::{begin_work, date_output, in_turn, is_at_work, is_placeholder};
 pub use hash::{Hash, Prefix, hash_stream};
 pub use names::{is_reserved, is_temporary};
 pub(crate) use read::ELSEWHERE;

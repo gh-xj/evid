@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::mem;
 use std::path::{Path, PathBuf};
 
@@ -72,6 +72,15 @@ impl Shelf {
         }
         shelf.cut.retain(|path| store.root.join(path).exists());
         shelf
+    }
+
+    /// The lines that were added to a notes file since it was read.
+    pub fn added(&self, path: &Path) -> BTreeSet<String> {
+        let seen = self.sizes.get(path).copied().unwrap_or_default();
+        let Ok(mut file) = open_plain(path) else { return BTreeSet::new() };
+        let is_there = file.seek(SeekFrom::Start(seen)).is_ok();
+        let lines = BufReader::new(file).lines().take_while(|_| is_there);
+        lines.map_while(Result::ok).collect()
     }
 
     /// Whether notes were written since they were read.
