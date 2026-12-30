@@ -28,6 +28,12 @@ home=${HOME:?}
 cargo_home=${CARGO_HOME:-$home/.cargo}
 toolchain=$(rustc --print sysroot)
 
+# Every note and every answer says which build wrote it: the version, and the commit it was made
+# from. What is changed and not committed is no build that anybody can make again, and says so.
+version=$(sed -n '/^\[package\]$/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+build=$version+$(git rev-parse --short=12 HEAD)
+[ -z "$(git status --porcelain)" ] || build=$build-dirty
+
 # Of two prefixes that fit a path, rustc takes the one given last: the widest comes first.
 # The flags are joined by the ASCII unit separator, so that a blank in a path does no harm.
 unit=$(printf '\037')
@@ -42,14 +48,15 @@ done
 case $target in
 *-apple-darwin) flags="$flags$unit-Clink-arg=-Wl,-S" ;;
 esac
-CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --locked --target "$target"
+EVID_BUILD=$build CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --locked --target "$target"
 bin=${CARGO_TARGET_DIR:-target}/$target/release/evid
 
 # A search that cannot find anything proves nothing by finding nothing. So first: what the
 # binary says of itself has to be found in it, by the same search.
 says=$("$bin" --version)
-grep -a -q -F -e "$says" "$bin" ||
-    fail "the search does not find '$says' in $bin: it proves nothing"
+[ "$says" = "evid $build" ] || fail "it calls itself '$says', and is evid $build"
+grep -a -q -F -e "$build" "$bin" ||
+    fail "the search does not find '$build' in $bin: it proves nothing"
 
 for path in "$here" "$home" "$cargo_home" "$toolchain" /Users/ /home/; do
     if grep -a -q -F -e "$path" "$bin"; then

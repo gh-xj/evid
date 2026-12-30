@@ -10,6 +10,11 @@ on:
     branches: ["**"]
   pull_request:
   workflow_call:
+    inputs:
+      # For a release every question that must hold has its test, or a reason in the pages.
+      is_release:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,6 +59,8 @@ jobs:
       # plain `cargo test` leaves those out; here they run, a minute of them in all. The ones
       # that need a disk image say that they were skipped where there is no hdiutil (Linux).
       - name: Tests, the long ones too
+        env:
+          EVID_EXAM_COMPLETE: ${{ inputs.is_release && '1' || '' }}
         run: cargo test --locked -- --include-ignored
 
       - name: Release build, and the proof that it holds no path of this machine

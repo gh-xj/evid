@@ -29,6 +29,8 @@ env:
 jobs:
   test:
     uses: ./.github/workflows/ci.yml
+    with:
+      is_release: true
 
   draft:
     needs: test
