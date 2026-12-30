@@ -20,7 +20,7 @@ use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
 use crate::surface::TEXT;
 use crate::tell::{Fact, echo, elsewhere, facts, keys, only_data, opened};
-use crate::text::{UNREAD, Units, some_lines, written};
+use crate::text::{some_lines, unread, written};
 use crate::words::{Quote, quote};
 use crate::{Exit, each, view, what};
 
@@ -582,8 +582,8 @@ pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &s
         }
         Quote::Absent(near) => {
             // They may stand in what nothing here reads.
-            let unread = there.words.lines().find(|line| line.ends_with(UNREAD));
-            let unread = unread.filter(|_| there.units == Units::Letters).unwrap_or(there.doubt);
+            let unread = there.words.lines().find_map(unread).filter(|_| there.is_made);
+            let unread = unread.unwrap_or(there.doubt);
             if !unread.is_empty() {
                 return Held::new(Exit::CouldNot, "could not look", unread);
             }

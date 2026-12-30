@@ -1,14 +1,14 @@
-//! The words of an original, for whoever asks: from a copy of its text under `.text-1`, which
+//! The words of an original, for whoever asks: from a copy of its text under `.text-2`, which
 //! is made when it is wanted first; or from the original itself, there and then.
 
-use std::fs::File;
-use std::io::{self, Cursor, Read};
+use std::fs::{self, File};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::bytes::{self, NotRead, open_plain, open_proving};
 use crate::name::Original;
 use crate::store::{Store, TEXT, put_all};
-use crate::text::{self, HEAD, NoWords, Text, Units};
+use crate::text::{self, HEAD, NoWords, Scan, Text, UNREAD, Units};
 use crate::words::{Quote, has_several, quote};
 
 /// The words of an original, to be read from the beginning. Those of messages may still have
@@ -42,7 +42,7 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     let view = store.root.join(name(at));
     let kept = open_plain(&view).ok();
     let is_message = units == Units::Messages;
-    let is_ready = is_plain || kept.is_some() || is_message && !has_escapes(path);
+    let is_ready = is_plain || kept.is_some() || is_message && !hides(path);
     let (mut words, mut doubt) = (None, "");
     if !is_ready {
         let text = fresh(path, at, None)?;
@@ -82,17 +82,49 @@ pub fn changed(store: &Store, path: &Path, at: &Original) -> Option<String> {
     (own.plain().as_bytes() != kept).then_some(view)
 }
 
-/// Whether there is a backslash in a file, or a sign that is no text at all.
-fn has_escapes(path: &Path) -> bool {
-    let (mut found, mut part) = (false, vec![0; HEAD * 32]);
+/// Whether reading a file of JSON changes its words: it has a backslash, a sign that is no text
+/// at all, or a packed string that is read out or cut.
+fn hides(path: &Path) -> bool {
+    let (mut part, mut scan) = (vec![0; HEAD * 32], Scan::default());
     let Ok(mut file) = open_plain(path) else { return true };
     while let Ok(read) = file.read(&mut part)
         && read > 0
-        && !found
     {
-        found = memchr::memchr2(b'\\', 0, part.get(..read).unwrap_or_default()).is_some();
+        let some = part.get(..read).unwrap_or_default();
+        if memchr::memchr2(b'\\', 0, some).is_some() || scan.finds(some) {
+            return true;
+        }
     }
-    found
+    false
+}
+
+/// How many parts a view says were not read.
+pub fn unread(mut view: &File) -> usize {
+    let (mut count, mut held, mut part) = (0, Vec::new(), vec![0; HEAD * 32]);
+    if view.seek(SeekFrom::Start(0)).is_err() {
+        return 0;
+    }
+    while let Ok(read) = view.read(&mut part)
+        && read > 0
+    {
+        held.extend_from_slice(part.get(..read).unwrap_or_default());
+        count += memchr::memmem::find_iter(&held, UNREAD).count();
+        // A mark that goes on in the next part.
+        held.drain(..held.len().saturating_sub(UNREAD.len() - 1));
+    }
+    count
+}
+
+/// The folders of views that an older evid made: they are read no more.
+pub fn old(store: &Store) -> Vec<String> {
+    let number = |name: &str| name.strip_prefix(".text-")?.parse::<u32>().ok();
+    let folders = fs::read_dir(&store.root).into_iter().flatten().flatten();
+    let folders = folders.filter(|folder| folder.file_type().is_ok_and(|kind| kind.is_dir()));
+    let names = folders.filter_map(|folder| folder.file_name().into_string().ok());
+    let is_old = |name: &String| number(name).is_some_and(|older| Some(older) < number(TEXT));
+    let mut old: Vec<String> = names.filter(is_old).collect();
+    old.sort();
+    old
 }
 
 /// The words as the original has them now, after its bytes were compared; of some of its

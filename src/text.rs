@@ -4,12 +4,15 @@
 mod html;
 pub mod json;
 mod mail;
+mod packed;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::words::squeezed;
+
+pub use packed::Scan;
 
 /// What stands before each letter of a mailbox, with the lines of the original that it is.
 pub const LETTER: &str = "[lines ";
@@ -20,6 +23,8 @@ pub const UNREAD: &str = ", not read]";
 pub const JOINT: char = '\u{1f}';
 /// Stands on both sides of a comma that parts two cells, and not the digits of a number.
 pub const CELL: char = '\u{1e}';
+/// Stands on both sides of what a view leaves out of a long packed string.
+pub const CUT: char = '\u{1d}';
 /// So much of an original is looked at to see what it is.
 pub const HEAD: usize = 8 << 10;
 
@@ -30,7 +35,8 @@ pub enum Units {
     Lines,
     /// The same, those of a table whose cells are parted by commas.
     Cells,
-    /// The same, but each is JSON, and may hide its words behind escapes.
+    /// The same, but each is JSON, and may hide its words behind escapes, or packed in a string:
+    /// what that holds stands behind its line.
     Messages,
     /// Letters. Where there are several, `LETTER` stands before each.
     Letters,
@@ -51,18 +57,23 @@ pub struct Text {
 
 impl Text {
     /// Its words as they are compared: with `CELL` where cells of numbers touch, and without the
-    /// lines that evid itself put between them.
+    /// lines that evid itself put between them. All of a packed string stands in them.
     pub fn marked(&self) -> String {
-        match self.units {
+        let mut marked = match self.units {
             Units::Cells => cells(&self.words),
             Units::Letters | Units::Paragraphs => without_own(&self.words),
             Units::Lines | Units::Messages => self.words.clone(),
+        };
+        if marked.contains(CUT) {
+            marked.retain(|sign| sign != CUT);
         }
+        marked
     }
 
-    /// Its words for somebody who reads them.
+    /// Its words for somebody who reads them: of a long packed string only its beginning.
     pub fn plain(&self) -> String {
-        self.words.replace(JOINT, " ").replace(CELL, "")
+        let plain = as_seen(self.words.clone());
+        if plain.contains(CELL) { plain.replace(CELL, "") } else { plain }
     }
 }
 
@@ -147,8 +158,8 @@ pub fn of(
         Some(Hides::Html) => made(page(&text, lines), Units::Paragraphs),
         Some(Hides::Json) if is_wide(bytes) => made(json::text(&text), Units::Paragraphs),
         Some(Hides::Json) => {
-            let is_made = text.contains('\\');
-            Text { is_made, ..made(json::text(&text), Units::Messages) }
+            let (words, is_unpacked) = json::unpacked(&text);
+            Text { is_made: is_unpacked || text.contains('\\'), ..made(words, Units::Messages) }
         }
         _ if is_wide(bytes) => made(text, Units::Paragraphs),
         _ => Text { is_made: false, ..made(text, plain(ext, bytes)) },
@@ -261,6 +272,54 @@ pub fn rows_of(table: &str) -> Vec<usize> {
 fn parts_digits(bytes: &[u8], at: usize) -> bool {
     let near = at.checked_sub(1).and_then(|before| bytes.get(before..at + 2));
     matches!(near, Some([before, b',', behind]) if before.is_ascii_digit() && behind.is_ascii_digit())
+}
+
+/// A text as a reader sees it: a blank where two parts touch, and `[...]` for what is marked as
+/// left out of a packed string. It only becomes shorter, so it is changed where it lies.
+pub fn as_seen(text: String) -> String {
+    let (Ok(cut), Ok(joint)) = (u8::try_from(CUT), u8::try_from(JOINT)) else { return text };
+    if memchr::memchr2(cut, joint, text.as_bytes()).is_none() {
+        return text;
+    }
+    let mut bytes = text.into_bytes();
+    let marks: Vec<usize> = memchr::memchr2_iter(cut, joint, &bytes).collect();
+    // What is not yet moved begins at `from`, and goes to `to`.
+    let (mut from, mut to, mut open) = (0, 0, None);
+    for at in marks {
+        match (bytes.get(at) == Some(&cut), open) {
+            (false, None) => bytes.get_mut(at).into_iter().for_each(|sign| *sign = b' '),
+            (false, Some(_)) => {}
+            (true, None) => open = Some(at),
+            (true, Some(start)) => {
+                bytes.copy_within(from..start, to);
+                to += start - from;
+                let left_out = b"[...]";
+                if let Some(room) =
+                    bytes.get_mut(to..to + left_out.len()).filter(|_| at >= start + 4)
+                {
+                    room.copy_from_slice(left_out);
+                    to += left_out.len();
+                } else {
+                    bytes.copy_within(start + 1..at, to);
+                    to += at - start - 1;
+                }
+                (from, open) = (at + 1, None);
+            }
+        }
+    }
+    let end = bytes.len();
+    bytes.copy_within(from..end, to);
+    bytes.truncate(to + end - from);
+    String::from_utf8(bytes)
+        .unwrap_or_else(|wrong| String::from_utf8_lossy(wrong.as_bytes()).into())
+}
+
+/// Where a line of words that evid worked out says that a part was not read: the part in
+/// brackets that ends so.
+pub fn unread(line: &str) -> Option<&str> {
+    let end = line.find(UNREAD)? + UNREAD.len();
+    let start = line.get(..end)?.rfind('[')?;
+    line.get(start..end)
 }
 
 /// The same text with blanks where evid says what stands between its parts: which lines of the

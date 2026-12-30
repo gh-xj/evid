@@ -157,7 +157,7 @@ fn plain(data: &str) -> String {
     let (mut data, mut lines) = (data.to_owned(), Vec::new());
     for _ in 0..DEEP {
         if data.contains('\\') {
-            data = json::text(&data);
+            data = json::escapes(&data);
         }
     }
     for line in data.split_inclusive("\",").flat_map(str::lines) {

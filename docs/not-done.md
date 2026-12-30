@@ -27,7 +27,6 @@ evid reads the words out of a file. What they mean is for whoever asks.
 - E-055: evid does not know which month a file is for. Route: its name, `2031-04.pdf`, or its folder.
 - E-062: evid does not know what an owner typed. Route: whoever collects the conversations writes one file for each window, with who and when in each line; `evid search --from` finds it.
 - E-063: that a line may have been typed by a relay is not said. Route: the same collector writes it into the line, and a search shows the line.
-- E-067: a long encoded field in a file that can otherwise be read is not counted as unread. Route: read it out with a program that knows it, and store that text beside it.
 - E-093: a doubt cannot be put to rest by saying that it was looked at: evid works doubts out anew each time, and they stop nothing. Route: words quoted that do stand in the thing answer it; a judgment is a text stored in the same place.
 - E-106: that a sentence stands in the part of a letter that quotes an earlier one is not said. Route: `evid cat WHAT --text` shows it with its `>`.
 - E-117: evid does not ask a searcher what was not searched. Route: `echo "none; searched: ...; not searched: ..." | evid add - --in PLACE`.
@@ -112,13 +111,14 @@ Of these a test holds what evid does, and the line here says what it does not.
 
 - E-017, in part: evid does not look for bytes that are held elsewhere and were moved there. Route: `shasum -a 256` of the file where it lies now, stored again.
 - E-019, in part: the bounds hold for a hundred thousand notes elsewhere (time, and 64 MB). Beyond that both grow with the notes, slowly: all of them are looked at, few are held. Route: another `.evid` for a big collection, on a larger disk or in its own project.
+- E-067, in part: words packed in base64 or hex are read out, or counted as not read, only where they are a whole string of JSON: not in a table, in plain text, or inside a longer string. Route: `base64 -d` or `xxd -r -p` of it, stored beside it with `evid add - --in PLACE`.
 - E-087, in part: evid shows the whole line, and does not demand that words are all of it. Route: `evid cat CITE#88 | grep -qxF "TEXT"`.
 - E-091, in part: evid does not see that a step in the middle of a shell line failed, nor that a zero means nothing. Route: `evid add -- bash -ec 'set -o pipefail; ...'`; and the same search for something that is known to be there, stored too and cited beside the zero.
 - E-095, in part: evid calls no quote too short; it says how many times the words stand there. Route: `evid check --text` shows each sentence.
 - E-100, in part: evid lists the web addresses that nothing stored came from, not the files: a path in a text may be anything. Route: store the file, and cite that.
 - E-105, in part: evid keeps no description of a place, so none can be lost. Route: a text that you write is an original of the place like any other, `evid add ABOUT.md --in PLACE`.
 - E-109, in part: evid names the place in each path, and gives no second verdict for the place where one stands. Route: `evid check --in PLACE`.
-- E-112, in part: evid does not look into the folders of its own work, `.text-1/` and `.git/`. Route: `find .evid/.text-1 .evid/*/.git -type f`.
+- E-112, in part: evid does not look into the folders of its own work, `.text-2/` and `.git/`. Route: `find .evid/.text-2 .evid/*/.git -type f`.
 - E-125, in part: evid does not know when a first look is due. Route: the place goes on the host's list of daily checks on that day.
 - E-126, in part: a look into one part of a place makes the place look watched. Route: one `evid check --in PLACE/PART --every 31d` for each part that must not be silent.
 - E-161, in part: no test can make a real placeholder of a sync service; the tests simulate one. Route: `evid check` on the computer with the service, after a folder was made online-only.

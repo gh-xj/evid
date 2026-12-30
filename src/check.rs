@@ -21,6 +21,7 @@ use crate::{Exit, cited, each, view};
 const CUT: usize = 5;
 const COPY: &str = "a copy of words was changed, so a search misses some: delete it, and the next \
                     search makes it again";
+const OLD: &str = "copies of words that an older evid made, of no use any more";
 
 pub fn run(asked: &Asked<'_>) -> Answer {
     let (texts, place, due) = (asked.all(), asked.value(&IN), Due::read(asked.value(&EVERY)));
@@ -186,6 +187,8 @@ fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
     }));
     let strays = shelf.strays.iter().filter(|path| is_in(path, place) && !lost.contains(path));
     said.extend(strays.map(|path| ("not evid's, and left alone".to_owned(), path.clone())));
+    let old = view::old(&shelf.store).into_iter().filter(|_| place.as_str().is_empty());
+    said.extend(old.map(|folder| (OLD.to_owned(), shelf.store.cite(format!("{folder}/")))));
     for (at, has_twin) in &shelf.damaged {
         let twin = if *has_twin { "its twin is whole" } else { "and no whole twin is there" };
         said.push((format!("a line of the notes is damaged, {twin}"), at.clone()));

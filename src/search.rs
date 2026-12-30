@@ -17,7 +17,9 @@ use crate::name::{Original, Place, join_path};
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{FROM, IN, JSON, WHEN};
 use crate::tell::{bare, lies, row};
-use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, rows_of, without_own};
+use crate::text::{
+    CELL, LETTER, NoWords, UNREAD, Units, as_seen, cells, json, rows_of, without_own,
+};
 use crate::view;
 use crate::what::{self, Meant, Reach};
 use crate::words::{
@@ -138,7 +140,7 @@ struct Found<'a, 's> {
     /// Those of the things that are pages, or could be.
     pages: Vec<&'a Thing<'s>>,
     mute: usize,
-    /// Parts of letters that nothing here reads.
+    /// Parts that nothing here reads: of letters, and packed strings.
     unread: usize,
     missed: Vec<Missed>,
     /// The places on disks that are away of things that lie there.
@@ -221,7 +223,7 @@ impl Asks {
             (older, "older versions passed over"),
             (wrong.count(), "mistakes passed over"),
             (found.mute, "without words (pictures and the like)"),
-            (found.unread, "attachments not read"),
+            (found.unread, "parts not read"),
             (found.not_read(), "not read"),
             (more, "more lines elsewhere in the store"),
             (unread, "not read elsewhere"),
@@ -499,8 +501,9 @@ impl Asks {
         hits.last().map(|hit| self.order(hit))
     }
 
-    /// Hands over the lines of a thing that could fit, and counts the parts of letters that
-    /// nothing here reads. `told` are the words that stand in its name and its notes.
+    /// Hands over the lines of a thing that could fit, and counts the parts of letters and the
+    /// packed strings that nothing here reads. `told` are the words that stand in its name and its
+    /// notes.
     fn lines_of(
         &self,
         story: &Story,
@@ -523,27 +526,37 @@ impl Asks {
         let units = text.units;
         let whole = Whole { unread: 0, doubt: text.doubt, is_page: text.is_page };
         let copy = text.copy.as_ref().filter(|_| !self.words.is_empty());
-        let seen = copy.and_then(|mut copy| inside(&mut copy, &self.words).ok()?);
-        if seen.is_some_and(|seen| !self.can_have_words(seen, told)) {
-            return Ok(whole);
+        // What was not read is counted all the same: the quick look asks for its mark too.
+        let asked: Vec<String> = self.words.iter().cloned().chain([folded(UNREAD)]).collect();
+        let seen = copy.and_then(|mut copy| inside(&mut copy, &asked).ok()?);
+        let mark = 1_u128 << self.words.len();
+        if let Some(seen) = seen.filter(|seen| !self.can_have_words(seen & (mark - 1), told)) {
+            let unread = if seen & mark == 0 { 0 } else { copy.map_or(0, view::unread) };
+            return Ok(Whole { unread, ..whole });
         }
         if units == Units::Letters {
             let text = view::all(text)?;
             let (starts, names): (Vec<usize>, Vec<Lines>) = letters(&text).into_iter().unzip();
             let all = Part { first: 1, raw: &text, shown: &without_own(&text), names };
             self.part(&all, [&starts, &starts], units, each);
-            let unread = text.lines().filter(|line| line.ends_with(UNREAD)).count();
+            let unread = memchr::memmem::find_iter(text.as_bytes(), UNREAD).count();
             return Ok(Whole { unread, ..whole });
         }
-        let mut source = text.text;
+        let (mut source, mut unread) = (text.text, 0);
         let read = parts(&mut source, &mut |first, again, raw| {
             let shown = match units {
-                Units::Messages => Cow::Owned(json::text(raw)),
+                Units::Messages => Cow::Owned(as_seen(json::text(raw))),
                 Units::Cells => Cow::Owned(cells(raw)),
                 Units::Paragraphs => Cow::Owned(without_own(raw)),
                 Units::Lines | Units::Letters => Cow::Borrowed(raw),
             };
             let (mut raws, mut starts, mut names) = (lines(raw), lines(&shown), Vec::new());
+            if matches!(units, Units::Messages | Units::Paragraphs) {
+                // Of the lines that come again, in the next part.
+                let end = starts.get(again.saturating_sub(first)).copied().unwrap_or(shown.len());
+                let some = shown.get(..end).unwrap_or_default().as_bytes();
+                unread += memchr::memmem::find_iter(some, UNREAD).count();
+            }
             if units == Units::Cells {
                 let rows = rows_of(raw);
                 let ends = rows.iter().skip(1).copied().chain([raws.len()]);
@@ -560,7 +573,7 @@ impl Asks {
                 }
             });
         });
-        read.map(|()| whole).map_err(|why| NoWords::Unread(why.to_string()))
+        read.map(|()| Whole { unread, ..whole }).map_err(|why| NoWords::Unread(why.to_string()))
     }
 
     /// The same for a part of a text; `starts` is where its lines begin, as they stand there

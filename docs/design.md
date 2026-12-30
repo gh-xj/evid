@@ -189,9 +189,9 @@ what `format.md` says already is not said again.
   the same day on every computer. With a zone behind it a time is that moment everywhere.
 - Its first sentence: how many lines in how many things; of which store and place, from which day to which day;
   the words as they were understood; how many older versions and how many mistakes were passed over; how many
-  things could not be read, and how many attachments of letters. The bytes are compared on the way: a line of a
-  file that is not what it was is not shown, and the file is named as missed. With `--in` also how many outside
-  it have the words. Then the newest 20.
+  things could not be read, and how many parts of them nobody here reads (attachments of letters, packed strings).
+  The bytes are compared on the way: a line of a file that is not what it was is not shown, and the file is named
+  as missed. With `--in` also how many outside it have the words. Then the newest 20.
 - Nothing found? It goes on by itself, one condition less each time: older versions, inside longer words, in the
   data of a page (its scripts, the values of its tags), another time (the nearest first), another sender,
   another place; and if all that finds nothing, some of the words (Chinese in pairs). Of each the five best are
@@ -239,12 +239,14 @@ what `format.md` says already is not said again.
   `0.5`, `-0`, `0%`, `1,000`, `1’000`, `1/0`, `5–0`; `3` not in `3万`, `$5` not in `-$5`, `Mu` not in `Müller`,
   however that is written (but Thai, Lao, Burmese and Khmer set no blanks between words). All else must be
   equal. Of a thing without words they are `could not look`, never `absent`; so are words not found in what was
-  read by a guess, or in a letter with a part that nothing here reads (an attached PDF; a picture is none). A
+  read by a guess, or in a letter or in JSON with a part that nothing here reads (an attached PDF, a packed
+  string that is not read; a picture is none). A
   letter in several forms is read in each: which one a reader saw nobody knows, and one may say what the others
   leave out. Where two parts of a page touch, such as two links, or a word and its price, nobody can tell
   whether a reader sees a blank between them: words hold with it and without. A number and the raised one of its
   footnote are two. Of a PDF the lines stand twice, by its columns and as they lie on the page. In words from
-  YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter. Lines of a page are read after all that
+  YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter; a packed string (§7) counts in full,
+  and what it holds stands behind its line. Lines of a page are read after all that
   stands before them, which may hide them. Found only without regard to capitals, width or the form of quotation
   marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the thing does not have is a
   `no`. Quotation marks that never close before an empty line, or the end of the string they stand in: could not
@@ -293,14 +295,22 @@ what `format.md` says already is not said again.
   `.gitignore` and `.ignore` (then `git add -A` stops until the next `evid add` puts them back). What does take
   all of it is `git clean -ffdx`, and `git worktree remove` of a work tree that has a store of its own.
 - **A clone** has no store: a citation in it is answered with "could not look: no .evid above this text".
-- **A view of the words** (`.text-1`) is made by `add`, and by `search` where one is missing, for HTML, mail,
-  JSON with escapes, UTF-16, and, through `pdftotext` or `textutil` if they are there, for PDF (its rows once
-  more at the end), RTF and Word. A few zeros in a log do no harm; where every fourth byte is one, or the rest
-  is no UTF-8, there is no text. Before each letter of a mailbox stands `[lines 120-134]`, the lines of the
-  original that it is. A view serves `rg` and `search` only. In JSON a search looks into the view first, and
-  reads the original only if the words can stand in it: that one without them was damaged, `check` finds out.
-  `check` of a store or a place works the words out once more and names a view that has others, but not one
-  that `pdftotext` or `textutil` made: their next version may read the same page in another way.
+- **A view of the words** (`.text-2`) is made by `add`, and by `search` where one is missing, for HTML, mail,
+  JSON with escapes or packed strings, UTF-16, and, through `pdftotext` or `textutil` if they are there, for
+  PDF (its rows once more at the end), RTF and Word. A few zeros in a log do no harm; where every fourth byte
+  is one, or the rest is no UTF-8, there is no text. Before each letter of a mailbox stands `[lines 120-134]`,
+  the lines of the original that it is. A view serves `rg` and `search` only. In JSON a search looks into the
+  view first, and reads the original only if the words can stand in it: that one without them was damaged,
+  `check` finds out. `check` of a store or a place works the words out once more and names a view that has
+  others, but not one that `pdftotext` or `textutil` made: their next version may read the same page in
+  another way. Views that an older evid made (`.text-1`) are read no more, and `check` names their folder.
+- **A packed string** of JSON is all base64 (with `+/` or with `-_`, perhaps behind `data:…;base64,` or broken
+  by `\n`) or all hex, as short as it can be written, and holds a text, a list of properties (`bplist00`) or
+  more than 64 bytes: shorter other bytes are a hash, a key or an id. Its line stays one line, and behind it
+  stands `[unpacked: WORDS]`: a letter, a page or JSON in it read as such, four deep; of a list its strings;
+  of other bytes their runs of text, without the bytes before them that tell their length. Where less than a
+  third is text it is `[packed, N bytes: RUNS, not read]`; a picture or a sound adds nothing. Of more than 64
+  bytes the view, a search and `cat --text` show the first 40 signs, then `[...]`; `check` compares it all.
 
 ## 8. Known, and left so
 - A stored "nothing found" has the words that were searched for. The next search finds that finding, and its
