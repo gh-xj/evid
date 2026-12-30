@@ -1062,10 +1062,10 @@ fn e027_what_evid_worked_out_lies_in_the_dot_number_folders_and_can_be_made_agai
     let world = project();
     world.write("work/page.html", b"<p>caf&eacute; table</p>\n");
     let cite = add(&world, &["page.html"]);
-    assert!(world.listing("work/.evid").contains(".text-1/inbox/page."));
-    fs::remove_dir_all(world.path("work/.evid/.text-1")).unwrap();
+    assert!(world.listing("work/.evid").contains(".text-2/inbox/page."));
+    fs::remove_dir_all(world.path("work/.evid/.text-2")).unwrap();
     ok(&world, &["search", "table"]);
-    assert!(world.listing("work/.evid").contains(".text-1/inbox/page."));
+    assert!(world.listing("work/.evid").contains(".text-2/inbox/page."));
     ok(&world, &["check", &cite]);
 }
 

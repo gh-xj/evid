@@ -362,7 +362,7 @@ fn e183_marks_and_folders_survive_storing_rebuilding_and_moving_in() {
     let before = folders(&world);
 
     fs::remove_file(
-        world.path(&format!("work/.evid/.text-1/{}.txt", cite.strip_prefix(".evid/").unwrap())),
+        world.path(&format!("work/.evid/.text-2/{}.txt", cite.strip_prefix(".evid/").unwrap())),
     )
     .unwrap();
     assert_eq!(evid(&world, "search word").end, End::Exit(0));

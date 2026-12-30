@@ -100,7 +100,7 @@ fn parts(said: &Said, folder: &str) -> (End, Vec<String>) {
 /// Whether an answer that changed says why: what is new in it names the file or the folder, by
 /// its path, its name or its digits; a list of places names the place.
 fn names(new: &[&String], ask: &str, path: &str) -> bool {
-    let inside = path.trim_start_matches(".evid/").trim_start_matches(".text-1/");
+    let inside = path.trim_start_matches(".evid/").trim_start_matches(".text-2/");
     let name = inside.rsplit('/').next().unwrap();
     let digits = name.split('.').find(|part| part.len() == 16);
     let place = inside.rsplit_once('/').map(|(place, _)| format!("\"place\":\"{place}\""));
