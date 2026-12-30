@@ -61,7 +61,7 @@ jobs:
       - name: Tests, the long ones too
         env:
           EVID_EXAM_COMPLETE: ${{ inputs.is_release && '1' || '' }}
-        run: cargo test --locked -- --include-ignored
+        run: cargo test --locked --no-fail-fast -- --include-ignored
 
       - name: Release build, and the proof that it holds no path of this machine
         run: ci/build.sh "$TARGET"
