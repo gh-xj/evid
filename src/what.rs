@@ -114,18 +114,19 @@ pub fn spot(text: &str) -> Result<Spot, Answer> {
 /// read: what somebody may have meant can be anywhere.
 fn read(store: &Store, text: &str, reach: Reach) -> Shelf {
     let (folder, last) = text.rsplit_once('/').unwrap_or(("", text));
-    let there = |text: &str| {
-        let place = store.as_there(&Place::read(text).ok()?);
-        place.folder(&store.root).is_dir().then_some(place)
-    };
+    let named = |text: &str| Some(store.as_there(&Place::read(text).ok()?));
+    let there = |text: &str| named(text).filter(|place| place.folder(&store.root).is_dir());
     let digits = FileName::read(last).map(|file| file.digits);
     let place = if digits.is_none() { there(text) } else { None };
     let is_sure = place.is_some();
-    let place = place.or_else(|| there(folder).filter(|_| digits.is_none()));
+    // A name alone may be that of a place, too, which is gone.
+    let name = (digits.is_none() && !is_sure && folder.is_empty()).then(|| last.to_owned());
+    let around = if name.is_some() { named(text) } else { there(folder) };
+    let place = place.or_else(|| around.filter(|_| digits.is_none()));
     let mut scope = Scope::all();
     if reach != Reach::All && (digits.is_some() || place.is_some()) {
         let (digits, has_siblings) = (digits.into_iter().collect(), reach == Reach::Siblings);
-        scope = Scope { place, digits, has_siblings, ..Scope::default() };
+        scope = Scope { place, digits, name, has_siblings, ..Scope::default() };
     }
     let shelf = Shelf::read(store, &scope);
     let is_sure = scope.is_all() || is_sure || is_found(&Story::of(&shelf), text);
@@ -133,12 +134,19 @@ fn read(store: &Store, text: &str, reach: Reach) -> Shelf {
 }
 
 /// Whether a text means something in a store of which only that was read. A name that looks like
-/// that of an original may be the name of others too, which were not.
+/// that of an original may be the name of others too, which were not; nor were those with a name
+/// that is only written like one which stands alone.
 fn is_found(story: &Story, text: &str) -> bool {
-    let last = text.rsplit('/').next().unwrap_or_default();
-    match Original::read(text).filter(|_| FileName::read(last).is_some()) {
-        Some(at) => story.meant_by(&at).is_some(),
-        None => !matches!(find(story, text), Ok(Meant::Nothing)),
+    let (folder, last) = text.rsplit_once('/').unwrap_or(("", text));
+    if let Some(at) = Original::read(text).filter(|_| FileName::read(last).is_some()) {
+        return story.meant_by(&at).is_some();
+    }
+    match find(story, text) {
+        Ok(Meant::Nothing) => false,
+        Ok(Meant::Place(_)) => true,
+        Ok(Meant::Thing(_)) | Err(_) => {
+            !folder.is_empty() || story.names().into_iter().any(|(_, name)| name == last)
+        }
     }
 }
 

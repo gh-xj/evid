@@ -15,6 +15,8 @@ pub struct Scope {
     pub place: Option<Place>,
     /// The things, or the lines, with these digits.
     pub digits: BTreeSet<String>,
+    /// The things that came by this name, wherever they are.
+    pub name: Option<String>,
     /// Also what else came from where these did.
     pub has_siblings: bool,
     /// Whether anything ever came from these addresses, each as `bare` gives it.
@@ -129,10 +131,11 @@ impl<'n> Links<'n> {
         let places: Vec<bool> = places.map(|place| scope.has(&Place::there(place))).collect();
         let is_asked = |place: u32| places.get(place as usize) == Some(&true);
         let ids: BTreeSet<u64> = scope.digits.iter().map(|one| digits(one)).collect();
+        let name = scope.name.as_deref().map(hash);
         let told = |line: u32| self.notes.told(line).any(is_asked);
+        let is_it = |one: &Sight| ids.contains(&one.id) || name == Some(one.name);
         let lines = (0..).zip(&self.notes.sights);
-        let lines =
-            lines.filter(|(line, one)| ids.contains(&one.id) || is_asked(one.place) || told(*line));
+        let lines = lines.filter(|(line, one)| is_it(one) || is_asked(one.place) || told(*line));
         let mut asked: Vec<u64> = lines.map(|(_, one)| one.digits).collect();
         asked.extend(lie.iter().filter(|(place, ..)| is_asked(*place)).map(|(.., one)| *one));
         asked.extend(scope.digits.iter().map(|one| hash(one)));

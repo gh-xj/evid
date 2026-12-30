@@ -472,18 +472,23 @@ fn in_parts(world: &World) -> Vec<String> {
     let digits: BTreeSet<&str> = digits.collect();
     let places = whole.places.keys().cloned();
     let places = places.map(|place| Scope { place: Some(place), ..of_digits("none") });
+    let names: BTreeSet<&str> = all.names().into_iter().map(|(_, name)| name).collect();
+    let names = names.into_iter().map(str::to_owned);
+    let names = names.map(|name| Scope { name: Some(name), ..of_digits("none") });
     let mut differ = Vec::new();
-    for scope in digits.iter().copied().map(of_digits).chain(places) {
+    for scope in digits.iter().copied().map(of_digits).chain(places).chain(names) {
         let part = Shelf::read(&store, &scope);
         let some = Story::of(&part);
         let of_line = |id: &String| Some(Original::read(whole.noted(id)?.line.get("file"))?.file);
         let named: Vec<_> = scope.digits.iter().filter_map(of_line).collect();
-        let is_asked = |at: &Original| {
-            let is_named = named.iter().any(|file| file.digits == at.file.digits);
-            is_named || scope.has(&at.place) || scope.digits.contains(&at.file.digits)
+        let is_asked = |thing: &&Thing| {
+            let (place, digits) = (&thing.at.place, &thing.at.file.digits);
+            let is_named = named.iter().any(|file| file.digits == *digits)
+                || scope.name.as_deref().is_some_and(|name| thing.names().contains(&name));
+            is_named || scope.has(place) || scope.digits.contains(digits)
         };
-        let count = |story: &Story| story.things.iter().filter(|one| is_asked(&one.at)).count();
-        for thing in all.things.iter().filter(|thing| is_asked(&thing.at)) {
+        let count = |story: &Story| story.things.iter().filter(is_asked).count();
+        for thing in all.things.iter().filter(is_asked) {
             let (full, part) = (told(&all, &thing.at), told(&some, &thing.at));
             if full != part || count(&all) != count(&some) {
                 differ.push(format!("{scope:?} {}\n{full}\n  in part\n{part}", thing.at));
