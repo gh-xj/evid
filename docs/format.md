@@ -13,7 +13,9 @@ A store is a folder named `.evid`. Nothing else marks one, and nothing lists the
 - **For good:** originals, written once, and notes, which only grow. The owner may move or delete.
 - **Made again at any time:** views, all that evid works out itself, in folders that begin with a
   dot and end in a number (the highest counts), gone when their original is; and what keeps git out.
-- Any other file is not evid's, and a check names it. No place or original begins with a dot.
+- A place right below `.evid` may be a link to one right below another, on a larger disk: a writer
+  locks both. While that is away nothing in it is gone, and nothing at all *lost*. `rg` needs `-L`.
+- Another file or link is not evid's, and a check names it. No place or original begins with a dot.
 
 ## An original
 is a file in a place, named `[stem.]digits[.ext]`. evid gives it mode 0400 (all else 0600, 0700).

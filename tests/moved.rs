@@ -225,14 +225,15 @@ fn what_macos_keeps_beside_a_file_is_passed_over_in_silence() {
     assert!(format!("{said:?}").contains("._alone"), "{said:?}");
 }
 
-/// `git`, `rg` and `find` follow no link, so what lay behind one would be found by nobody.
+/// Only a folder right in a store has notes of its own, and is whole wherever it lies.
 #[test]
-fn nothing_is_stored_through_a_link_and_the_way_around_is_said() {
+fn nothing_is_stored_through_a_link_further_down_and_the_way_around_is_said() {
     let world = world();
     world.folder("big disk/.evid/films");
     world.write("work/a.txt", b"a\n");
-    assert_eq!(sh(&world, "ln -s '../../big disk/.evid/films' .evid/films").end, End::Exit(0));
-    for place in ["films", "films/new"] {
+    let line = "mkdir .evid/T-1; ln -s '../../../big disk/.evid/films' .evid/T-1/films";
+    assert_eq!(sh(&world, line).end, End::Exit(0));
+    for place in ["T-1/films", "T-1/films/new"] {
         let said = sh(&world, &format!("evid add a.txt --in {place}"));
         assert_eq!((said.end, said.out()), (End::Exit(2), ""), "{said:?}");
         assert!(said.err().contains("films is a link"), "{said:?}");
