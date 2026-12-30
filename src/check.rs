@@ -14,7 +14,7 @@ use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{EVERY, IN, TEXT};
 use crate::tell::{Fact, elsewhere, facts, harm, last_look, row, size};
-use crate::what::{self, Meant, shell_path};
+use crate::what::{self, Meant, Reach, shell_path};
 use crate::{Exit, cited, each, view};
 
 /// So many things that were cut short are named one by one.
@@ -40,7 +40,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     if !refused.is_empty() {
         return Answer::refused(refused);
     }
-    let answer = what::about(place, |story, meant, _| match (meant, due) {
+    let answer = what::about(place, Reach::Own, |story, meant, _| match (meant, due) {
         (Meant::Place(place), Some(due)) => in_time(story, &place, due),
         (Meant::Place(place), None) => whole(story, &place),
         (Meant::Thing(thing), _) => {
@@ -192,11 +192,11 @@ fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
     }
     for line in &story.ahead {
         let why = "a line is ahead of now, and counts as the oldest";
-        said.push((why.to_owned(), line.id.clone()));
+        said.push((why.to_owned(), line.id().to_owned()));
     }
     let strange = story.strange.iter();
     said.extend(
-        strange.map(|(line, what)| (format!("a newer evid wrote {what}"), line.id.clone())),
+        strange.map(|(line, what)| (format!("a newer evid wrote {what}"), line.id().to_owned())),
     );
     for (path, lacking) in shelf.lacking.iter().filter(|_| !shelf.is_in_work) {
         let count = many(lacking.lines().count(), "line");
@@ -239,7 +239,7 @@ fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
         first.push_str(&format!("; tried since, and not got: {}", tried.join("  ")));
         said = vec![format!("not needed any more? evid add {} --wrong \"WHY\"", tried.join(" "))];
     }
-    let below = story.shelf.places.iter().filter(|below| below.is_in(place) && *below != place);
+    let below = story.shelf.places.keys().filter(|below| below.is_in(place) && *below != place);
     let mut below: Vec<_> = below.map(|below| (last(below), below)).collect();
     below.sort();
     let row = |((look, new), below): &((Moment, Moment), &Place)| {

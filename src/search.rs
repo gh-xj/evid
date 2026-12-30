@@ -19,7 +19,7 @@ use crate::surface::{FROM, IN, JSON, WHEN};
 use crate::tell::{bare, lies, row};
 use crate::text::{CELL, LETTER, NoWords, UNREAD, Units, cells, json, rows_of, without_own};
 use crate::view;
-use crate::what::{self, Meant};
+use crate::what::{self, Meant, Reach};
 use crate::words::{
     Seen, around, find, folded, has_several, inside, lines, parts, phrase, pieces, squeezed,
 };
@@ -166,7 +166,8 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     if words.len() > WORDS {
         return Answer::refused(format!("these are too many words: write at most {WORDS}"));
     }
-    let answer = what::about(what, |story, meant, _| {
+    // What stands outside the place is counted too.
+    let answer = what::about(what, Reach::All, |story, meant, _| {
         let (place, only) = match meant {
             Meant::Place(place) => (place, None),
             Meant::Thing(thing) => {

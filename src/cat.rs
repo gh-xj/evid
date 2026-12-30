@@ -13,7 +13,7 @@ use crate::story::{Story, Thing};
 use crate::surface::{JSON, TEXT};
 use crate::tell::{facts, opened, row, size};
 use crate::text::{NoWords, some_lines, units};
-use crate::what::{self, Meant, shell_path};
+use crate::what::{self, Meant, Reach, shell_path};
 use crate::{Exit, cite, view};
 
 /// So much is written to a screen at most.
@@ -27,7 +27,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     // Digits say which bytes are meant. Of a name, a newer version may lie where nobody could look.
     let is_cite = matches!(cite::read(what), Ok(Some(_)));
     let spoils = if is_cite { Exit::NotUnderstood } else { Exit::Yes };
-    what::about(what, |story, meant, lines| match meant {
+    what::about(what, Reach::Own, |story, meant, lines| match meant {
         // What a failed command printed is no version of its name.
         Meant::Thing(thing) if !is_cite && thing.failed() => {
             let cite = story.cite(thing);

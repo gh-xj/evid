@@ -14,6 +14,7 @@ use crate::bytes::{self, is_placeholder};
 use crate::cite::{self, Cite, Found, Kind, Words, quoted};
 use crate::intake::Files;
 use crate::name::{Original, Place, is_digits};
+use crate::scope::{Scope, bare};
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
@@ -406,10 +407,21 @@ fn stores(cite: &str, folder: &Path) -> Vec<Store> {
     stores
 }
 
-/// Reads all stores that the texts may mean.
+/// Reads all stores that the texts may mean, and of each what they speak of.
 fn shelves(texts: &[Text]) -> BTreeMap<PathBuf, Shelf> {
-    let mut ways: BTreeSet<(&Path, &str)> = BTreeSet::new();
+    let (mut ways, mut scope) = (BTreeSet::<(&Path, &str)>::new(), Scope::default());
     for text in texts {
+        scope.web.extend(text.web.iter().map(|web| bare(web)));
+        for one in &text.found {
+            let digits = match &one.kind {
+                Kind::Cite(cite) => Some(&cite.file.digits),
+                Kind::NotWhole(_) => None,
+            };
+            // In a list, what stands behind a citation may be another one, by its digits alone.
+            let words = if let Words::Some(words) = &one.words { words.as_slice() } else { &[] };
+            let words = words.iter().filter(|word| is_digits(word));
+            scope.digits.extend(digits.into_iter().chain(words).cloned());
+        }
         let cites = text.found.iter().filter_map(|one| match &one.kind {
             Kind::Cite(cite) => Some(cite.store.as_str()),
             Kind::NotWhole(_) => None,
@@ -419,7 +431,7 @@ fn shelves(texts: &[Text]) -> BTreeMap<PathBuf, Shelf> {
     let mut shelves = BTreeMap::new();
     for store in ways.into_iter().flat_map(|(folder, cite)| stores(cite, folder)) {
         if store.root.is_dir() {
-            shelves.entry(store.root.clone()).or_insert_with(|| Shelf::read(&store));
+            shelves.entry(store.root.clone()).or_insert_with(|| Shelf::read(&store, &scope));
         }
     }
     shelves
@@ -626,16 +638,13 @@ fn still<'s>(
 /// The web addresses in the texts from which nothing came that is stored, each once, with the
 /// first text that has it.
 fn web<'t>(texts: &'t [Text], stories: &Stories) -> Vec<(&'t str, &'t str)> {
-    let bare = |web: &str| {
-        let web = web.split('#').next().unwrap_or_default().trim_end_matches('/');
-        web.split_once("://").map_or(web, |(_, rest)| rest).to_owned()
+    let is_known = |web: &str| {
+        let web = bare(web);
+        stories.values().any(|story| story.shelf.web.contains(&web))
     };
-    let lines = stories.values().flat_map(|story| &story.shelf.lines);
-    let known: BTreeSet<String> =
-        lines.flat_map(|noted| noted.line.get("from").split_whitespace().map(bare)).collect();
     let mut all: BTreeMap<&str, &str> = BTreeMap::new();
     for (text, web) in texts.iter().flat_map(|text| text.web.iter().map(move |web| (text, web))) {
         all.entry(web).or_insert(&text.name);
     }
-    all.into_iter().filter(|(web, _)| !known.contains(&bare(web))).collect()
+    all.into_iter().filter(|(web, _)| !is_known(web)).collect()
 }

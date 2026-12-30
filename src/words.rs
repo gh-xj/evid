@@ -15,7 +15,7 @@ use crate::text::{CELL, JOINT, Text};
 
 /// So much of a text is read at a time. Lines that end so near to the end of a part come again
 /// in the next one, so that a phrase which goes over the border is found.
-const PART: usize = 4 << 20;
+const PART: usize = 1 << 20;
 const AGAIN: usize = 4 << 10;
 /// So much, where it does not matter how a text is parted.
 const STEP: usize = 128 << 10;

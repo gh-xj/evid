@@ -11,7 +11,8 @@ use crate::day::Moment;
 use crate::each;
 use crate::name::{Original, Place};
 use crate::note::{Kind, Line};
-use crate::shelf::{Noted, Shelf};
+use crate::notes::Noted;
+use crate::shelf::Shelf;
 use crate::words::folded;
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -42,7 +43,7 @@ pub type Order<'s> = (Moment, Moment, &'s str);
 
 impl<'s> Look<'s> {
     fn order(&self) -> Order<'s> {
-        (self.time, self.line.at, &self.line.id)
+        (self.time, self.line.at, self.line.id())
     }
 }
 
@@ -77,7 +78,7 @@ impl<'s> Thing<'s> {
     }
 
     pub fn order(&self) -> Order<'s> {
-        let wrong = || self.wrong.last().map(|(line, _)| (line.at, line.at, line.id.as_str()));
+        let wrong = || self.wrong.last().map(|(line, _)| (line.at, line.at, line.id()));
         let none = (Moment::FIRST, Moment::FIRST, "");
         self.looks.last().map(Look::order).or_else(wrong).unwrap_or(none)
     }
@@ -124,7 +125,7 @@ impl<'s> Thing<'s> {
     fn knows(&self, other: &Thing) -> bool {
         let wrong = self.wrong.iter().map(|(line, _)| *line);
         let mut lines = self.looks.iter().map(|look| look.line).chain(wrong);
-        other.last().is_some_and(|last| lines.any(|line| line.id == last.id))
+        other.last().is_some_and(|last| lines.any(|line| line.id() == last.id()))
     }
 
     /// Whether it was moved by hand and is that other thing now, which has its lines.
@@ -296,9 +297,10 @@ impl<'s> Story<'s> {
             part.sort();
             // Two copies may have the same line.
             let mut seen = BTreeSet::new();
-            part.looks = part.looks.into_iter().rev().filter(|l| seen.insert(&l.line.id)).collect();
+            part.looks =
+                part.looks.into_iter().rev().filter(|l| seen.insert(l.line.id())).collect();
             part.looks.reverse();
-            part.wrong.retain(|(line, _)| seen.insert(&line.id));
+            part.wrong.retain(|(line, _)| seen.insert(line.id()));
             (number, part)
         };
         let passed: Vec<(usize, Part)> = bare.map(of_others).collect();
@@ -323,11 +325,11 @@ impl<'s> Story<'s> {
         let mut moved: Vec<(usize, Part)> = Vec::new();
         for (number, gone) in self.things.iter().enumerate().filter(|(_, one)| self.is_gone(one)) {
             let now = || self.with_digits(&gone.at.file.digits).filter(|one| is_there(one));
-            let is_look = |id: &str| now().any(|one| one.looks.iter().any(|l| l.line.id == id));
-            let wrong_of = |id: &str| now().flat_map(|one| &one.wrong).find(|w| w.0.id == id);
+            let is_look = |id: &str| now().any(|one| one.looks.iter().any(|l| l.line.id() == id));
+            let wrong_of = |id: &str| now().flat_map(|one| &one.wrong).find(|w| w.0.id() == id);
             let mut part = Part { wrong: gone.wrong.clone(), ..Part::default() };
             for look in &gone.looks {
-                match wrong_of(&look.line.id).filter(|_| !is_look(&look.line.id)) {
+                match wrong_of(look.line.id()).filter(|_| !is_look(look.line.id())) {
                     Some(wrong) => part.wrong.push(*wrong),
                     None => part.looks.push(*look),
                 }
@@ -390,7 +392,7 @@ impl<'s> Story<'s> {
 
     /// Whether anything lies in a place, or ever came there.
     pub fn knows(&self, place: &Place) -> bool {
-        self.shelf.places.contains(place)
+        self.shelf.places.contains_key(place)
             || self.things.iter().any(|thing| thing.at.place.is_in(place))
     }
 
@@ -520,7 +522,7 @@ impl<'s> Story<'s> {
 
     /// Whether a line is called a mistake by its id in the notes of a folder.
     pub fn is_void(&self, folder: &str, line: &Line) -> bool {
-        self.void.contains_key(&(folder, line.id.as_str()))
+        self.void.contains_key(&(folder, line.id()))
     }
 
     pub fn cite(&self, thing: &Thing) -> String {
@@ -556,7 +558,7 @@ fn judged<'s>(
     let Some(named) = Original::read(line.get("file")) else { return Vec::new() };
     let told = shelf.told(noted).into_iter().filter_map(|(folder, path)| {
         let at = Original::read(&path)?;
-        let by_id = void.get(&(folder, line.id.as_str())).copied();
+        let by_id = void.get(&(folder, line.id())).copied();
         let is_told = at == named || shelf.files.contains(&at);
         is_told.then(|| (at, by_id.or_else(|| mark(marks, &path, line))))
     });
@@ -572,7 +574,7 @@ impl Part<'_> {
     /// Puts the hand-overs in order. A file that comes again as it was, and with nothing said
     /// of when, is an old copy, and keeps its time.
     fn settle(&mut self) {
-        self.looks.sort_by(|a, b| (a.line.at, &a.line.id).cmp(&(b.line.at, &b.line.id)));
+        self.looks.sort_by(|a, b| (a.line.at, a.line.id()).cmp(&(b.line.at, b.line.id())));
         let mut known: Vec<(&str, Moment, Moment)> = Vec::new();
         for look in &mut self.looks {
             let Some(dated) = Moment::read(look.line.get("dated")) else { continue };
@@ -590,7 +592,7 @@ impl Part<'_> {
     /// The latest last.
     fn sort(&mut self) {
         self.looks.sort_by(|a, b| a.order().cmp(&b.order()));
-        self.wrong.sort_by(|(a, _), (b, _)| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        self.wrong.sort_by(|(a, _), (b, _)| (a.at, a.id()).cmp(&(b.at, b.id())));
     }
 }
 
@@ -617,9 +619,8 @@ fn void(shelf: &Shelf) -> Void<'_> {
         wrong(shelf).filter(|(_, _, line)| !line.get("line").is_empty()).collect();
     let mut void = Void::new();
     for _ in 0..=wrong.len() {
-        let counts = wrong
-            .iter()
-            .filter(|(folder, _, line)| !void.contains_key(&(*folder, line.id.as_str())));
+        let counts =
+            wrong.iter().filter(|(folder, _, line)| !void.contains_key(&(*folder, line.id())));
         let next: Void =
             counts.map(|(folder, _, line)| ((*folder, line.get("line")), *line)).collect();
         let is_same = next.keys().eq(void.keys());
@@ -634,7 +635,7 @@ fn void(shelf: &Shelf) -> Void<'_> {
 /// The paths that lines call a mistake which count themselves.
 fn marks<'s>(shelf: &'s Shelf, void: &Void<'s>) -> Marks<'s> {
     let marks = wrong(shelf).filter(|(folder, _, line)| {
-        line.get("line").is_empty() && !void.contains_key(&(*folder, line.id.as_str()))
+        line.get("line").is_empty() && !void.contains_key(&(*folder, line.id()))
     });
     marks.map(|(_, path, line)| (path, line)).collect()
 }

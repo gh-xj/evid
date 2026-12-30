@@ -111,7 +111,7 @@ evid keeps no list of the texts that cite.
 Of these a test holds what evid does, and the line here says what it does not.
 
 - E-017, in part: evid does not look for bytes that are held elsewhere and were moved there. Route: `shasum -a 256` of the file where it lies now, stored again.
-- E-019, in part: the tests bound the time, not the memory. Route: `/usr/bin/time -l evid ls` in the store that is in question.
+- E-019, in part: the bounds hold for a hundred thousand notes elsewhere (time, and 64 MB). Beyond that both grow with the notes, slowly: all of them are looked at, few are held. Route: another `.evid` for a big collection, on a larger disk or in its own project.
 - E-087, in part: evid shows the whole line, and does not demand that words are all of it. Route: `evid cat CITE#88 | grep -qxF "TEXT"`.
 - E-091, in part: evid does not see that a step in the middle of a shell line failed, nor that a zero means nothing. Route: `evid add -- bash -ec 'set -o pipefail; ...'`; and the same search for something that is known to be there, stored too and cited beside the zero.
 - E-095, in part: evid calls no quote too short; it says how many times the words stand there. Route: `evid check --text` shows each sentence.

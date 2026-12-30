@@ -17,6 +17,8 @@ use crate::command::{self, Kept};
 use crate::day::Moment;
 use crate::intake::{self, Files, Handed, Stored, Told};
 use crate::name::{FileName, Original, Place, with};
+use crate::note::Line;
+use crate::scope::Scope;
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, Made, Store};
 use crate::story::{Look, Story, Thing};
@@ -132,13 +134,16 @@ impl<'a> Ask<'a> {
 
     fn dry_run(mut self) -> Answer {
         let mut answer = Answer::new(Exit::Yes, None);
-        let shelf = Shelf::read(&self.store);
+        let hash = |(mut file, _)| hash_stream(&mut file).map_err(|why| why.to_string());
+        let hash = |(path, _): &(PathBuf, Place)| intake::opened(path).and_then(hash);
+        let hashes: Vec<_> = self.files.found.iter().map(hash).collect();
+        let digits = hashes.iter().flatten().map(|(hash, _)| hash.short().to_string()).collect();
+        let shelf = Shelf::read(&self.store, &Scope { digits, ..Scope::default() });
         let story = Story::of(&shelf);
-        for (path, place) in &self.files.found {
+        for ((path, place), hash) in self.files.found.iter().zip(hashes) {
             let own = path.file_name().unwrap_or_default().to_string_lossy();
             let name = Some(self.file_name()).filter(|name| !name.is_empty()).unwrap_or(&own);
-            let hash = |(mut file, _)| hash_stream(&mut file).map_err(|why| why.to_string());
-            match intake::opened(path).and_then(hash) {
+            match hash {
                 Ok((hash, _)) => {
                     let file = FileName::new(name, hash.short().as_str());
                     let at = Original { place: place.clone(), file };
@@ -349,7 +354,10 @@ impl<'a> Ask<'a> {
         if self.store.shown != FOLDER && !self.asked.value(&IN).contains(FOLDER) {
             answer.aside.push(own_store(&self.place));
         }
-        let shelf = Shelf::read(&self.store);
+        let own = self.stored.iter().filter(|(store, _)| *store == self.store);
+        let digits = own.map(|(_, one)| one.at.file.digits.clone()).collect();
+        let has_siblings = self.stored.len() <= EACH;
+        let shelf = Shelf::read(&self.store, &Scope { digits, has_siblings, ..Scope::default() });
         if let Err(failed) = intake::mend(&shelf) {
             answer.aside.push(format!("some notes are there only once: {failed}"));
         }
@@ -450,7 +458,7 @@ fn news<'s>(
     let mut own = thing.looks.iter().rev().filter(|look| look.line.get("name") == name);
     let (last, old) = (own.next().map(|look| look.line), own.next());
     if let Some(before) = before.filter(|before| old.is_some_and(|old| old.time < before.time())) {
-        let line = last.map(|line| line.id.as_str()).unwrap_or_default();
+        let line = last.map(Line::id).unwrap_or_default();
         let line = shell_path(&story.shelf.store.root.join(line));
         let after = format!("it is the newest version again, after {}", story.cite(before));
         said.push(format!("{after}; if it is an old copy: evid add {line} --wrong 'old copy'"));

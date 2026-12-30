@@ -11,6 +11,7 @@ use crate::Exit;
 use crate::answer::{Answer, Row, many};
 use crate::cite;
 use crate::name::{FileName, Original, Place, folded, join_path, loose};
+use crate::scope::Scope;
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
@@ -23,6 +24,15 @@ pub enum Meant<'a, 's> {
     Place(Place),
     Thing(&'a Thing<'s>),
     Nothing,
+}
+
+/// How far an answer looks in a store beyond what is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Own,
+    /// Also at what came from the same source.
+    Siblings,
+    All,
 }
 
 /// A place in a store, and what is to be said of how it was understood.
@@ -89,8 +99,8 @@ pub fn spot(text: &str) -> Result<Spot, Answer> {
         return Err(Answer::unseen(format!("{}: {why}", store.root.display())));
     }
     let place = Place::read(rest).map_err(|near| {
-        let shelf = Shelf::read(&store);
-        let there = shelf.places.iter().find(|place| loose(place.as_str()) == loose(rest));
+        let shelf = Shelf::read(&store, &Scope::default());
+        let there = shelf.places.keys().find(|place| loose(place.as_str()) == loose(rest));
         let near = there.unwrap_or(&near);
         Answer::refused(format!("{rest:?} is not the name of a place: write --in {near}"))
     })?;
@@ -100,10 +110,43 @@ pub fn spot(text: &str) -> Result<Spot, Answer> {
     Ok(Spot { store, place: there, said: said.into_iter().collect() })
 }
 
+/// Reads of a store what an answer to a WHAT needs. If that leads to nothing there, all of it is
+/// read: what somebody may have meant can be anywhere.
+fn read(store: &Store, text: &str, reach: Reach) -> Shelf {
+    let (folder, last) = text.rsplit_once('/').unwrap_or(("", text));
+    let there = |text: &str| {
+        let place = store.as_there(&Place::read(text).ok()?);
+        place.folder(&store.root).is_dir().then_some(place)
+    };
+    let digits = FileName::read(last).map(|file| file.digits);
+    let place = if digits.is_none() { there(text) } else { None };
+    let is_sure = place.is_some();
+    let place = place.or_else(|| there(folder).filter(|_| digits.is_none()));
+    let mut scope = Scope::all();
+    if reach != Reach::All && (digits.is_some() || place.is_some()) {
+        let (digits, has_siblings) = (digits.into_iter().collect(), reach == Reach::Siblings);
+        scope = Scope { place, digits, has_siblings, ..Scope::default() };
+    }
+    let shelf = Shelf::read(store, &scope);
+    let is_sure = scope.is_all() || is_sure || is_found(&Story::of(&shelf), text);
+    if is_sure { shelf } else { Shelf::read(store, &Scope::all()) }
+}
+
+/// Whether a text means something in a store of which only that was read. A name that looks like
+/// that of an original may be the name of others too, which were not.
+fn is_found(story: &Story, text: &str) -> bool {
+    let last = text.rsplit('/').next().unwrap_or_default();
+    match Original::read(text).filter(|_| FileName::read(last).is_some()) {
+        Some(at) => story.meant_by(&at).is_some(),
+        None => !matches!(find(story, text), Ok(Meant::Nothing)),
+    }
+}
+
 /// Reads the store that a WHAT is about, and lets `tell` answer of what is meant there, with
 /// the lines behind `#`. Digits are looked for in all the stores that they may mean.
 pub fn about(
     text: &str,
+    reach: Reach,
     tell: impl FnOnce(&Story, Meant, Option<(usize, usize)>) -> Answer,
 ) -> Answer {
     let cite = match cite::read(text) {
@@ -129,7 +172,7 @@ pub fn about(
     stores.truncate(if cite.is_some() { stores.len() } else { 1 });
     let last = stores.len();
     for (number, store) in stores.iter().enumerate() {
-        let shelf = Shelf::read(store);
+        let shelf = read(store, &rest, reach);
         let story = Story::of(&shelf);
         let answer = match find(&story, &rest) {
             Ok(Meant::Nothing) if number + 1 < last && shelf.noted(&rest).is_none() => continue,
@@ -163,12 +206,11 @@ fn others(own: &Store) -> impl Iterator<Item = Store> {
     all.filter(|store| store.root != own.root).map(|store| Store::new(store.root))
 }
 
-/// Where the same bytes lie in the other stores.
-pub fn elsewhere(own: &Store, file: &FileName) -> Vec<String> {
+/// Where bytes with these digits lie in the other stores.
+pub fn elsewhere(own: &Store, digits: &BTreeSet<String>) -> Vec<(FileName, String)> {
     let cites = |store: Store| {
-        let files =
-            Shelf::read(&store).files.into_iter().filter(|at| at.file.digits == file.digits);
-        files.map(|at| store.cite(at)).collect::<Vec<_>>()
+        let there = Shelf::with_digits(&store, digits).into_iter();
+        there.map(|at| (at.file.clone(), store.cite(at))).collect::<Vec<_>>()
     };
     others(own).flat_map(cites).collect()
 }
@@ -250,7 +292,7 @@ pub fn nothing(story: &Story, text: &str) -> Answer {
         if path.is_some() {
             return store.root.join(rest).symlink_metadata().is_ok();
         }
-        let shelf = Shelf::read(store);
+        let shelf = read(store, rest, Reach::Own);
         !matches!(find(&Story::of(&shelf), rest), Ok(Meant::Nothing))
     };
     let others = others(&story.shelf.store).filter(is_there);
@@ -278,7 +320,7 @@ pub fn alike(shelf: &Shelf, text: &str) -> String {
     let last = text.rsplit('/').next().unwrap_or_default();
     let (own, own_tails, own_number) = (loose(text), tails(text), number(last));
     let is_tail = |place: &str| own_tails.contains(&loose(place)) || tails(place).contains(&own);
-    let places = shelf.places.iter().filter(|place| {
+    let places = shelf.places.keys().filter(|place| {
         let place = place.as_str();
         place != text && (is_tail(place) || own_number.is_some() && number(place) == own_number)
     });
@@ -289,9 +331,8 @@ pub fn alike(shelf: &Shelf, text: &str) -> String {
 
 /// Some places, each with how much is in it.
 pub fn counted<'p>(shelf: &Shelf, places: impl IntoIterator<Item = &'p Place>) -> String {
-    let count = |place: &Place| shelf.files.iter().filter(|file| file.place.is_in(place)).count();
     let some = places.into_iter().take(NEAR);
-    let some = some.map(|place| format!("{place} ({})", many(count(place), "thing")));
+    let some = some.map(|place| format!("{place} ({})", many(shelf.count(place), "thing")));
     some.collect::<Vec<_>>().join(", ")
 }
 

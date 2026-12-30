@@ -14,7 +14,7 @@ use crate::name::{Place, loose};
 use crate::note::Line;
 use crate::story::{Story, Thing};
 use crate::tell::{facts, first_words, last_look, row, siblings, size};
-use crate::what::{self, Meant, counted, shell};
+use crate::what::{self, Meant, Reach, counted, shell};
 
 pub fn run(asked: &Asked<'_>) -> Answer {
     let words = asked.all();
@@ -22,7 +22,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     if words.len() > 1 {
         return Answer::refused("one thing at a time: write evid ls WHAT");
     }
-    what::about(what, |story, meant, _| {
+    what::about(what, Reach::Siblings, |story, meant, _| {
         let place = match &meant {
             Meant::Place(place) => place.clone(),
             Meant::Thing(thing) => thing.at.place.clone(),
@@ -131,7 +131,7 @@ fn of_place(story: &Story, place: &Place) -> Answer {
         let end = other.as_str().rsplit_once('/').map(|(_, end)| loose(end));
         end == Some(loose(place.as_str()))
     };
-    let others = counted(story.shelf, story.shelf.places.iter().filter(is_same_end));
+    let others = counted(story.shelf, story.shelf.places.keys().filter(is_same_end));
     let aside = (!others.is_empty()).then(|| format!("there is also {others}"));
     Answer { rows, aside: aside.into_iter().collect(), ..Answer::yes(first) }
 }
@@ -151,6 +151,8 @@ fn of_thing(story: &Story, thing: &Thing, name: &str) -> Answer {
     let which = version(thing);
     let which = which.map(|at| format!(", version {} of {} of {name:?}", at + 1, versions.len()));
     let mut answer = Answer::yes(format!("{}{}", story.cite(thing), which.unwrap_or_default()));
+    let digits = kin.iter().map(|thing| thing.at.file.digits.clone()).collect();
+    let elsewhere = what::elsewhere(&story.shelf.store, &digits);
     for version in kin.iter().map(|thing| (version(thing), thing)) {
         let (number, version) = version;
         let mut row = row(story, version, name);
@@ -161,7 +163,8 @@ fn of_thing(story: &Story, thing: &Thing, name: &str) -> Answer {
             answer.rows.extend([look(line, line.at), look(wrong, wrong.at)]);
         }
         let twins = story.twins(version).into_iter().map(|twin| story.cite(twin));
-        let twins = twins.chain(what::elsewhere(&story.shelf.store, &version.at.file));
+        let others = elsewhere.iter().filter(|(file, _)| file.digits == version.at.file.digits);
+        let twins = twins.chain(others.map(|(_, cite)| cite.clone()));
         answer.aside.extend(twins.map(|twin| format!("the same bytes lie also at {twin}")));
         answer.aside.extend(siblings(story, version, &BTreeSet::new()));
     }
@@ -172,13 +175,14 @@ fn of_thing(story: &Story, thing: &Thing, name: &str) -> Answer {
 fn look(line: &Line, time: Moment) -> Row {
     let shown =
         ["by", "from", "when", "path", "dated", "ran", "exit", "with", "quote", "line", "why"];
+    let keys = line.keys();
     let said = shown.iter().filter_map(|key| {
-        let value = line.keys.get(*key)?;
+        let value = keys.get(*key)?;
         Some(format!("{key} {}", value.as_str().map_or(value.to_string(), str::to_owned)))
     });
     let told =
         if time.is_same(&line.at) { String::new() } else { format!(", told {}", time.short()) };
-    let (id, kind, at) = (&line.id, line.get("kind"), line.at.short());
+    let (id, kind, at) = (line.id(), line.get("kind"), line.at.short());
     let said = said.collect::<Vec<_>>().join(", ");
-    Row { text: format!("    {id}  {kind} {at}{told}  {said}"), keys: line.keys.clone() }
+    Row { text: format!("    {id}  {kind} {at}{told}  {said}"), keys }
 }

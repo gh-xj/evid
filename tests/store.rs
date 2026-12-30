@@ -44,6 +44,7 @@ fn e002_a_trial_run_prints_no_line_to_cite_by_and_stores_nothing() {
 
 use common::{Said, at_once, moment, run_with_stdin};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
@@ -811,6 +812,40 @@ fn quickest(world: &World) -> Duration {
     (0..3).map(timed).min().unwrap()
 }
 
+/// So many notes of another computer in a place, as it would have written them, each of a file
+/// of its own that is not there any more.
+fn earlier(world: &World, place: &str, count: usize) {
+    let hash = |text: &str, bytes: usize| -> String {
+        Sha256::digest(text).iter().take(bytes).map(|byte| format!("{byte:02x}")).collect()
+    };
+    let line = |n: usize| {
+        let (own, minute) = (format!("file {n}"), n / 60 % 60);
+        let (short, sha) = (hash(&own, 8), hash(&own, 32));
+        let at =
+            format!("2025-05-{:02}T{:02}:{minute:02}:{:02}", 1 + n / 86_400, n / 3600 % 24, n % 60);
+        let rest = format!(
+            "\"kind\":\"came\",\"at\":\"{at}.000+00:00\",\"evid\":\"0.1.0+0\",\"by\":\"ben\",\
+             \"file\":\"{place}/letter-{n}.{short}.txt\",\"sha256\":\"{sha}\",\"size\":99,\
+             \"name\":\"letter {n}.txt\",\"path\":\"/home/ben/Documents/letters/2025/letter {n}.txt\",\
+             \"dated\":\"{at}.000+00:00\",\"from\":\"https://example.org/letters/{n}\",\
+             \"when\":\"{at}.000+00:00\"}}"
+        );
+        format!("{{\"id\":\"{}\",{rest}\n", hash(&rest, 8))
+    };
+    let lines: String = (0..count).map(line).collect();
+    world.write(&format!("work/.evid/{place}/notes.ben@desk-1234.jsonl"), lines.as_bytes());
+}
+
+/// How much memory evid held at most with these words, in MB, as the system counts it.
+fn memory(world: &World, words: &str) -> u64 {
+    let code = "import resource as r, subprocess as s, sys\n\
+                s.run(['evid', *sys.argv[1:]], check=True, stdout=s.DEVNULL, stderr=s.DEVNULL)\n\
+                most = r.getrusage(r.RUSAGE_CHILDREN).ru_maxrss\n\
+                print(most // (1000 if sys.platform == 'linux' else 1_000_000))";
+    let said = run(world.sh("work", &format!("python3 -I -c \"{code}\" {words}")));
+    said.out().trim().parse().unwrap_or_else(|_| panic!("{said:?}"))
+}
+
 // With thousands of earlier hand-overs and a collection of more than a gigabyte present, storing or
 // opening one small thing elsewhere stays within a fixed bound of time and memory that does not
 // grow with what is stored elsewhere, also with two dozen running at once.
@@ -824,8 +859,16 @@ fn e019_thousands_of_hand_overs_and_a_gigabyte_elsewhere_do_not_slow_one_small_t
     ok(&full, &["add", "many", "--in", "bulk"]);
     let big = fs::File::create(full.path("work/.evid/bulk/film.0000000000000001.bin")).unwrap();
     big.set_len(2 << 30).unwrap();
+    earlier(&full, "bulk", 100_000);
     let (small, large) = (quickest(&empty), quickest(&full));
     assert!(large < small * 4 + Duration::from_millis(250), "{small:?} empty, {large:?} full");
+    for world in [&empty, &full] {
+        world.write("work/one.txt", b"one small thing\n");
+    }
+    for words in ["add one.txt --in other", "cat other/one.txt", "ls other", "check --in other"] {
+        let (small, large) = (memory(&empty, words), memory(&full, words));
+        assert!(large < 64, "evid {words}: {small} MB empty, {large} MB full");
+    }
 
     let start = Instant::now();
     let notes = (0..24).map(|n| {

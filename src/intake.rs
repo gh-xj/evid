@@ -18,6 +18,7 @@ use crate::bytes::{
 use crate::day::Moment;
 use crate::name::{FileName, Original, Place, clean, with};
 use crate::note::{CUT, Kind, Line};
+use crate::scope::Scope;
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, NOTES, Store, own_notes};
 
@@ -272,7 +273,7 @@ pub fn note(store: &Store, lines: &[(String, String)]) -> Result<(), Failed> {
     bytes::in_turn(&store.root.join(NOTES), || {
         // One of these files that is gone gets its old lines back first: they belong above the new.
         if folders.iter().any(|folder| is_gone(store, folder, &own)) {
-            let mut lacking = Shelf::read(store).lacking;
+            let mut lacking = Shelf::read(store, &Scope::default()).lacking;
             lacking.retain(|(path, _)| files.contains_key(path) && !path.exists());
             bytes::append_all(&store.root, &lacking)?;
         }

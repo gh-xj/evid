@@ -22,8 +22,9 @@ sha2 = { version = "0.11", default-features = false }
 rustix = { version = "1", default-features = false, features = ["fs", "std", "system", "process"] }
 # The Unicode forms of a name, to see that two names differ in nothing else. std has no tables.
 unicode-normalization = { version = "0.1", default-features = false }
-# JSON: the lines of the notes, and the answer for programs.
-serde_json = { version = "1", default-features = false, features = ["std"] }
+# JSON: the lines of the notes, and the answer for programs. `raw_value` tells where in a line a
+# value stands.
+serde_json = { version = "1", default-features = false, features = ["std", "raw_value"] }
 # Days, times and zones.
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Finding bytes in bytes, fast. serde_json brings it anyway.

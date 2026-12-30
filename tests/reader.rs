@@ -9,12 +9,18 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{End, World, run};
+use evid::name::Original;
+use evid::scope::Scope;
+use evid::shelf::Shelf;
+use evid::store::Store;
+use evid::story::{Story, Thing};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -204,6 +210,8 @@ impl Writer<'_> {
         keys.push(("sha256", json!(hash(content.as_bytes()))));
         keys.push(("size", json!(content.len())));
         keys.extend((!name.is_empty()).then(|| ("name", json!(name))));
+        let from = format!("https://example.org/{}", content.len() % 3);
+        keys.extend((!content.len().is_multiple_of(4)).then(|| ("from", json!(from))));
         let dated = time(self.now - 50 * DAY - self.chance.below(2));
         let dated = ("dated", json!(format!("{dated}+00:00")));
         keys.extend(self.chance.is_one_in(2).then_some(dated));
@@ -423,6 +431,68 @@ impl Compared<'_> {
     }
 }
 
+/// All that a story has on an original, as far as an answer tells of it.
+fn told(story: &Story, at: &Original) -> String {
+    let Some(thing) = story.thing(at) else { return "nothing".to_owned() };
+    let path = |thing: &Thing| thing.at.to_string();
+    let paths = |things: Vec<&Thing>| things.into_iter().map(path).collect::<Vec<_>>();
+    let looks = thing.looks.iter().map(|look| (look.line.id(), look.time)).collect::<Vec<_>>();
+    let wrong = thing.wrong.iter().map(|(one, by)| (one.id(), by.id())).collect::<Vec<_>>();
+    let mut said = vec![format!("{looks:?}, not {wrong:?}, {:?}, {:?}", thing.lies, thing.told)];
+    said.push(format!("{:?} {:?}", story.nowhere(thing), story.renamed(thing)));
+    said.push(format!("{:?} {:?}", story.moved_to(thing).map(path), paths(story.twins(thing))));
+    for name in thing.names() {
+        let place = &thing.at.place;
+        let (versions, tries) = (story.versions(place, name), story.tries(place, name));
+        let (newer, tried) = (story.newer(thing, name), story.failed_last(place, name));
+        said.push(format!("{name}: {:?} {:?}", paths(versions), paths(tries)));
+        let is_current = story.is_current(thing, place);
+        said.push(format!("{:?} {:?} {is_current}", newer.map(path), tried.map(path)));
+    }
+    let from = |thing: &Thing| thing.last().map(|line| line.get("from").to_owned());
+    let same = story.things.iter().filter(|other| from(other) == from(thing));
+    let same = same.filter(|_| from(thing).is_some_and(|from| !from.is_empty()));
+    said.push(format!("{:?}", same.map(|other| (path(other), other.time())).collect::<Vec<_>>()));
+    said.join("\n")
+}
+
+/// Of a big store evid holds only what can matter to a question. What it tells of each thing, of
+/// each line and of each place has to be the same as if it held all.
+fn in_parts(world: &World) -> Vec<String> {
+    let store = Store::new(world.path("work/.evid"));
+    let whole = Shelf::read(&store, &Scope::all());
+    let all = Story::of(&whole);
+    let of_digits = |digits: &str| Scope {
+        digits: [digits.to_owned()].into(),
+        has_siblings: true,
+        ..Scope::default()
+    };
+    let ids = whole.lines.iter().map(|noted| noted.line.id());
+    let digits = all.things.iter().map(|thing| thing.at.file.digits.as_str()).chain(ids);
+    let digits: BTreeSet<&str> = digits.collect();
+    let places = whole.places.keys().cloned();
+    let places = places.map(|place| Scope { place: Some(place), ..of_digits("none") });
+    let mut differ = Vec::new();
+    for scope in digits.iter().copied().map(of_digits).chain(places) {
+        let part = Shelf::read(&store, &scope);
+        let some = Story::of(&part);
+        let of_line = |id: &String| Some(Original::read(whole.noted(id)?.line.get("file"))?.file);
+        let named: Vec<_> = scope.digits.iter().filter_map(of_line).collect();
+        let is_asked = |at: &Original| {
+            let is_named = named.iter().any(|file| file.digits == at.file.digits);
+            is_named || scope.has(&at.place) || scope.digits.contains(&at.file.digits)
+        };
+        let count = |story: &Story| story.things.iter().filter(|one| is_asked(&one.at)).count();
+        for thing in all.things.iter().filter(|thing| is_asked(&thing.at)) {
+            let (full, part) = (told(&all, &thing.at), told(&some, &thing.at));
+            if full != part || count(&all) != count(&some) {
+                differ.push(format!("{scope:?} {}\n{full}\n  in part\n{part}", thing.at));
+            }
+        }
+    }
+    differ
+}
+
 /// Both read one store. What they say of it differently comes back.
 fn differences(world: &World, own: &str) -> Vec<String> {
     // Another reader can be put to the same test: `EVID_READER=/path/to/reader.py`.
@@ -474,7 +544,7 @@ fn what_a_release_stored_and_cited_means_the_same_today() {
 }
 
 #[test]
-fn the_reader_that_was_made_from_the_page_says_the_same_as_evid() {
+fn the_reader_that_was_made_from_the_page_says_the_same_as_evid_and_a_part_the_same_as_all() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     // One store, or some: `EVID_SEED=17` or `EVID_SEED=241-2000`.
     let seeds = std::env::var("EVID_SEED").unwrap_or("1-240".to_owned());
@@ -487,7 +557,7 @@ fn the_reader_that_was_made_from_the_page_says_the_same_as_evid() {
         let chance = Chance(seed * 7919 + 1);
         let (known, files) = (Vec::new(), Vec::new());
         Writer { world, own: &own, chance, now, known, files }.write();
-        let differ = differences(world, &own);
+        let differ = [differences(world, &own), in_parts(world)].concat();
         (!differ.is_empty()).then(|| format!("EVID_SEED={seed}\n  {}", differ.join("\n  ")))
     };
     let found: Vec<String> = thread::scope(|scope| {

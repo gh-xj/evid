@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::Exit;
 use crate::answer::Row;
-use crate::bytes::{self, Checked, NotRead, Prefix};
+use crate::bytes::{self, Checked, NotRead, Prefix, open_plain};
 use crate::day::{Moment, is_day};
 use crate::name::Original;
 use crate::note::Line;
@@ -126,8 +126,15 @@ fn not(why: NotRead) -> Not {
 /// What an original says of bytes that are held elsewhere, if it is what `shasum -a 256`
 /// prints: each of its paths, and the hash of the bytes there. Empty lines say nothing.
 pub fn hashes(story: &Story, thing: &Thing) -> Vec<(Prefix, String)> {
+    let (path, mut head) = (story.path(thing), Vec::new());
     let is_short = thing.size() > 66 && thing.size() < 16 << 20;
-    let bytes = is_short.then(|| bytes::read(&story.path(thing), &thing.at.file.prefix()).ok());
+    let file = open_plain(&path).ok().filter(|_| is_short);
+    drop(file.map(|file| file.take(4096).read_to_end(&mut head)));
+    // Hardly anything is such a list. Its first word says so, before all of it is read.
+    let head = String::from_utf8_lossy(&head);
+    let first = head.trim_start().trim_start_matches('\\').split(' ').next();
+    let is_list = first.is_some_and(|first| first.len() == 64 && Prefix::parse(first).is_some());
+    let bytes = is_list.then(|| bytes::read(&path, &thing.at.file.prefix()).ok());
     let text = bytes.flatten().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
     let line = |line: &str| {
         // Before a line with a backslash or a line end in its path stands one more.
@@ -289,7 +296,7 @@ pub fn facts<'s>(story: &Story<'s>, thing: &Thing<'s>, name: &str) -> Vec<Fact> 
             );
         }
         if thing.failed() {
-            tell("exit", line.keys.get("exit").cloned().unwrap_or_default(), line.end());
+            tell("exit", line.keys().remove("exit").unwrap_or_default(), line.end());
         }
     }
     for (_, what) in story.strange.iter().filter(|(line, _)| line.get("file") == path) {
@@ -333,7 +340,7 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
             let units = words.units;
             Ok(Text { words: view::all(words)?, units, is_made: false, doubt })
         });
-        for words in quotes {
+        for words in quotes.iter().map(String::as_str) {
             match text.as_ref().map(|text| quote(text, words)) {
                 Ok(Quote::There(..)) => {}
                 Ok(_) if view::in_data(&story.path(thing), &thing.at, words).is_some() => {
@@ -428,7 +435,7 @@ pub fn siblings(story: &Story, thing: &Thing, known: &BTreeSet<String>) -> Optio
 /// beside it.
 pub fn row<'s>(story: &Story<'s>, thing: &Thing<'s>, name: &str) -> Row {
     let (cite, whence) = (story.cite(thing), whence(thing));
-    let mut keys = thing.last().map(|line| line.keys.clone()).unwrap_or_default();
+    let mut keys = thing.last().map(Line::keys).unwrap_or_default();
     keys.insert("file".to_owned(), thing.at.to_string().into());
     keys.retain(|key, _| key != "from" && key != "ran" && key != "id" && key != "kind");
     keys.insert("cite".to_owned(), cite.as_str().into());

@@ -10,11 +10,13 @@ use crate::day::Moment;
 use crate::intake;
 use crate::name::{Original, Place, join_path};
 use crate::note::{Kind, Line, id_in};
-use crate::shelf::{Noted, Shelf};
+use crate::notes::Noted;
+use crate::scope::Scope;
+use crate::shelf::Shelf;
 use crate::store::Store;
 use crate::story::{Story, Thing, Told};
 use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
-use crate::what::{self, Meant, shell_path};
+use crate::what::{self, Meant, Reach, shell_path};
 
 /// What is to be called a mistake.
 struct Mistake {
@@ -38,12 +40,14 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     }
     // All of it is understood before any of it is written down.
     for what in whats {
-        let understood = what::about(what, |story, meant, _| match mistake(story, meant, what) {
-            Ok(mistake) => {
-                mistakes.push(mistake);
-                Answer::new(Exit::Yes, None)
-            }
-            Err(answer) => answer,
+        let understood = what::about(what, Reach::Own, |story, meant, _| {
+            mistake(story, meant, what).map_or_else(
+                |answer| answer,
+                |mistake| {
+                    mistakes.push(mistake);
+                    Answer::new(Exit::Yes, None)
+                },
+            )
         });
         if understood.exit != Exit::Yes {
             return understood;
@@ -72,9 +76,11 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         if let Err(failed) = made.and_then(|_| intake::note(&store, &lines)) {
             return Answer::unseen(format!("nothing was noted: {failed}"));
         }
-        let shelf = Shelf::read(&store);
+        let at = Original::read(&file);
+        let digits = at.iter().map(|at| at.file.digits.clone()).collect();
+        let shelf = Shelf::read(&store, &Scope { digits, ..Scope::default() });
         let story = Story::of(&shelf);
-        let thing = Original::read(&file).and_then(|at| story.meant_by(&at));
+        let thing = at.and_then(|at| story.meant_by(&at));
         let names = thing.map(Thing::names).unwrap_or_default();
         let is_asked = names.contains(&name.as_str());
         for one in names.into_iter().filter(|one| !is_asked || *one == name) {
@@ -101,7 +107,7 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
     // Digits may be those of a line: then only that line is meant.
     if let Some(noted) = shelf.noted(digits) {
         let (folder, file, id) = standing(shelf, noted, noted.line.get("file"));
-        let is_it = |wrong: &(&Line, &Line)| wrong.0.id == id;
+        let is_it = |wrong: &(&Line, &Line)| wrong.0.id() == id;
         let is_known = story.is_void(&folder, &noted.line)
             || story.things.iter().any(|thing| thing.wrong.iter().any(is_it));
         let mistake = Mistake { store, named: [(folder, file.clone(), id)].into(), file, name };
@@ -157,7 +163,7 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
     let paths = paths.into_iter().filter(|_| is_all).map(by_path);
     // No word of now reaches a line that is ahead of it, but for one that names it.
     let ids = looks.into_iter().filter(|line| line.at > now || !is_all);
-    let ids = ids.filter_map(|line| Some(standing(shelf, shelf.noted(&line.id)?, &value)));
+    let ids = ids.filter_map(|line| Some(standing(shelf, shelf.noted(line.id())?, &value)));
     let named = paths.chain(ids).collect();
     Ok(Mistake { store, named, file: value, name })
 }
@@ -168,5 +174,5 @@ fn standing(shelf: &Shelf, noted: &Noted, path: &str) -> (String, String, String
     let mut told = shelf.told(noted);
     told.sort_by_key(|(_, one)| one != path);
     let (folder, path) = told.into_iter().next().unwrap_or_default();
-    (folder.to_owned(), path, noted.line.id.clone())
+    (folder.to_owned(), path, noted.line.id().to_owned())
 }
