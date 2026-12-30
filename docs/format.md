@@ -57,9 +57,9 @@ reader takes each `notes.*@*.jsonl` that is no original; a line found twice is o
 is the path of an original in a text. Behind it may follow a line of it, and the words relied on.
 
     .evid/T-12/fee-table.0000000000000000.html "The annual fee is waived in year one"
-    .evid/chat/2031-05.0000000000000000.jsonl#88       its line 88;  #120-134  those lines
-    ~/.evid/bank/statement.0000000000000000.pdf        in the store of this computer's user
-    .evid/0000000000000000                             short (22 characters), or to show no name
+    .evid/chat/2031-05.0000000000000000.jsonl#88  its line 88; #1-9 those; #2,3 #L3 as if not there
+    ~/.evid/bank/statement.0000000000000000.pdf   in the store of this computer's user
+    .evid/0000000000000000                        short (22 characters), or to show no name
 - A path is a run of letters with their marks, digits and `. _ + @ - ~ /`, or stands in `'…'` as in
   a shell (there `'\''` is `'`). It ends with the name of an original. What stands before `.evid/`
   is a part of it only if it ends in `/`, and starts at the folder of the text. Else the nearest
