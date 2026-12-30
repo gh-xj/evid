@@ -638,6 +638,10 @@ fn a_row_of_a_table_in_a_pdf_is_found_and_so_is_a_sentence_over_two_lines() {
     assert_eq!(sh(&format!("evid check '{cite}' 'Gold card $0'")).end, End::Exit(1));
     let found = sh("evid search gold '$95' --json");
     assert_eq!((found.end, list(&found, "things").len()), (End::Exit(0), 1), "{found:?}");
+    // The next version of it may read the page in another way: nobody changed the view.
+    world.write("work/bin/pdftotext", b"#!/bin/sh\necho Gold card, 95 dollars\n");
+    let checked = sh("evid check --json");
+    assert!(list(&checked, "things").is_empty(), "{checked:?}");
 }
 
 /// Who asks what happened on a day means the version of that day, not only what is the newest
