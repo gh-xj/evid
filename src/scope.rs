@@ -98,11 +98,11 @@ impl Closed {
 type Lie = (u32, u64, u64);
 
 /// What leads from one thing to others, sorted by where it begins: digits to the lines that name
-/// them, a name in a place to the lines that tell of it, digits to the places where they lie.
+/// them, a name to the places where a line tells of it, digits to the places where they lie.
 struct Links<'n> {
     notes: &'n Notes,
     lines: Vec<(u64, u32)>,
-    names: Vec<((u32, u64), u32)>,
+    names: Vec<(u64, (u32, u32))>,
     files: Vec<(u64, u32)>,
 }
 
@@ -113,7 +113,7 @@ impl<'n> Links<'n> {
             lines.push((sight.digits, line));
             if sight.name != 0 {
                 let places = notes.told(line).filter(|place| *place != sight.place);
-                names.extend(places.chain([sight.place]).map(|place| ((place, sight.name), line)));
+                names.extend(places.chain([sight.place]).map(|place| (sight.name, (place, line))));
             }
         }
         let mut files: Vec<(u64, u32)> = lie.iter().map(|(place, _, one)| (*one, *place)).collect();
@@ -153,19 +153,37 @@ impl<'n> Links<'n> {
                 places.extend(sight(line).map(|sight| sight.place));
                 names.extend(sight(line).map(|sight| sight.name).filter(|name| *name != 0));
             }
-            let pairs = places.iter().flat_map(|place| names.iter().map(|name| (*place, *name)));
-            for pair in pairs {
-                let versions = under(&self.names, &pair).filter_map(sight);
+            for name in &names {
+                let versions = self.versions(name, &places).filter_map(sight);
                 let versions = versions.map(|sight| sight.digits);
                 open.extend(versions.filter(|one| *one != 0 && taken.insert(*one)));
             }
         }
     }
+
+    /// The lines that tell of a name in one of these places. Both can be thousands, of a name as
+    /// well as of one thing: what is less of the two is gone through.
+    fn versions(&self, name: &u64, places: &BTreeSet<u32>) -> impl Iterator<Item = u32> {
+        let all = part(&self.names, name);
+        let (each, asked) =
+            if all.len() > places.len() { (&[][..], Some(places)) } else { (all, None) };
+        let each = each.iter().filter(|(_, (place, _))| places.contains(place));
+        let there = asked.into_iter().flatten().flat_map(move |place| {
+            let from = all.partition_point(|(_, (one, _))| one < place);
+            let rest = all.get(from..).unwrap_or_default().iter();
+            rest.take_while(move |(_, (one, _))| one == place)
+        });
+        each.chain(there).map(|(_, (_, line))| *line)
+    }
+}
+
+/// What a key has of all.
+fn part<'a, V>(all: &'a [(u64, V)], key: &u64) -> &'a [(u64, V)] {
+    let rest = all.get(all.partition_point(|(one, _)| one < key)..).unwrap_or_default();
+    rest.get(..rest.partition_point(|(one, _)| one == key)).unwrap_or_default()
 }
 
 /// All that a key leads to.
-fn under<K: Ord, V: Copy>(all: &[(K, V)], key: &K) -> impl Iterator<Item = V> {
-    let from = all.partition_point(|(one, _)| one < key);
-    let rest = all.get(from..).unwrap_or_default().iter();
-    rest.take_while(move |(one, _)| one == key).map(|(_, to)| *to)
+fn under<'a, V: Copy>(all: &'a [(u64, V)], key: &u64) -> impl Iterator<Item = V> + use<'a, V> {
+    part(all, key).iter().map(|(_, to)| *to)
 }

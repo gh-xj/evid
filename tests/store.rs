@@ -812,12 +812,14 @@ fn quickest(world: &World) -> Duration {
     (0..3).map(timed).min().unwrap()
 }
 
+/// The first bytes of the hash of a text, as digits.
+fn hash(text: &str, bytes: usize) -> String {
+    Sha256::digest(text).iter().take(bytes).map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// So many notes of another computer in a place, as it would have written them, each of a file
 /// of its own that is not there any more.
 fn earlier(world: &World, place: &str, count: usize) {
-    let hash = |text: &str, bytes: usize| -> String {
-        Sha256::digest(text).iter().take(bytes).map(|byte| format!("{byte:02x}")).collect()
-    };
     let line = |n: usize| {
         let (own, minute) = (format!("file {n}"), n / 60 % 60);
         let (short, sha) = (hash(&own, 8), hash(&own, 32));
@@ -834,6 +836,40 @@ fn earlier(world: &World, place: &str, count: usize) {
     };
     let lines: String = (0..count).map(line).collect();
     world.write(&format!("work/.evid/{place}/notes.ben@desk-1234.jsonl"), lines.as_bytes());
+}
+
+/// The same bytes were in thousands of places, each time under another name, and lie in one of them
+/// still. That is no more work than as many things of which each has bytes of its own.
+#[test]
+fn the_same_bytes_under_thousands_of_names_do_not_slow_a_question_about_one() {
+    let (same, own) = (project(), project());
+    for world in [&same, &own] {
+        world.write("work/small.txt", b"the same small thing\n");
+        ok(world, &["add", "small.txt", "--in", "other"]);
+        earlier(world, "bulk", 10_000);
+    }
+    let sha = "9999999999999999999999999999999999999999999999999999999999999999";
+    let notes = same.path("work/.evid/bulk/notes.ben@desk-1234.jsonl");
+    let lines = fs::read_to_string(&notes).unwrap();
+    let digits = digits(&same, b"the same small thing\n");
+    let one = |(n, line): (usize, &str)| {
+        let (_, rest) = line.split_once("\"kind\"").unwrap();
+        let (begin, end) = rest.split_once("\"file\":\"").unwrap();
+        let (_, end) = end.split_once("\",\"size\"").unwrap();
+        let file = format!("\"file\":\"bulk/{n}/small.{digits}.txt\",\"sha256\":\"{digits}");
+        let rest = format!("\"kind\"{begin}{file}{}\",\"size\"{end}", sha.get(16..).unwrap());
+        format!("{{\"id\":\"{}\",{rest}\n", hash(&rest, 8))
+    };
+    let lines: String = lines.lines().enumerate().map(one).collect();
+    fs::write(&notes, lines).unwrap();
+    let time = |world: &World| {
+        let start = Instant::now();
+        let said = ok(world, &["ls", "other/small.txt"]);
+        assert!(said.out().contains(&format!("small.{digits}.txt")), "{said:?}");
+        start.elapsed()
+    };
+    let (same, own) = (time(&same), time(&own));
+    assert!(same < own * 4 + Duration::from_secs(1), "{same:?} the same, {own:?} each its own");
 }
 
 /// How much memory evid held at most with these words, in MB, as the system counts it.

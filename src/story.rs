@@ -241,15 +241,24 @@ impl<'s> Story<'s> {
         !self.shelf.files.contains(&thing.at) && !self.shelf.is_away(&thing.at.place)
     }
 
+    /// What lies there, by its digits. The same bytes can be gone from thousands of places.
+    fn there(&self) -> HashMap<&str, Vec<&Thing<'s>>> {
+        let mut there: HashMap<&str, Vec<&Thing>> = HashMap::new();
+        for thing in self.things.iter().filter(|thing| self.shelf.files.contains(&thing.at)) {
+            there.entry(&thing.at.file.digits).or_default().push(thing);
+        }
+        there
+    }
+
     /// Says of each original that is not at its path where it is, as far as names tell: first in
     /// a folder that brought its notes along, then where no line speaks of what lies there.
     fn find_the_gone(&mut self) {
+        let there = self.there();
         let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
         let gone = self.things.iter().enumerate().filter(|(_, thing)| !is_there(thing));
         let lies = gone.map(|(number, gone)| {
-            let is_gone = self.is_gone(gone);
-            let same = self.with_digits(&gone.at.file.digits);
-            let same = same.filter(|other| is_gone && is_there(other));
+            let same = there.get(gone.at.file.digits.as_str()).filter(|_| self.is_gone(gone));
+            let same = same.into_iter().flatten();
             let to = same.min_by_key(|to| (!to.knows(gone), to.last().is_some(), &to.at));
             let to = to.map(|to| to.at.to_string()).or_else(|| self.renamed(gone));
             (number, to.map_or_else(|| self.nowhere(gone), Lies::Moved))
@@ -326,10 +335,10 @@ impl<'s> Story<'s> {
 
     /// What was moved by hand is a mistake where every place in which it lies now says so.
     fn follow(&mut self) {
-        let is_there = |thing: &Thing| self.shelf.files.contains(&thing.at);
+        let there = self.there();
         let mut moved: Vec<(usize, Part)> = Vec::new();
         for (number, gone) in self.things.iter().enumerate().filter(|(_, one)| self.is_gone(one)) {
-            let now = || self.with_digits(&gone.at.file.digits).filter(|one| is_there(one));
+            let now = || there.get(gone.at.file.digits.as_str()).into_iter().flatten();
             let is_look = |id: &str| now().any(|one| one.looks.iter().any(|l| l.line.id() == id));
             let wrong_of = |id: &str| now().flat_map(|one| &one.wrong).find(|w| w.0.id() == id);
             let mut part = Part { wrong: gone.wrong.clone(), ..Part::default() };
