@@ -710,6 +710,27 @@ fn a_name_that_only_a_failed_command_had_has_no_version_to_hand_out() {
     assert_eq!(evid(&world, &["cat", &cite]).out(), "502 Bad Gateway\n");
 }
 
+/// A path that says its store is looked for in the others by its file alone: to read all that
+/// a large one holds, for a place that is not there, took a second each time.
+#[test]
+fn a_path_into_one_store_that_leads_nowhere_names_another_that_has_the_file() {
+    let world = world();
+    world.write("work/given.txt", b"of the home\n");
+    let home = run(world.evid("work", ["add", "given.txt", "--in", "~/.evid/bank"]));
+    assert_eq!(home.end, End::Exit(0), "{home:?}");
+    let cite = home.out().split_whitespace().next().unwrap().to_owned();
+    let file = cite.strip_prefix("~/.evid/").unwrap();
+    let ask = |what: &str| evid(&world, &["ls", what]);
+    let there = ask(&format!(".evid/{file}"));
+    assert_eq!(there.end, End::Exit(1), "{there:?}");
+    assert!(all(&there).contains(&format!("; but {cite}")), "{there:?}");
+    assert!(all(&ask(".evid/bank")).contains("; but ~/.evid/bank"));
+    assert!(all(&ask("bank/given.txt")).contains("; but ~/.evid/bank/given.txt"));
+    let nowhere = ask(".evid/bank/other.txt");
+    assert_eq!(nowhere.end, End::Exit(1), "{nowhere:?}");
+    assert!(!all(&nowhere).contains("but"), "{nowhere:?}");
+}
+
 #[test]
 fn a_name_that_was_a_mistake_does_not_lead_to_one_that_differs_in_capitals() {
     let world = world();

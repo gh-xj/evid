@@ -229,13 +229,17 @@ pub fn nothing(story: &Story, text: &str) -> Answer {
     let wrong = wrong.map(|thing| story.cite(thing)).collect::<Vec<_>>().join(", ");
     let bytes = if wrong.is_empty() { "never stored" } else { "a mistake" };
     let near = if wrong.is_empty() { near } else { format!(" but by mistake: {wrong}{near}") };
-    let others: Vec<String> = others(&story.shelf.store)
-        .filter(|store| {
-            let shelf = Shelf::read(store);
-            !matches!(find(&Story::of(&shelf), split(text).1), Ok(Meant::Nothing))
-        })
-        .map(|store| store.cite(split(text).1))
-        .collect();
+    let (path, rest) = split(text);
+    let is_there = |store: &Store| {
+        // Who names the store hardly means another; and to read a large one takes a second.
+        if path.is_some() {
+            return store.root.join(rest).symlink_metadata().is_ok();
+        }
+        let shelf = Shelf::read(store);
+        !matches!(find(&Story::of(&shelf), rest), Ok(Meant::Nothing))
+    };
+    let others = others(&story.shelf.store).filter(is_there);
+    let others: Vec<String> = others.map(|store| store.cite(rest)).collect();
     let near = if others.is_empty() { near } else { format!("{near}; but {}", others.join(", ")) };
     let first = format!("nothing is stored as {text:?} in {}{near}", story.shelf.store.shown);
     let row = Row::new("", json!({"what": text, "bytes": bytes}));
