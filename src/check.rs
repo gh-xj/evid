@@ -15,10 +15,12 @@ use crate::story::{Lies, Story, Thing};
 use crate::surface::{EVERY, IN, TEXT};
 use crate::tell::{Fact, elsewhere, facts, harm, last_look, row, size};
 use crate::what::{self, Meant, shell_path};
-use crate::{Exit, cited, each};
+use crate::{Exit, cited, each, view};
 
 /// So many things that were cut short are named one by one.
 const CUT: usize = 5;
+const COPY: &str = "a copy of words was changed, so a search misses some: delete it, and the next \
+                    search makes it again";
 
 pub fn run(asked: &Asked<'_>) -> Answer {
     let (texts, place, due) = (asked.all(), asked.value(&IN), Due::read(asked.value(&EVERY)));
@@ -101,6 +103,8 @@ fn whole(story: &Story, place: &Place) -> Answer {
             said.extend(facts.into_iter().map(|fact| (fact.said, cite.clone())));
         }
     }
+    let copies = changed_copies(story, &things);
+    said.extend(copies.iter().map(|copy| (COPY.to_owned(), story.shelf.store.cite(copy))));
     let of = story.shelf.store.cite(place);
     let bad = rows.len();
     let taken = if taken > 0 { format!("; taken out: {taken}") } else { String::new() };
@@ -120,8 +124,17 @@ fn whole(story: &Story, place: &Place) -> Answer {
     missed.extend(story.shelf.missed_in(place));
     let doubtful = Some(doubtful);
     let mut answer = Answer { rows, doubtful, aside, ..Answer::new(exit, Some(first)) };
-    answer.also(doubted.into_iter().chain(no_originals(story, place)));
+    let copies = copies.iter().map(|copy| json!({"file": copy, "bytes": "damaged"}));
+    answer.also(doubted.into_iter().chain(no_originals(story, place)).chain(copies));
     answer.missing(missed, Exit::Yes)
+}
+
+/// The copies of the words of these things that are not what they were made as, each by its
+/// path in the store.
+fn changed_copies(story: &Story, things: &[&Thing]) -> Vec<String> {
+    let store = &story.shelf.store;
+    let changed = each(things, |thing| view::changed(store, &story.path(thing), &thing.at));
+    changed.into_iter().flatten().collect()
 }
 
 /// What lies in a place and is no original, and the damaged lines of the notes, for a program.

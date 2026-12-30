@@ -470,6 +470,38 @@ fn e079_the_codes_of_a_terminal_in_one_message_hide_none() {
     }
 }
 
+// all four from one worked-out text that can be thrown away and made again from the stored bytes
+// alone
+#[test]
+fn e079_a_worked_out_text_that_was_changed_is_named_and_made_again() {
+    let page = "<p>Your request was closed</p>\n<p>on 3&#32;May</p>\n";
+    let data = "{\"body\":\"clo\\u0073ed\"}\n{\"body\":\"on 3 May\"}\n";
+    for (name, bytes) in [("page.html", page), ("data.jsonl", data)] {
+        let world = world();
+        let cite = keep(&world, "page", name, bytes.as_bytes());
+        let copy = format!(".text-1/{}.txt", cite.trim_start_matches(".evid/"));
+        let path = format!("work/.evid/{copy}");
+        let named = |said: &Said| {
+            let things = list(said, "things").into_iter();
+            things
+                .filter(|thing| thing["file"] == *copy)
+                .map(|thing| thing["bytes"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(named(&evid(&world, &["check", "--json"])).is_empty());
+
+        world.set_mode(&path, 0o600);
+        world.write(&path, b"closed\n");
+        let checked = evid(&world, &["check", "--json"]);
+        assert_eq!(named(&checked), ["damaged"], "{checked:?}");
+
+        fs::remove_file(world.path(&path)).unwrap();
+        let found = search(&world, "on 3 May");
+        assert_eq!(hits(&found), [name], "{found:?}");
+        assert!(named(&evid(&world, &["check", "--json"])).is_empty());
+    }
+}
+
 // and an agent without the program finds the same sentence by a plain text search over the folders,
 // or the written layout says which stored things such a search cannot reach.
 #[test]

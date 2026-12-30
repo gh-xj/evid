@@ -39,7 +39,7 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     whole.by_ref().take(HEAD as u64).read_to_end(&mut head).map_err(unread)?;
     let (units, is_plain) = text::units(&at.file.ext, &head)?;
     let is_page = text::is_page(&at.file.ext, &head);
-    let view = store.root.join(TEXT).join(format!("{at}.txt"));
+    let view = store.root.join(name(at));
     let kept = open_plain(&view).ok();
     let is_message = units == Units::Messages;
     let is_ready = is_plain || kept.is_some() || is_message && !has_escapes(path);
@@ -61,6 +61,25 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
         }
     };
     Ok(Words { text, units, is_page, copy, doubt })
+}
+
+/// The path in the store at which the view of an original lies.
+fn name(at: &Original) -> String {
+    format!("{TEXT}/{at}.txt")
+}
+
+/// The view of an original, if its words are not those that the original has. A search looks
+/// for words in the view alone. What another program reads is not compared, for the next
+/// version of that one may read it in another way.
+pub fn changed(store: &Store, path: &Path, at: &Original) -> Option<String> {
+    let (view, mut kept, mut head) = (name(at), Vec::new(), Vec::new());
+    open_plain(&store.root.join(&view)).ok()?.read_to_end(&mut kept).ok()?;
+    open_plain(path).ok()?.take(HEAD as u64).read_to_end(&mut head).ok()?;
+    if text::is_for_another(&at.file.ext, &head) {
+        return None;
+    }
+    let own = fresh(path, at, None).ok()?;
+    (own.plain().as_bytes() != kept).then_some(view)
 }
 
 /// Whether there is a backslash in a file, or a sign that is no text at all.

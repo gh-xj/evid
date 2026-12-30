@@ -155,6 +155,11 @@ pub fn of(
     Ok(Text { is_made: text.is_made && doubt.is_empty(), doubt, ..text })
 }
 
+/// Whether another program reads the words of this.
+pub fn is_for_another(ext: &str, head: &[u8]) -> bool {
+    matches!(hides(ext, head), Some(Hides::For(..)))
+}
+
 pub fn is_page(ext: &str, head: &[u8]) -> bool {
     hides(ext, head) == Some(Hides::Html)
 }

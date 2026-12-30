@@ -299,6 +299,8 @@ what `format.md` says already is not said again.
   is no UTF-8, there is no text. Before each letter of a mailbox stands `[lines 120-134]`, the lines of the
   original that it is. A view serves `rg` and `search` only. In JSON a search looks into the view first, and
   reads the original only if the words can stand in it: that one without them was damaged, `check` finds out.
+  `check` of a store or a place works the words out once more and names a view that has others, but not one
+  that `pdftotext` or `textutil` made: their next version may read the same page in another way.
 
 ## 8. Known, and left so
 - A stored "nothing found" has the words that were searched for. The next search finds that finding, and its
