@@ -1,5 +1,4 @@
-# evid on disk
-All that evid knows lies in plain files. This page is enough to make a second reader or writer.
+# evid on disk: all lies in plain files, and this page is enough to make a second reader or writer
 
 ## A store
 is a folder named `.evid`. Nothing else marks one, and nothing lists them.
@@ -84,11 +83,12 @@ is the path of an original in a text. Behind it may follow a line of it, and the
   day ahead is the oldest, and named. Of equal ones the later `at` wins, then the greater `id`.
 - The **versions** of a name are what the counting lines with that `name` in one folder tell of,
   there or gone, each digits once (an `exit` but 0 makes none); the **newest** has the latest time.
-  If all were moved, a newer one of that name where the last lies now is meant.
+  If none lies there any more and the last was moved, a newer one where it lies now is meant.
 - **Gone**: at `file` nothing lies. The first that fits: *moved*, its bytes lie in another original,
   or in a file that is not evid's; *taken out*, no line on it counts; *not here yet*, only other
-  computers wrote those that do, in the last three days; *lost*. An original without a line was
-  moved there: it has the lines of all gone ones with its digits, and these keep them too.
+  computers wrote those that do, in the last three days; *lost*.
+- A folder that was renamed or copied has its notes in it: a line there tells of the same path below
+  it too. An original without a line has those of all gone ones with its digits; these keep them.
 
 ## Without evid
     rg WORD .evid                          originals, notes and views; rg needs the path
