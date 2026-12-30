@@ -40,7 +40,7 @@ what `format.md` says already is not said again.
   its meaning.
   - `bytes`: `good` `moved` `damaged` `lost` `taken out` `not here yet` `never stored` `a mistake` (a name
     under which nothing else came) `could not look`; and for what is no original `cut short` (a `.~evid-…`),
-    `not evid's`; of a line of the notes `damaged`.
+    `not evid's`; of a line of the notes `damaged`, and of a view (its `file`) whose words were changed.
   - `words`: `there` `nearly` `absent` `none given` `could not look`. A citation has one of each: that it
     opens and that its words stand in it are two questions.
 - `--dry-run` goes with whatever stores: it says what would happen, reads the files, runs no command, writes
