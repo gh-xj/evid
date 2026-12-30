@@ -60,6 +60,19 @@ cat > text.md <<END
 - {"why": "see $page \"waived in year one\"", "ok": "true"}
 END
 
+# From 0.2.0 on: each of several quotes, and what a page has for its scripts alone.
+case $(evid --version) in "evid 0.1."*) ;; *)
+printf '<html><p>Terms</p><script>{"said": "It closes on two dates"}</script></html>\n' > terms.html
+terms=$(add terms.html --in T-1 --from https://example.org/terms --when 2026-11-02)
+cat >> text.md <<END
+- Both are there: $page "Fees", "The annual fee is waived in year one"
+- One of two is not: $page "Fees", "waived in year two"
+- With nothing between: $policy 「保单号 A-17」「2031 年 5 月」
+- Words of the writer are no quote: $page "Fees" and not "something else"
+- Only for a script: $terms "It closes on two dates"
+END
+esac
+
 python3 - <<'END'
 import json, os, subprocess
 files = {}
