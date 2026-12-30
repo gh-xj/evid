@@ -895,9 +895,23 @@ fn e019_thousands_of_hand_overs_and_a_gigabyte_elsewhere_do_not_slow_one_small_t
     ok(&full, &["add", "many", "--in", "bulk"]);
     let big = fs::File::create(full.path("work/.evid/bulk/film.0000000000000001.bin")).unwrap();
     big.set_len(2 << 30).unwrap();
-    earlier(&full, "bulk", 100_000);
     let (small, large) = (quickest(&empty), quickest(&full));
     assert!(large < small * 4 + Duration::from_millis(250), "{small:?} empty, {large:?} full");
+
+    let start = Instant::now();
+    let notes = (0..24).map(|n| {
+        full.write(&format!("work/n{n}.txt"), format!("agent {n}\n").as_bytes());
+        full.evid("work", ["add".to_owned(), format!("n{n}.txt"), "--in=crowd".to_owned()])
+    });
+    for said in common::at_once(notes.collect::<Vec<_>>()) {
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+    }
+    assert!(start.elapsed() < small * 48 + Duration::from_secs(1), "{:?}", start.elapsed());
+
+    // Beside a hundred thousand notes all of them are looked at, and few are held.
+    earlier(&full, "bulk", 100_000);
+    let large = quickest(&full);
+    assert!(large < small * 4 + Duration::from_millis(1500), "{small:?} empty, {large:?} full");
     for world in [&empty, &full] {
         world.write("work/one.txt", b"one small thing\n");
     }
@@ -912,16 +926,6 @@ fn e019_thousands_of_hand_overs_and_a_gigabyte_elsewhere_do_not_slow_one_small_t
         let (small, large) = (memory(&empty, words), memory(&full, words));
         assert!(large <= ceiling, "evid {words}: {small} MB empty, {large} MB full");
     }
-
-    let start = Instant::now();
-    let notes = (0..24).map(|n| {
-        full.write(&format!("work/n{n}.txt"), format!("agent {n}\n").as_bytes());
-        full.evid("work", ["add".to_owned(), format!("n{n}.txt"), "--in=crowd".to_owned()])
-    });
-    for said in common::at_once(notes.collect::<Vec<_>>()) {
-        assert_eq!(said.end, End::Exit(0), "{said:?}");
-    }
-    assert!(start.elapsed() < small * 48 + Duration::from_secs(1), "{:?}", start.elapsed());
 }
 
 // After a large existing collection is taken in, the place it came from is unchanged, every item

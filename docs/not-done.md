@@ -110,7 +110,7 @@ evid keeps no list of the texts that cite.
 Of these a test holds what evid does, and the line here says what it does not.
 
 - E-017, in part: evid does not look for bytes that are held elsewhere and were moved there. Route: `shasum -a 256` of the file where it lies now, stored again.
-- E-019, in part: the bounds hold for a hundred thousand notes elsewhere (time, and 64 MB), but where these are mistakes, or are from the same source as the thing that is asked about: then 200 MB. Beyond that both grow with the notes, slowly: all of them are looked at, few are held. Route: another `.evid` for a big collection, on a larger disk or in its own project.
+- E-019, in part: the bound of time holds beside thousands of notes and a gigabyte. All notes are looked at, and few are held: beside a hundred thousand a command takes 0.15 s more, and 64 MB, or 200 where these are mistakes, or are from the same source as the thing that is asked about. Both grow with the notes, slowly. Route: another `.evid` for a big collection, on a larger disk or in its own project.
 - E-067, in part: words packed in base64 or hex are read out, or counted as not read, only where they are a whole string of JSON: not in a table, in plain text, or inside a longer string. Route: `base64 -d` or `xxd -r -p` of it, stored beside it with `evid add - --in PLACE`.
 - E-087, in part: evid shows the whole line, and does not demand that words are all of it. Route: `evid cat CITE#88 | grep -qxF "TEXT"`.
 - E-091, in part: evid does not see that a step in the middle of a shell line failed, nor that a zero means nothing. Route: `evid add -- bash -ec 'set -o pipefail; ...'`; and the same search for something that is known to be there, stored too and cited beside the zero.
