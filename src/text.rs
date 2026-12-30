@@ -78,7 +78,10 @@ pub enum NoWords {
 impl NoWords {
     pub fn why(&self) -> &str {
         match self {
-            NoWords::Mute => "nothing here reads such a thing as text",
+            NoWords::Mute => {
+                "nothing here reads it as text: store what you see in it as NAME-RETOLD.txt, \
+                 --from its citation"
+            }
             NoWords::Unread(why) => why,
         }
     }
