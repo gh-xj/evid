@@ -140,8 +140,6 @@ pub struct Story<'s> {
     pub strange: Vec<(&'s Line, String)>,
     /// Lines that others call a mistake by their ids, each with the one that does.
     void: BTreeMap<&'s str, &'s Line>,
-    /// There are originals of which no line speaks, and another evid may be about to write it.
-    pub is_in_work: bool,
 }
 
 /// What files and lines have of one original, before it is put together.
@@ -198,13 +196,10 @@ impl<'s> Story<'s> {
             tries: BTreeMap::new(),
             ahead,
             void,
-            is_in_work: false,
         };
         story.find_the_gone();
         story.pass_on();
         story.name_them();
-        let is_whole = story.things.iter().all(|thing| thing.last().is_some());
-        story.is_in_work = shelf.is_in_work || !is_whole && shelf.store.is_in_work();
         story
     }
 

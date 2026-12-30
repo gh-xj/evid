@@ -183,6 +183,8 @@ fn what_is_still_being_written_is_not_called_cut_short_and_not_taken() {
         }
         thread::sleep(Duration::from_millis(20));
     };
+    // `git clean -fdx` takes away what lies beside the places.
+    world.take_away("work/.evid/.gitignore");
     let seen = evid(&world, &["check"]);
     let taken = evid(&world, &["add", &half, "--in", "T-1"]);
     world.write("work/go", b"");

@@ -137,7 +137,7 @@ what `format.md` says already is not said again.
 - A `.~evid-...` that was cut short, handed over by its path, is moved to its name instead of copied: the only
   file that evid ever takes away, and only once its bytes lie whole under a name. That says `-CUT`, and like
   what a failed command printed it is no version and no look: nobody knows whether it is whole. While another
-  evid is at work in that store (it holds a lock on its `.gitignore`), nothing there is called cut short, and
+  evid is at work in that store (it holds a lock on the folder `.evid`), nothing there is called cut short, and
   nothing taken (3).
 - `add WHAT... --wrong "WHY"`: a citation or a name: all that came as that so far was a mistake, but not what
   came by another name that has the same file; a place: all below it; the 16 digits of a line, as `ls` of the
@@ -204,7 +204,7 @@ what `format.md` says already is not said again.
   is older, or if there never was one; with `1d/7d` also if nothing new came in seven days. A look is a line
   `came` that counts, at its time, but not one that tells of a failed command, or of a standard input in which
   nothing came: `job | evid add -` hears no more than that of a job that failed; something new is one with
-  digits that were not in the place before. It lists the folders below PLACE with their last look, the oldest
+  digits that were not in the place before, but not if it is empty, nor what a command wrote as errors. It lists the folders below PLACE with their last look, the oldest
   first, so that a silent one shows: one that must not be silent gets a check of its own. A name that was tried
   since it was last got is a `no` too (what a command wrote as errors is no try of its own). The limit is asked
   with, and stands nowhere in the store: the host's list of jobs holds it.

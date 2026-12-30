@@ -176,13 +176,18 @@ fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
 /// Whether the last look into a place, and the last new thing in it, are recent enough.
 fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
     let now = Moment::now();
+    let errors = story.shelf.lines.iter().map(|noted| noted.line.get("errors"));
+    let errors: BTreeSet<&str> = errors.collect();
     let last = |place: &Place| {
         let (mut look, mut firsts) = (Moment::FIRST, BTreeMap::<&str, Moment>::new());
         for thing in story.things.iter().filter(|thing| thing.at.place.is_in(place)) {
             for one in thing.looks.iter().filter(|one| !one.line.is_no_look()) {
                 look = look.max(one.time);
-                let first = firsts.entry(&thing.at.file.digits).or_insert(one.time);
-                *first = one.time.min(*first);
+                // Nothing at all is not new, nor is what a command had to say besides.
+                if one.line.size() > 0 && !errors.contains(one.line.get("file")) {
+                    let first = firsts.entry(&thing.at.file.digits).or_insert(one.time);
+                    *first = one.time.min(*first);
+                }
             }
         }
         (look, firsts.into_values().max().unwrap_or(Moment::FIRST))

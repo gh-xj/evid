@@ -195,10 +195,10 @@ pub(super) fn open_no_link(path: &Path) -> io::Result<File> {
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
-/// Says until this run ends that it is at work where this file lies: what it wrote and has not
-/// named yet was not cut short. A disk that knows no locks goes without.
-pub fn begin_work(lock: &Path) {
-    if let Ok(file) = open_no_link(lock)
+/// Says until this run ends that it is at work in a folder: what it wrote and has not named yet
+/// was not cut short. A disk that knows no locks goes without.
+pub fn begin_work(folder: &Path) {
+    if let Ok(file) = open_no_link(folder)
         && file.lock_shared().is_ok()
     {
         mem::forget(file);
@@ -207,9 +207,9 @@ pub fn begin_work(lock: &Path) {
 
 /// Whether a run is at work there. Two that ask this at once are in each other's way for a
 /// moment: so it is asked more than once.
-pub fn is_at_work(lock: &Path) -> bool {
+pub fn is_at_work(folder: &Path) -> bool {
     let is_held = || {
-        let held = open_no_link(lock).map(|file| file.try_lock());
+        let held = open_no_link(folder).map(|file| file.try_lock());
         matches!(held, Ok(Err(TryLockError::WouldBlock)))
     };
     let again = |number: u64| {

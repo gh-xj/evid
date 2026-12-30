@@ -29,9 +29,6 @@ const GUARD: [(&str, &str); 4] = [
 pub const TOP: [(&str, &str); 2] =
     [(".gitignore", "*\n"), (".ignore", "!*\n.git\n/.notes/\n.~evid-*\n")];
 
-/// Whoever stores something holds a lock on this file of a store.
-pub const LOCK: &str = ".gitignore";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
     pub root: PathBuf,
@@ -120,9 +117,9 @@ impl Store {
 
     /// Makes these places, and what a store needs beside them.
     pub fn make(&self, places: &[Place]) -> Result<Made, Failed> {
-        let (was_used, lock) = (self.root.join(NOTES).is_dir(), self.root.join(LOCK));
-        bytes::begin_work(&lock);
+        let was_used = self.root.join(NOTES).is_dir();
         bytes::make_folder(self.root.parent().unwrap_or(&self.root), &self.root)?;
+        bytes::begin_work(&self.root);
         for folder in [NOTES, TEXT] {
             bytes::make_folder(&self.root, &self.root.join(folder))?;
         }
@@ -143,17 +140,13 @@ impl Store {
         for (path, _) in &missing {
             bytes::make_folder(&self.root, path.parent().unwrap_or(&self.root))?;
         }
-        let is_first = missing.iter().any(|(path, _)| *path == lock);
         put_all(&self.root, missing)?;
-        if is_first {
-            bytes::begin_work(&lock);
-        }
         Ok(Made { new, is_mended })
     }
 
     /// Whether another evid stores something in it now.
     pub fn is_in_work(&self) -> bool {
-        bytes::is_at_work(&self.root.join(LOCK))
+        bytes::is_at_work(&self.root)
     }
 
     /// What is not there of all that keeps git out: in the store, and in each folder of it.

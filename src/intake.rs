@@ -17,7 +17,7 @@ use crate::day::Moment;
 use crate::name::{FileName, Original, Place, clean, with};
 use crate::note::{CUT, Kind, Line};
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, LOCK, NOTES, Store, own_notes};
+use crate::store::{FOLDER, NOTES, Store, own_notes};
 
 /// What the caller says of all that he hands over in one call.
 #[derive(Debug, Clone, Default)]
@@ -101,8 +101,7 @@ impl Files {
         let is_unnamed = |(path, _): &mut (PathBuf, Place)| {
             let whole = std::path::absolute(&*path).unwrap_or_default();
             let store = whole.ancestors().find(|folder| folder.ends_with(FOLDER));
-            path.file_name().is_some_and(is_temporary)
-                && store.is_some_and(|store| bytes::is_at_work(&store.join(LOCK)))
+            path.file_name().is_some_and(is_temporary) && store.is_some_and(bytes::is_at_work)
         };
         let why = "an evid is at work and may still be writing it: add it when that one is done";
         let left = self.found.extract_if(.., is_unnamed);

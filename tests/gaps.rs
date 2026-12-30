@@ -267,3 +267,26 @@ fn an_input_in_which_nothing_came_is_no_look() {
     assert_eq!(evid(&world, "add --in bank --name x.csv -- true").end, End::Exit(0));
     assert_eq!(evid(&world, "check --in bank --every 1d").end, End::Exit(0));
 }
+
+/// An export gives the same old data day by day, and talks beside it; or it gives nothing at all.
+#[test]
+fn what_a_command_says_beside_its_output_is_nothing_new_nor_is_nothing_at_all() {
+    let world = world();
+    world.write("work/job.sh", b"echo id,amount; echo 1,20; echo $$ $0 $(date) >&2\n");
+    for when in ["2020-01-01", "now"] {
+        let said = evid(&world, &format!("add --in bank --name s.csv --when {when} -- sh job.sh"));
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+    }
+    assert_eq!(
+        evid(&world, "add --in shop --name s.csv --when 2020-01-01 -- echo 1").end,
+        End::Exit(0)
+    );
+    assert_eq!(evid(&world, "add --in shop --name s.csv --when now -- true").end, End::Exit(0));
+    for place in ["bank", "shop"] {
+        let looked = evid(&world, &format!("check --in {place} --every 1d"));
+        assert_eq!(looked.end, End::Exit(0), "{looked:?}");
+        let new = evid(&world, &format!("check --in {place} --every 1d/7d"));
+        assert_eq!(new.end, End::Exit(1), "{new:?}");
+        assert!(new.out().contains("last new thing 2020-01-01"), "{new:?}");
+    }
+}

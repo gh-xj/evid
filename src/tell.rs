@@ -242,7 +242,7 @@ pub fn facts<'s>(story: &Story<'s>, thing: &Thing<'s>, name: &str) -> Vec<Fact> 
         tell("tried", cite.as_str().into(), format!("tried again on {on}, and not got: {cite}"));
     }
     if thing.last().is_none() {
-        let yet = if story.is_in_work { " yet, and an evid is at work" } else { "" };
+        let yet = if story.shelf.is_in_work { " yet, and an evid is at work" } else { "" };
         tell("note", "none".into(), format!("no note tells of it{yet}"));
     }
     for doubt in doubts(story, thing, name) {

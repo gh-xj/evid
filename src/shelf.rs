@@ -40,6 +40,8 @@ pub struct Shelf {
     /// Folders in whose notes a line stands, by its id, though it speaks of another: they were
     /// called like that one, or they are a copy of it.
     along: BTreeMap<String, BTreeSet<String>>,
+    /// How big the notes files were when they were read.
+    sizes: BTreeMap<PathBuf, u64>,
     /// Files that are not evid's, by their paths in the store.
     pub strays: Vec<String>,
     /// What a storing left that was cut short.
@@ -53,13 +55,42 @@ pub struct Shelf {
 }
 
 impl Shelf {
+    /// Reads it. Where something is lacking and nobody is at work, somebody may have been until
+    /// a moment ago: if so, it is read once more.
     pub fn read(store: &Store) -> Shelf {
+        let mut shelf = Shelf::read_once(store);
+        if !shelf.is_whole() && !shelf.is_in_work && shelf.is_behind() {
+            shelf = Shelf::read_once(store);
+        }
+        shelf.cut.retain(|path| store.root.join(path).exists());
+        shelf
+    }
+
+    /// Whether notes were written since they were read.
+    fn is_behind(&self) -> bool {
+        let size = |path: &Path| fs::metadata(path).map_or(0, |seen| seen.len());
+        let mut paths = self.sizes.keys().chain(self.lacking.iter().map(|(path, _)| path));
+        paths.any(|path| size(path) != self.sizes.get(path).copied().unwrap_or_default())
+    }
+
+    /// Whether nothing was cut short, and each line stands in both files, and tells of each
+    /// original.
+    fn is_whole(&self) -> bool {
+        let noted: BTreeSet<&str> = self.lines.iter().map(|noted| noted.line.get("file")).collect();
+        let mut files = self.files.iter().map(Original::to_string);
+        self.cut.is_empty()
+            && self.lacking.is_empty()
+            && files.all(|file| noted.contains(file.as_str()))
+    }
+
+    fn read_once(store: &Store) -> Shelf {
         let mut shelf = Shelf {
             store: store.clone(),
             places: BTreeSet::new(),
             files: BTreeSet::new(),
             lines: Vec::new(),
             along: BTreeMap::new(),
+            sizes: BTreeMap::new(),
             strays: Vec::new(),
             cut: Vec::new(),
             is_in_work: false,
@@ -103,10 +134,7 @@ impl Shelf {
         }
         shelf.notes(&notes);
         shelf.look_again();
-        let is_whole = shelf.cut.is_empty() && shelf.lacking.is_empty();
-        shelf.is_in_work = !is_whole && store.is_in_work();
-        // Who was at work a moment ago has named them since.
-        shelf.cut.retain(|path| store.root.join(path).exists());
+        shelf.is_in_work = !shelf.is_whole() && store.is_in_work();
         shelf
     }
 
@@ -168,6 +196,7 @@ impl Shelf {
                 Err(why) => Some(why.to_string()),
             };
             self.missed.extend(why.map(|why| Missed::new(path.display(), why)));
+            self.sizes.insert(path.clone(), read.len() as u64);
             let text = String::from_utf8_lossy(&read).into_owned();
             let is_own = is_of(path, &own);
             // A line that stands in a file twice counts where it stands first.

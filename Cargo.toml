@@ -78,6 +78,9 @@ disallowed_methods = "forbid"
 # The binary that the tests run stops in the same way as the one that ships.
 [profile.dev]
 panic = "abort"
+# The tests start evid some thousand times and time it: a little optimised it is nearer to what
+# is released, and no build waits long for it.
+opt-level = 1
 
 # What others wrote is optimised for the tests too: nobody steps through it with a debugger, and
 # SHA-256 hashes 3 GB in a second instead of 100 MB (measured). The tests hash four of them.
