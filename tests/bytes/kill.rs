@@ -107,9 +107,10 @@ enum Moment {
     Writing(Duration),
 }
 
-/// Starts a writer and kills it at a moment. `true`: it had said that it was done.
-fn killed_at(task: Task, folder: &Path, number: u64, moment: Moment) -> bool {
-    let mut writer = writer::start(task, folder, number, None);
+/// Starts a writer that takes so many times as long, and kills it at a moment. `true`: it had
+/// said that it was done.
+fn killed_at(task: Task, folder: &Path, number: u64, moment: Moment, pace: u32) -> bool {
+    let mut writer = writer::start_slower(task, folder, number, None, pace);
     assert_eq!(writer.next_word(), "go", "writer {number}");
     let delay = match moment {
         Moment::Started(delay) => delay,
@@ -146,7 +147,7 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
                         } else {
                             Moment::Started(span.mul_f64(part))
                         };
-                        killed_at(task, folder, first + kill, moment)
+                        killed_at(task, folder, first + kill, moment, 1)
                     });
                     done.map(|kill| first + kill).collect::<Vec<u64>>()
                 })
@@ -158,7 +159,17 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
     let (mut done, mut span, mut number) = (done, span, first + kills);
     while done.is_empty() && number < first + kills + 10 {
         span *= 2;
-        if killed_at(task, folder, number, Moment::Started(span)) {
+        if killed_at(task, folder, number, Moment::Started(span), 1) {
+            done.insert(number);
+        }
+        number += 1;
+    }
+    // Or each had written all of its file before the kill came: then some write more slowly.
+    let mut pace = 1;
+    while found_in(folder).half == 0 && pace < 1000 {
+        pace *= 3;
+        let middle = Moment::Writing(writer::WRITING * pace / 2);
+        if killed_at(task, folder, number, middle, pace) {
             done.insert(number);
         }
         number += 1;
@@ -176,7 +187,7 @@ pub fn kill_writers(task: Task, folder: &Path, kills: u64) -> Found {
         found.half,
         found.unnamed
     );
-    assert!(found.half > 0 && named > 0 && (done.len() as u64) < kills, "{report}");
+    assert!(found.half > 0 && named > 0 && (done.len() as u64) < number - first, "{report}");
     println!("{task:?}: {report}");
     found
 }

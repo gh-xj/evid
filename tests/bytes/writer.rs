@@ -17,6 +17,7 @@ const TASK: &str = "EVID_TEST_WRITER";
 const FOLDER: &str = "EVID_TEST_FOLDER";
 const NUMBER: &str = "EVID_TEST_NUMBER";
 const BARRIER: &str = "EVID_TEST_BARRIER";
+const PACE: &str = "EVID_TEST_PACE";
 
 /// How many lines each writer of a race for the end of a file adds, and how long each is.
 pub const LINES: u64 = 40;
@@ -71,11 +72,23 @@ pub struct Writer {
 /// Starts a writer in a folder. Those that race wait at the barrier: a file that the test
 /// holds locked until all of them are ready.
 pub fn start(task: Task, folder: &Path, number: u64, barrier: Option<&Path>) -> Writer {
+    start_slower(task, folder, number, barrier, 1)
+}
+
+/// Starts one that takes so many times as long over what it writes slowly.
+pub fn start_slower(
+    task: Task,
+    folder: &Path,
+    number: u64,
+    barrier: Option<&Path>,
+    pace: u32,
+) -> Writer {
     let name = TASKS.iter().find(|(known, _)| *known == task).unwrap().1;
     let mut command = Command::new(env::current_exe().unwrap());
     let this_test = "writer::a_writer_does_what_the_test_that_started_it_asked";
     command.args(["--exact", this_test, "--nocapture", "--test-threads=1"]);
     command.env(TASK, name).env(FOLDER, folder).env(NUMBER, number.to_string());
+    command.env(PACE, pace.to_string());
     if let Some(barrier) = barrier {
         command.env(BARRIER, barrier);
     }
@@ -121,11 +134,13 @@ pub const WRITING: Duration = PAUSE.saturating_mul((SIZE / PIECE) as u32);
 struct Drips<'a> {
     left: &'a [u8],
     begun: bool,
+    pause: Duration,
 }
 
 impl Drips<'_> {
     fn new(bytes: &[u8]) -> Drips<'_> {
-        Drips { left: bytes, begun: false }
+        let pace: u32 = env::var(PACE).unwrap().parse().unwrap();
+        Drips { left: bytes, begun: false, pause: PAUSE * pace }
     }
 }
 
@@ -139,7 +154,7 @@ impl Read for Drips<'_> {
         room[..now.len()].copy_from_slice(now);
         self.left = later;
         // Not `sleep`: the system makes a millisecond and more of so short a rest.
-        let until = Instant::now() + PAUSE;
+        let until = Instant::now() + self.pause;
         while Instant::now() < until {
             hint::spin_loop();
         }
