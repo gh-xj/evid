@@ -1,0 +1,243 @@
+{
+ "evid": "0.3.1+0192e0e9e1ad",
+ "files": {
+  ".evid/.gitignore": "*\n",
+  ".evid/.ignore": "!*\n.git\n/.notes/\n.~evid-*\n",
+  ".evid/.notes/.git/HEAD": "ref: refs/heads/none\n",
+  ".evid/.notes/.git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tevid-keeps-originals-here = true\n",
+  ".evid/.notes/.git/objects/keep": "",
+  ".evid/.notes/.git/refs/keep": "",
+  ".evid/.notes/notes.ana@laptop-09be.jsonl": "{\"id\":\"29eafa172af0cbd0\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.499+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/fees.3bf626f7146f627c.csv\",\"sha256\":\"3bf626f7146f627c0b655a717e74d2e973c2af4d867b2104804929e18085ae2c\",\"size\":26,\"name\":\"fees.csv\",\"path\":\"/home/ana/project/fees.csv\",\"dated\":\"2026-12-31T00:09:19.466+00:00\",\"from\":\"https://example.org/fees\",\"when\":\"2026-11-01\"}\n{\"id\":\"9c87e2b68bb783d4\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.508+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/fees.8cf3bc9faab65d98.csv\",\"sha256\":\"8cf3bc9faab65d98f2c8964da836b6980402f82facbe659bc1d193aab9fe52d1\",\"size\":27,\"name\":\"fees.csv\",\"path\":\"/home/ana/project/fees.csv\",\"dated\":\"2026-12-31T00:09:19.502+00:00\",\"from\":\"https://example.org/fees\",\"when\":\"2026-11-08\"}\n{\"id\":\"2dee373a6a4fa5b4\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.515+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/page.aaa158a48a3bb565.html\",\"sha256\":\"aaa158a48a3bb5654c2afa20294e2dfb991a0648aaae885047f6d6c8214f8c07\",\"size\":107,\"name\":\"page.html\",\"path\":\"/home/ana/project/page.html\",\"dated\":\"2026-12-31T00:09:19.509+00:00\",\"from\":\"https://example.org/page\",\"when\":\"2026-11-02\"}\n{\"id\":\"75d333cd62762117\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.530+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/orders-EXIT3.de425499457264ac.txt\",\"sha256\":\"de425499457264acff7d2af82af283f32280b7dce4b756ab820c0ffe5ce8a924\",\"size\":10,\"name\":\"orders.txt\",\"path\":\"/home/ana/project\",\"ran\":[\"sh\",\"-c\",\"echo 12 orders; echo \\\"too late\\\" >&2; exit 3\"],\"exit\":3,\"errors\":\"T-1/orders-STDERR-EXIT3.cfd0a79abc9dc867.txt\"}\n{\"id\":\"feb8f160565e4b2b\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.530+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/orders-STDERR-EXIT3.cfd0a79abc9dc867.txt\",\"sha256\":\"cfd0a79abc9dc867ea09553e096a757c24b8371adc52fe2ed02f2cadeee438e3\",\"size\":9,\"name\":\"orders-STDERR.txt\",\"path\":\"/home/ana/project\",\"ran\":[\"sh\",\"-c\",\"echo 12 orders; echo \\\"too late\\\" >&2; exit 3\"],\"exit\":3}\n{\"id\":\"77972a991cbe0834\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.541+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"mail/2026/lease.e5b5bec51ff0a568.eml\",\"sha256\":\"e5b5bec51ff0a5680694ce7a18b7cf5e086c155145f94e27fa7a9477e775886b\",\"size\":104,\"name\":\"lease.eml\",\"path\":\"/home/ana/project/lease.eml\",\"dated\":\"2026-12-31T00:09:19.531+00:00\",\"from\":\"ben\"}\n{\"id\":\"cec6ab0ae1db7b01\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.559+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"chat/chat.4e603ce8b61c957b.jsonl\",\"sha256\":\"4e603ce8b61c957b3d67d014e36a9ca33167a46144c518bcf9540f87543ee307\",\"size\":153,\"name\":\"chat.jsonl\",\"path\":\"/home/ana/project/chat.jsonl\",\"dated\":\"2026-12-31T00:09:19.549+00:00\",\"from\":\"Ann\"}\n{\"id\":\"ab079abd6709d157\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.575+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/保单.ca3dea293b5784b2.txt\",\"sha256\":\"ca3dea293b5784b293e70266fda2c7559777d8b1c7ecf0c0db16b82fc3fccf5d\",\"size\":45,\"name\":\"保单.txt\",\"path\":\"/home/ana/project/保单.txt\",\"dated\":\"2026-12-31T00:09:19.567+00:00\",\"from\":\"the-insurer\"}\n{\"id\":\"8a493bbea666c420\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.583+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/other.75caf5449fc22224.txt\",\"sha256\":\"75caf5449fc222241ffe0dcd192860646184bec5492c4a6b03b74a156284fe7f\",\"size\":30,\"name\":\"other.txt\",\"path\":\"/home/ana/project/other.txt\",\"dated\":\"2026-12-31T00:09:19.577+00:00\"}\n{\"id\":\"4fb4c82b9d5ebd07\",\"kind\":\"wrong\",\"at\":\"2026-12-31T00:09:19.587+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/other.75caf5449fc22224.txt\",\"why\":\"another case\"}\n{\"id\":\"c316df65c25cd357\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.598+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"old/deep/plan.40141a5969b9d861.txt\",\"sha256\":\"40141a5969b9d861ec3d8bdd3f1ddd5a85ca535c7df5e48242486d555753ca8e\",\"size\":17,\"name\":\"plan.txt\",\"path\":\"/home/ana/project/plan.txt\",\"dated\":\"2026-12-31T00:09:19.589+00:00\"}\n{\"id\":\"1f96af1862676a82\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.615+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/terms.9bacd7bb0f111fef.html\",\"sha256\":\"9bacd7bb0f111fef50ce91fed71d271d714570aa340d6b2712d89bd182cbbeff\",\"size\":77,\"name\":\"terms.html\",\"path\":\"/home/ana/project/terms.html\",\"dated\":\"2026-12-31T00:09:19.609+00:00\",\"from\":\"https://example.org/terms\",\"when\":\"2026-11-02\"}\n",
+  ".evid/.text-2/.git/HEAD": "ref: refs/heads/none\n",
+  ".evid/.text-2/.git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tevid-keeps-originals-here = true\n",
+  ".evid/.text-2/.git/objects/keep": "",
+  ".evid/.text-2/.git/refs/keep": "",
+  ".evid/.text-2/T-1/page.aaa158a48a3bb565.html.txt": "Fees\nThe annual fee is waived in year one.\n第 3 条：年费 100 元。\n",
+  ".evid/.text-2/T-1/terms.9bacd7bb0f111fef.html.txt": "Terms\n",
+  ".evid/.text-2/chat/chat.4e603ce8b61c957b.jsonl.txt": "{\"time\":\"2026-11-03T10:00:00Z\",\"from\":\"Ann\",\"text\":\"Bring the \"blue\" folder\"}\n{\"time\":\"2026-11-03T10:01:00Z\",\"from\":\"Ben\",\"text\":\"It costs 1,250 now\"}\n",
+  ".evid/.text-2/mail/2026/lease.e5b5bec51ff0a568.eml.txt": "from: Ben <ben@example.org>\ndate: Mon, 2 Nov 2026 09:15:00 +0100\nsubject: Lease\n\nThe lease ends in May.\n\n",
+  ".evid/T-1/.git/HEAD": "ref: refs/heads/none\n",
+  ".evid/T-1/.git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tevid-keeps-originals-here = true\n",
+  ".evid/T-1/.git/objects/keep": "",
+  ".evid/T-1/.git/refs/keep": "",
+  ".evid/T-1/fees.3bf626f7146f627c.csv": "Card;Fee\nGreen;45\nGold;95\n",
+  ".evid/T-1/fees.8cf3bc9faab65d98.csv": "Card;Fee\nGreen;45\nGold;105\n",
+  ".evid/T-1/notes.ana@laptop-09be.jsonl": "{\"id\":\"29eafa172af0cbd0\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.499+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/fees.3bf626f7146f627c.csv\",\"sha256\":\"3bf626f7146f627c0b655a717e74d2e973c2af4d867b2104804929e18085ae2c\",\"size\":26,\"name\":\"fees.csv\",\"path\":\"/home/ana/project/fees.csv\",\"dated\":\"2026-12-31T00:09:19.466+00:00\",\"from\":\"https://example.org/fees\",\"when\":\"2026-11-01\"}\n{\"id\":\"9c87e2b68bb783d4\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.508+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/fees.8cf3bc9faab65d98.csv\",\"sha256\":\"8cf3bc9faab65d98f2c8964da836b6980402f82facbe659bc1d193aab9fe52d1\",\"size\":27,\"name\":\"fees.csv\",\"path\":\"/home/ana/project/fees.csv\",\"dated\":\"2026-12-31T00:09:19.502+00:00\",\"from\":\"https://example.org/fees\",\"when\":\"2026-11-08\"}\n{\"id\":\"2dee373a6a4fa5b4\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.515+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/page.aaa158a48a3bb565.html\",\"sha256\":\"aaa158a48a3bb5654c2afa20294e2dfb991a0648aaae885047f6d6c8214f8c07\",\"size\":107,\"name\":\"page.html\",\"path\":\"/home/ana/project/page.html\",\"dated\":\"2026-12-31T00:09:19.509+00:00\",\"from\":\"https://example.org/page\",\"when\":\"2026-11-02\"}\n{\"id\":\"75d333cd62762117\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.530+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/orders-EXIT3.de425499457264ac.txt\",\"sha256\":\"de425499457264acff7d2af82af283f32280b7dce4b756ab820c0ffe5ce8a924\",\"size\":10,\"name\":\"orders.txt\",\"path\":\"/home/ana/project\",\"ran\":[\"sh\",\"-c\",\"echo 12 orders; echo \\\"too late\\\" >&2; exit 3\"],\"exit\":3,\"errors\":\"T-1/orders-STDERR-EXIT3.cfd0a79abc9dc867.txt\"}\n{\"id\":\"feb8f160565e4b2b\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.530+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/orders-STDERR-EXIT3.cfd0a79abc9dc867.txt\",\"sha256\":\"cfd0a79abc9dc867ea09553e096a757c24b8371adc52fe2ed02f2cadeee438e3\",\"size\":9,\"name\":\"orders-STDERR.txt\",\"path\":\"/home/ana/project\",\"ran\":[\"sh\",\"-c\",\"echo 12 orders; echo \\\"too late\\\" >&2; exit 3\"],\"exit\":3}\n{\"id\":\"ab079abd6709d157\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.575+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/保单.ca3dea293b5784b2.txt\",\"sha256\":\"ca3dea293b5784b293e70266fda2c7559777d8b1c7ecf0c0db16b82fc3fccf5d\",\"size\":45,\"name\":\"保单.txt\",\"path\":\"/home/ana/project/保单.txt\",\"dated\":\"2026-12-31T00:09:19.567+00:00\",\"from\":\"the-insurer\"}\n{\"id\":\"8a493bbea666c420\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.583+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/other.75caf5449fc22224.txt\",\"sha256\":\"75caf5449fc222241ffe0dcd192860646184bec5492c4a6b03b74a156284fe7f\",\"size\":30,\"name\":\"other.txt\",\"path\":\"/home/ana/project/other.txt\",\"dated\":\"2026-12-31T00:09:19.577+00:00\"}\n{\"id\":\"4fb4c82b9d5ebd07\",\"kind\":\"wrong\",\"at\":\"2026-12-31T00:09:19.587+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/other.75caf5449fc22224.txt\",\"why\":\"another case\"}\n{\"id\":\"1f96af1862676a82\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.615+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"T-1/terms.9bacd7bb0f111fef.html\",\"sha256\":\"9bacd7bb0f111fef50ce91fed71d271d714570aa340d6b2712d89bd182cbbeff\",\"size\":77,\"name\":\"terms.html\",\"path\":\"/home/ana/project/terms.html\",\"dated\":\"2026-12-31T00:09:19.609+00:00\",\"from\":\"https://example.org/terms\",\"when\":\"2026-11-02\"}\n",
+  ".evid/T-1/orders-EXIT3.de425499457264ac.txt": "12 orders\n",
+  ".evid/T-1/orders-STDERR-EXIT3.cfd0a79abc9dc867.txt": "too late\n",
+  ".evid/T-1/other.75caf5449fc22224.txt": "This belongs to another case.\n",
+  ".evid/T-1/page.aaa158a48a3bb565.html": "<html><h1>Fees</h1><p>The annual fee is\nwaived in year one.</p><p>第 3 条：年费 100 元。</p></html>\n",
+  ".evid/T-1/terms.9bacd7bb0f111fef.html": "<html><p>Terms</p><script>{\"said\": \"It closes on two dates\"}</script></html>\n",
+  ".evid/T-1/保单.ca3dea293b5784b2.txt": "保单号 A-17，到期日 2031 年 5 月。\n",
+  ".evid/chat/.git/HEAD": "ref: refs/heads/none\n",
+  ".evid/chat/.git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tevid-keeps-originals-here = true\n",
+  ".evid/chat/.git/objects/keep": "",
+  ".evid/chat/.git/refs/keep": "",
+  ".evid/chat/chat.4e603ce8b61c957b.jsonl": "{\"time\":\"2026-11-03T10:00:00Z\",\"from\":\"Ann\",\"text\":\"Bring the \\\"blue\\\" folder\"}\n{\"time\":\"2026-11-03T10:01:00Z\",\"from\":\"Ben\",\"text\":\"It costs 1,250 now\"}\n",
+  ".evid/chat/notes.ana@laptop-09be.jsonl": "{\"id\":\"cec6ab0ae1db7b01\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.559+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"chat/chat.4e603ce8b61c957b.jsonl\",\"sha256\":\"4e603ce8b61c957b3d67d014e36a9ca33167a46144c518bcf9540f87543ee307\",\"size\":153,\"name\":\"chat.jsonl\",\"path\":\"/home/ana/project/chat.jsonl\",\"dated\":\"2026-12-31T00:09:19.549+00:00\",\"from\":\"Ann\"}\n",
+  ".evid/mail/.git/HEAD": "ref: refs/heads/none\n",
+  ".evid/mail/.git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tevid-keeps-originals-here = true\n",
+  ".evid/mail/.git/objects/keep": "",
+  ".evid/mail/.git/refs/keep": "",
+  ".evid/mail/2026/lease.e5b5bec51ff0a568.eml": "From: Ben <ben@example.org>\nDate: Mon, 2 Nov 2026 09:15:00 +0100\nSubject: Lease\n\nThe lease ends in May.\n",
+  ".evid/mail/notes.ana@laptop-09be.jsonl": "{\"id\":\"77972a991cbe0834\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.541+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"mail/2026/lease.e5b5bec51ff0a568.eml\",\"sha256\":\"e5b5bec51ff0a5680694ce7a18b7cf5e086c155145f94e27fa7a9477e775886b\",\"size\":104,\"name\":\"lease.eml\",\"path\":\"/home/ana/project/lease.eml\",\"dated\":\"2026-12-31T00:09:19.531+00:00\",\"from\":\"ben\"}\n",
+  ".evid/new/.git/HEAD": "ref: refs/heads/none\n",
+  ".evid/new/.git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tevid-keeps-originals-here = true\n",
+  ".evid/new/.git/objects/keep": "",
+  ".evid/new/.git/refs/keep": "",
+  ".evid/new/deep/plan.40141a5969b9d861.txt": "We meet at noon.\n",
+  ".evid/new/notes.ana@laptop-09be.jsonl": "{\"id\":\"c316df65c25cd357\",\"kind\":\"came\",\"at\":\"2026-12-31T00:09:19.598+00:00\",\"evid\":\"0.3.1+0192e0e9e1ad\",\"by\":\"ana\",\"file\":\"old/deep/plan.40141a5969b9d861.txt\",\"sha256\":\"40141a5969b9d861ec3d8bdd3f1ddd5a85ca535c7df5e48242486d555753ca8e\",\"size\":17,\"name\":\"plan.txt\",\"path\":\"/home/ana/project/plan.txt\",\"dated\":\"2026-12-31T00:09:19.589+00:00\"}\n"
+ },
+ "says": [
+  {
+   "at": "text.md:1",
+   "bytes": "good",
+   "cite": ".evid/T-1/fees.3bf626f7146f627c.csv",
+   "means": ".evid/T-1/fees.3bf626f7146f627c.csv",
+   "words": "there"
+  },
+  {
+   "at": "text.md:2",
+   "bytes": "good",
+   "cite": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "means": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "words": "there"
+  },
+  {
+   "at": "text.md:3",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "there"
+  },
+  {
+   "at": "text.md:4",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "there"
+  },
+  {
+   "at": "text.md:5",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "nearly"
+  },
+  {
+   "at": "text.md:6",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "absent"
+  },
+  {
+   "at": "text.md:7",
+   "bytes": "good",
+   "cite": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "means": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "words": "absent"
+  },
+  {
+   "at": "text.md:8",
+   "bytes": "good",
+   "cite": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "means": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "words": "there"
+  },
+  {
+   "at": "text.md:9",
+   "bytes": "good",
+   "cite": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "means": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "words": "absent"
+  },
+  {
+   "at": "text.md:10",
+   "bytes": "good",
+   "cite": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "means": ".evid/T-1/fees.8cf3bc9faab65d98.csv",
+   "words": "absent"
+  },
+  {
+   "at": "text.md:11",
+   "bytes": "good",
+   "cite": ".evid/aaa158a48a3bb565",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "there"
+  },
+  {
+   "at": "text.md:12",
+   "bytes": "good",
+   "cite": ".evid/mail/2026/lease.e5b5bec51ff0a568.eml",
+   "means": ".evid/mail/2026/lease.e5b5bec51ff0a568.eml",
+   "words": "there"
+  },
+  {
+   "at": "text.md:13",
+   "bytes": "good",
+   "cite": ".evid/chat/chat.4e603ce8b61c957b.jsonl",
+   "means": ".evid/chat/chat.4e603ce8b61c957b.jsonl",
+   "words": "there"
+  },
+  {
+   "at": "text.md:15",
+   "bytes": "good",
+   "cite": ".evid/chat/chat.4e603ce8b61c957b.jsonl",
+   "means": ".evid/chat/chat.4e603ce8b61c957b.jsonl",
+   "words": "there"
+  },
+  {
+   "at": "text.md:16",
+   "bytes": "good",
+   "cite": ".evid/chat/chat.4e603ce8b61c957b.jsonl",
+   "means": ".evid/chat/chat.4e603ce8b61c957b.jsonl",
+   "words": "absent"
+  },
+  {
+   "at": "text.md:17",
+   "bytes": "good",
+   "cite": ".evid/T-1/保单.ca3dea293b5784b2.txt",
+   "means": ".evid/T-1/保单.ca3dea293b5784b2.txt",
+   "words": "there"
+  },
+  {
+   "at": "text.md:18",
+   "bytes": "good",
+   "cite": ".evid/T-1/orders-EXIT3.de425499457264ac.txt",
+   "means": ".evid/T-1/orders-EXIT3.de425499457264ac.txt",
+   "words": "there"
+  },
+  {
+   "at": "text.md:19",
+   "bytes": "good",
+   "cite": ".evid/T-1/other.75caf5449fc22224.txt",
+   "means": ".evid/T-1/other.75caf5449fc22224.txt",
+   "words": "there"
+  },
+  {
+   "at": "text.md:20",
+   "bytes": "moved",
+   "cite": ".evid/old/deep/plan.40141a5969b9d861.txt",
+   "means": ".evid/new/deep/plan.40141a5969b9d861.txt",
+   "words": "there"
+  },
+  {
+   "at": "text.md:21",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "none given"
+  },
+  {
+   "at": "text.md:23",
+   "bytes": "never stored",
+   "cite": ".evid/T-1/fees.0123456789abcdef.csv",
+   "words": "could not look"
+  },
+  {
+   "at": "text.md:24",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "there"
+  },
+  {
+   "at": "text.md:25",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "there"
+  },
+  {
+   "at": "text.md:26",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "absent"
+  },
+  {
+   "at": "text.md:27",
+   "bytes": "good",
+   "cite": ".evid/T-1/保单.ca3dea293b5784b2.txt",
+   "means": ".evid/T-1/保单.ca3dea293b5784b2.txt",
+   "words": "there"
+  },
+  {
+   "at": "text.md:28",
+   "bytes": "good",
+   "cite": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "means": ".evid/T-1/page.aaa158a48a3bb565.html",
+   "words": "there"
+  },
+  {
+   "at": "text.md:29",
+   "bytes": "good",
+   "cite": ".evid/T-1/terms.9bacd7bb0f111fef.html",
+   "means": ".evid/T-1/terms.9bacd7bb0f111fef.html",
+   "words": "there"
+  }
+ ],
+ "text": "- Before: .evid/T-1/fees.3bf626f7146f627c.csv \"Gold;95\", and since:\n- .evid/T-1/fees.8cf3bc9faab65d98.csv \"Gold;105\".\n- The page says .evid/T-1/page.aaa158a48a3bb565.html \"The annual fee is waived in year one\".\n- With marks of its own: `.evid/T-1/page.aaa158a48a3bb565.html` “第3条：年费100元”\n- Only capitals differ: .evid/T-1/page.aaa158a48a3bb565.html \"the annual fee\"\n- Not there: .evid/T-1/page.aaa158a48a3bb565.html \"waived in year two\"\n- Not a whole word: .evid/T-1/fees.8cf3bc9faab65d98.csv \"Gold;10\"\n- By its line: .evid/T-1/fees.8cf3bc9faab65d98.csv#3 \"Gold;105\"\n- By another line: .evid/T-1/fees.8cf3bc9faab65d98.csv#2 \"Gold;105\"\n- By none that it has: .evid/T-1/fees.8cf3bc9faab65d98.csv#9\n- By its digits: .evid/aaa158a48a3bb565 \"Fees\"\n- A letter: .evid/mail/2026/lease.e5b5bec51ff0a568.eml \"The lease ends in May.\"\n> A message, quoted: .evid/chat/chat.4e603ce8b61c957b.jsonl#1 \"Bring the\n> \\\"blue\\\" folder\"\n- And .evid/chat/chat.4e603ce8b61c957b.jsonl#2 \"1,250\"\n- But not .evid/chat/chat.4e603ce8b61c957b.jsonl#2 \"250\"\n- 到期日见 .evid/T-1/保单.ca3dea293b5784b2.txt 「到期日 2031 年 5 月」。\n- What failed: .evid/T-1/orders-EXIT3.de425499457264ac.txt \"12 orders\"\n- A mistake: .evid/T-1/other.75caf5449fc22224.txt \"another case\"\n- Moved by hand: .evid/old/deep/plan.40141a5969b9d861.txt \"We meet at noon.\"\n- No words: .evid/T-1/page.aaa158a48a3bb565.html\n- An example: .evid/T-1/fees.0000000000000000.csv \"any\"\n- Never stored: .evid/T-1/fees.0123456789abcdef.csv \"any\"\n- {\"why\": \"see .evid/T-1/page.aaa158a48a3bb565.html \\\"waived in year one\\\"\", \"ok\": \"true\"}\n- Both are there: .evid/T-1/page.aaa158a48a3bb565.html \"Fees\", \"The annual fee is waived in year one\"\n- One of two is not: .evid/T-1/page.aaa158a48a3bb565.html \"Fees\", \"waived in year two\"\n- With nothing between: .evid/T-1/保单.ca3dea293b5784b2.txt 「保单号 A-17」「2031 年 5 月」\n- Words of the writer are no quote: .evid/T-1/page.aaa158a48a3bb565.html \"Fees\" and not \"something else\"\n- Only for a script: .evid/T-1/terms.9bacd7bb0f111fef.html \"It closes on two dates\"\n",
+ "whole": 0
+}
