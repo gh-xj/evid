@@ -45,7 +45,7 @@ fn version_is_the_one_in_cargo_toml_and_says_which_build_it_is() {
 
 #[test]
 fn what_is_not_understood_is_refused_in_one_line_that_says_what_to_write() {
-    let lines: [&[&str]; 16] = [
+    let lines: [&[&str]; 17] = [
         &[],
         &[""],
         &["frob"],
@@ -60,6 +60,7 @@ fn what_is_not_understood_is_refused_in_one_line_that_says_what_to_write() {
         &["add", "x", "--in"],
         &["add", "x", "--in", ""],
         &["add", "x", "--in", "--from", "y"],
+        &["add", "x", "--in y"],
         &["ls", "--force"],
         &["search", "-w", "x"],
     ];

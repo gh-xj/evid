@@ -66,7 +66,7 @@ pub fn parse(
             };
             let flags = flags_at(surface, asked.command);
             let Some(flag) = flags.iter().find(|flag| flag.name == name).copied() else {
-                return Err(unknown(&word, &flags_in_words(&flags, asked.command)));
+                return Err(unknown(&word, &flags_in_words(&word, &flags, asked.command)));
             };
             let is_flag = |next: &String| flags.iter().any(|flag| flag.name == next);
             let value = match (flag.takes, joined) {
@@ -100,7 +100,16 @@ fn flags_at<'t>(surface: &'t Surface, after: Option<&'t Command>) -> Vec<&'t Fla
     of_the_command.iter().chain(surface.flags).collect()
 }
 
-fn flags_in_words(flags: &[&Flag], after: Option<&Command>) -> String {
+/// What to write instead of a word that begins as a flag does, and is none.
+fn flags_in_words(word: &str, flags: &[&Flag], after: Option<&Command>) -> String {
+    // zsh hands `${x:+--quote "$x"}` over as one word.
+    let is_joined = |flag: &&&Flag| {
+        let rest = word.strip_prefix(flag.name);
+        rest.is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    };
+    if let Some(Flag { name, .. }) = flags.iter().find(is_joined) {
+        return format!("{name} and its value as two words, or as one with {name}= before it");
+    }
     let flags: Vec<&str> = flags.iter().map(|flag| flag.name).collect();
     // Only after a command can a word be a name, and a name can begin with a dash.
     let or_a_name = after.map_or("", |_| ", or -- before it if it is a name");
