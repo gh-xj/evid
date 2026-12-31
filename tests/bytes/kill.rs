@@ -224,7 +224,7 @@ pub fn kill_writers_of_lines(folder: &Path, kills: u64) {
                 fs::create_dir(&folder).unwrap();
                 let notes = folder.join("notes");
                 // A torn line from before, so that there is one whatever the kills do.
-                fs::write(&notes, "writer 0 li").unwrap();
+                fs::write(&notes, "writer 0 li\0\0\0").unwrap();
                 let mut said = Vec::new();
                 for kill in (worker..kills).step_by(AT_A_TIME as usize) {
                     let mut writer = writer::start(Task::Append, &folder, kill, None);

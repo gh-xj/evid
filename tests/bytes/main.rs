@@ -102,7 +102,7 @@ fn line(writer: u64, at: u64, length: usize) -> String {
 struct Lines {
     /// Whose line and which, in the order in which they stand.
     whole: Vec<(u64, u64)>,
-    /// Lines that are the beginning of a line and no more.
+    /// Lines that are the beginning of a line and no more, or zeros behind that.
     torn: usize,
     /// Line ends with nothing before them.
     empty: usize,
@@ -114,7 +114,9 @@ fn lines_in(path: &Path, length: usize) -> Lines {
     assert!(text.ends_with('\n'), "{path:?} does not end in a whole line");
     let mut lines = Lines::default();
     for found in text.split_terminator('\n') {
-        let words: Vec<&str> = found.splitn(5, ' ').collect();
+        // Where a killed write had not come to its bytes yet, macOS may leave zeros.
+        let begun = found.trim_end_matches('\0');
+        let words: Vec<&str> = begun.splitn(5, ' ').collect();
         let whose = match words.as_slice() {
             ["writer", writer, "line", at, _] => writer.parse().ok().zip(at.parse().ok()),
             _ => None,
@@ -126,15 +128,15 @@ fn lines_in(path: &Path, length: usize) -> Lines {
             if found == whole.trim_end_matches('\n') {
                 lines.whole.push((writer, at));
             } else {
-                assert!(whole.starts_with(found), "{path:?} has a mixed line of {writer}, {at}");
+                assert!(whole.starts_with(begun), "{path:?} has a mixed line of {writer}, {at}");
                 lines.torn += 1;
             }
         } else {
             // Torn before the line could say whose it is.
-            let begun = "writer ".starts_with(found) || found.starts_with("writer ");
-            let shown: String = found.chars().take(80).collect();
+            let is_one = "writer ".starts_with(begun) || begun.starts_with("writer ");
+            let shown: String = begun.chars().take(80).collect();
             let what = format!("{shown:?} of {} bytes", found.len());
-            assert!(begun && found.len() < 40, "{path:?} has a line that nobody wrote: {what}");
+            assert!(is_one && begun.len() < 40, "{path:?} has a line that nobody wrote: {what}");
             lines.torn += 1;
         }
     }

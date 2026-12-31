@@ -96,6 +96,26 @@ fn the_second_copy_comes_back_above_the_first_line_of_a_new_place() {
     }
 }
 
+/// Where a killed write had not come to its bytes yet, macOS may leave zeros. They are a damaged
+/// line, which is named; what stands before them stays, and what comes next has its own line.
+#[test]
+fn zeros_that_a_killed_write_left_in_the_notes_harm_no_other_line() {
+    let world = world();
+    for begun in ["", "{\\\"id\\\":\\\"bb3bbdc7732c96c6\\\",\\\"kind\\\":\\\"came\\\""] {
+        let zeros = format!("printf \"%s\" \"{begun}\" >> $f; head -c 5000 /dev/zero >> $f");
+        sh(&world, &format!("{EACH} {zeros}; done"));
+        sh(&world, "echo four | evid add - --in T --name fee.txt");
+        assert_eq!(newest(&world), "four", "behind {begun:?}");
+        sh(&world, "echo three | evid add - --in T --name fee.txt");
+        assert_eq!(newest(&world), "three", "behind {begun:?}");
+    }
+    assert_eq!(versions(&world).last().unwrap(), "one");
+    let said = sh(&world, "evid check");
+    assert_eq!(said.end, End::Exit(0), "{said:?}");
+    assert!(said.err().contains("a line of the notes is damaged"), "{said:?}");
+    assert_eq!(said.err().matches("jsonl:").count(), 4, "two lines, each in two files: {said:?}");
+}
+
 /// A line goes to two files. If one of them takes none, what it says is in force all the same, and
 /// the answer says so.
 #[test]
