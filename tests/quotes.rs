@@ -111,6 +111,27 @@ fn known_digits_in_the_same_marks_are_the_next_citation() {
     assert_eq!((ended, quotes(&row).len()), (End::Exit(1), 2), "{row}");
 }
 
+/// Whoever writes the words before the citation begins the next item of a list with the next words:
+/// they are not of the citation above them.
+#[test]
+fn what_the_next_item_of_a_list_begins_with_is_not_of_the_citation_above_it() {
+    let world = world();
+    let cite = stored(&world, "two.txt", "first words\nsecond words\n");
+    let words = |text: &str| checked(&world, text).1["words"].clone();
+    for mark in ["- ", "  - ", "+ ", "> - "] {
+        let text = format!("{mark}\"first words\" {cite}#1\n{mark}\"second words\" and more\n");
+        assert_eq!(words(&text), "none given", "{text}");
+        let text = format!("{mark}{cite}#1 \"first words\",\n{mark}\"second words\" too\n");
+        assert_eq!(words(&text), "there", "{text}");
+    }
+    // Below it in the same item, in a comment, and in a diff they are.
+    for (mark, next) in [("- ", "  "), ("", ""), ("> ", "> "), ("-- ", "-- "), (" * ", " * ")] {
+        let text = format!("{mark}{cite}#1\n{next}\"second words\"\n");
+        assert_eq!(words(&text), "absent", "{text}");
+    }
+    assert_eq!(words(&format!("+{cite}#1\n+\"second words\"\n")), "absent");
+}
+
 /// A sentence may go on with words in the same marks that are the writer's own: the answer says how
 /// to part them.
 #[test]

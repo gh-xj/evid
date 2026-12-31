@@ -272,6 +272,15 @@ fn own<'t>(line: &'t str, lead: &str) -> &'t str {
     bare.filter(|_| !lead.is_empty()).unwrap_or(line)
 }
 
+/// The line below, less what stands before all lines there. Nothing, if it is the next item of a
+/// list: what an item begins with is not said of the one before it.
+fn below<'t>(line: &'t str, lead: &str) -> &'t str {
+    let own = own(line, lead);
+    let is_list = lead.len() - lead.trim_end_matches(['-', '+']).len() == 1;
+    let is_item = is_list && own.len() < line.len() && own.starts_with([' ', '\t']);
+    if is_item { "" } else { own }
+}
+
 /// The words in quotation marks that begin right behind a citation, with only blanks, one
 /// line end, and the signs between that close code or a link. More in the same marks may
 /// follow, behind a blank or one of `PARTS`, but a path in such marks is the next citation.
@@ -280,7 +289,7 @@ fn own<'t>(line: &'t str, lead: &str) -> &'t str {
 fn words(text: &str, lead: &str) -> Words {
     let between = ['`', ')', ']', '*', '_', '>', '）', '】', '》', ' ', '\t', '\r'];
     let begin = text.trim_start_matches(between);
-    let begin = begin.strip_prefix('\n').map_or(begin, |line| own(line, lead));
+    let begin = begin.strip_prefix('\n').map_or(begin, |line| below(line, lead));
     let mut begin = begin.trim_start_matches(between);
     let (mark, mut all) = (begin.chars().next(), Vec::new());
     let is_next = |quote: &str| {
@@ -308,7 +317,7 @@ fn more<'t>(rest: &'t str, lead: &str) -> &'t str {
     let bare = rest.trim_start_matches(blanks);
     if let Some(behind) = bare.strip_prefix(PARTS) {
         let behind = behind.trim_start_matches(blanks);
-        let behind = behind.strip_prefix('\n').map_or(behind, |line| own(line, lead));
+        let behind = behind.strip_prefix('\n').map_or(behind, |line| below(line, lead));
         return behind.trim_start_matches(blanks);
     }
     // Two of these marks that touch cannot be taken for the end of what stands around them.
