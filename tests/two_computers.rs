@@ -164,6 +164,29 @@ fn e161_what_cannot_be_read_is_counted_and_never_called_fine_damaged_or_lost() {
     assert!(things(&json).is_empty(), "called damaged or lost: {json:?}");
 }
 
+/// Nor is it called changed because the same bytes are whole in another place.
+#[test]
+fn what_cannot_be_read_is_not_called_changed_though_the_same_bytes_lie_elsewhere() {
+    let world = project();
+    let [shut, _] = ["p", "q"].map(|place| store(&world, "a.json", b"[]\n", &["--in", place]));
+    world.write("work/report.md", format!("none, {shut} \"[]\"\n").as_bytes());
+    world.set_mode(&format!("work/{shut}"), 0o000);
+    let said = evid(&world, &["check"]);
+    assert_eq!(said.end, End::Exit(3), "{said:?}");
+    assert!(said.out().contains("0 not as they came, 1 not seen"), "{said:?}");
+    let said = evid(&world, &["check", "report.md"]);
+    assert_eq!(said.end, End::Exit(0), "the bytes are there: {said:?}");
+    assert!(said.err().contains("nobody can look now at that path"), "{said:?}");
+    // Other bytes there are.
+    world.set_mode(&format!("work/{shut}"), 0o600);
+    world.write(&format!("work/{shut}"), b"{}\n");
+    let said = evid(&world, &["check"]);
+    assert_eq!(said.end, End::Exit(1), "{said:?}");
+    assert!(said.out().contains("1 not as they came, 0 not seen"), "{said:?}");
+    let said = evid(&world, &["check", "report.md"]);
+    assert!(said.err().contains("other bytes lie at that path"), "{said:?}");
+}
+
 // When the bytes of a stored file or of the tool's own written notes are not on this computer,
 // storing and checking both finish without a crash
 #[test]

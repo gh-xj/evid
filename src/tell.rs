@@ -67,6 +67,8 @@ fn told(story: &Story, thing: &Thing, lies: &Lies) -> Option<Not> {
 pub struct Opened {
     pub bytes: Checked,
     pub path: String,
+    /// Why they are not read where the thing itself lies, if they are not.
+    pub instead: Option<Not>,
 }
 
 /// Opens the bytes of a thing. They are compared with its digits first: these decide, and the
@@ -75,7 +77,7 @@ pub struct Opened {
 pub fn opened(story: &Story, thing: &Thing) -> Result<Opened, Not> {
     let open = |path: String| {
         let bytes = bytes::open(&story.shelf.store.root.join(&path), &thing.at.file.prefix())?;
-        Ok(Opened { bytes, path })
+        Ok(Opened { bytes, path, instead: None })
     };
     let other = || {
         let others = story.with_digits(&thing.at.file.digits);
@@ -86,13 +88,15 @@ pub fn opened(story: &Story, thing: &Thing) -> Result<Opened, Not> {
         return other().ok_or(not);
     }
     open(story.lies_at(thing)).or_else(|why| {
-        let other = other().or_else(|| open(story.renamed(thing)?).ok());
-        other.ok_or_else(|| {
-            let (not, path) = (not(why), story.shelf.store.cite(story.lies_at(thing)));
-            let nowhere = told(story, thing, &story.nowhere(thing));
-            let nowhere = nowhere.filter(|_| not.exit == Exit::No && thing.lies != Lies::Here);
-            nowhere.map_or(not, |not| Not { why: format!("{}; {path} is damaged", not.why), ..not })
-        })
+        let not = not(why);
+        if let Some(other) = other().or_else(|| open(story.renamed(thing)?).ok()) {
+            return Ok(Opened { instead: Some(not), ..other });
+        }
+        let path = story.shelf.store.cite(story.lies_at(thing));
+        let nowhere = told(story, thing, &story.nowhere(thing));
+        let nowhere = nowhere.filter(|_| not.exit == Exit::No && thing.lies != Lies::Here);
+        let lost = |not: Not| Not { why: format!("{}; {path} is damaged", not.why), ..not };
+        Err(nowhere.map_or(not, lost))
     })
 }
 
@@ -106,12 +110,11 @@ pub fn harm(story: &Story, thing: &Thing) -> Option<Not> {
         Ok(one) => one,
         Err(not) => return Some(not),
     };
-    let is_harmed = thing.lies == Lies::Here && one.path != thing.at.to_string();
-    is_harmed.then(|| {
-        let there = story.shelf.store.cite(one.path);
-        let why = format!("it holds something else now; the same bytes are whole at {there}");
-        Not { exit: Exit::No, word: "damaged", why }
-    })
+    let not = one.instead.filter(|_| thing.lies == Lies::Here)?;
+    let there = story.shelf.store.cite(one.path);
+    // Bytes that nobody could read are not other ones.
+    let why = if not.exit == Exit::No { "it holds something else now" } else { &not.why };
+    Some(Not { why: format!("{why}; the same bytes are whole at {there}"), ..not })
 }
 
 fn not(why: NotRead) -> Not {

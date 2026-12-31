@@ -88,6 +88,28 @@ fn the_lines_of_a_diff_cite_like_any_others() {
     }
 }
 
+/// The texts of a repository name what lies in it from its top, wherever they stand themselves.
+#[test]
+fn a_path_starts_at_the_folder_of_the_text_or_at_one_above_it() {
+    let world = world();
+    world.folder("work/part/.evid");
+    world.folder("work/notes/deep");
+    let here = stored(&world, "T");
+    let part = run(world.sh("work/part", "evid add ../fee.txt --in T-2"));
+    let digits = part.out().trim().to_owned();
+    for text in ["work/a.md", "work/notes/b.md", "work/notes/deep/c.md"] {
+        world.write(text, format!("part/{digits} \"fee is waived\"\n").as_bytes());
+    }
+    let said = sh(&world, "evid check a.md notes");
+    assert_eq!(said.end, End::Exit(0), "{said:?}");
+    assert!(said.out().contains("open: 3, words there: 3"), "{said:?}");
+    // The nearest that has it is meant, and one that is nowhere is still named.
+    world.write("work/notes/b.md", format!("away/{here}\n").as_bytes());
+    let said = sh(&world, "evid check notes/b.md");
+    assert_eq!(said.end, End::Exit(3), "{said:?}");
+    assert!(said.err().contains("there is no such store"), "{said:?}");
+}
+
 #[test]
 fn a_text_in_utf_16_is_read_and_not_passed_over() {
     let world = world();

@@ -16,10 +16,10 @@ use crate::intake::Files;
 use crate::name::{Original, Place, is_digits};
 use crate::scope::{Scope, bare};
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, Store};
+use crate::store::{FOLDER, Store, up};
 use crate::story::{Story, Thing};
 use crate::surface::TEXT;
-use crate::tell::{Fact, echo, elsewhere, facts, keys, only_data, opened};
+use crate::tell::{Fact, Not, echo, elsewhere, facts, keys, only_data, opened};
 use crate::text::{Rest, some_lines, unread, written};
 use crate::words::{Quote, quote};
 use crate::{Exit, each, view, what};
@@ -400,9 +400,15 @@ fn of_file(real: &Path, path: &Path) -> Result<Option<Text>, String> {
 }
 
 /// The stores that a citation in this folder may mean, the nearest first. Digits that stand
-/// alone may be of any above it, or of the one at home.
+/// alone may be of any above it, or of the one at home. A path starts at this folder or at one
+/// above it: the texts of a repository name what lies in it from its top.
 fn stores(cite: &str, folder: &Path) -> Vec<Store> {
     let mut stores = Store::at(if cite.is_empty() { FOLDER } else { cite }, folder);
+    if !cite.is_empty() && cite != FOLDER && !cite.starts_with(['/', '~']) {
+        let above = up(folder).into_iter().skip(1);
+        let above = above.flat_map(|above| Store::at(cite, &above));
+        stores.extend(above.filter(|store| store.root.is_dir()));
+    }
     stores.extend(Store::home().filter(|_| cite.is_empty()));
     stores
 }
@@ -474,11 +480,11 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
         let gone = "what is relied on is not in the newest version";
         facts.extend(is_gone.then(|| Fact::new("doubt", gone, "")));
     }
-    let there = match opened(story, thing) {
-        Ok(one) => one.path,
+    let (there, instead) = match opened(story, thing) {
+        Ok(one) => (one.path, one.instead),
         Err(gone) => return not(gone.exit, gone.word, &gone.why, facts),
     };
-    let (means, way) = way(story, &original, &there);
+    let (means, way) = way(story, &original, &there, instead.as_ref());
     facts.push(Fact::new("means", story.shelf.store.cite(&there), means));
     let path = story.shelf.store.root.join(there);
     let mut words = relied(&path, &thing.at, cite.lines, &own(&ways, words));
@@ -518,7 +524,13 @@ fn own(ways: &[&Story], words: &Words) -> Words {
 }
 
 /// How a citation leads to the path where the bytes lie: in words, and in one for a program.
-fn way(story: &Story, original: &Original, there: &str) -> (String, &'static str) {
+/// `instead` tells why they are not read where the thing itself lies, if they are not.
+fn way(
+    story: &Story,
+    original: &Original,
+    there: &str,
+    instead: Option<&Not>,
+) -> (String, &'static str) {
     let (path, cite) = (original.to_string(), story.shelf.store.cite(there));
     if path == there {
         (String::new(), "good")
@@ -526,8 +538,10 @@ fn way(story: &Story, original: &Original, there: &str) -> (String, &'static str
         (format!("in full {cite}"), "good")
     } else {
         let is_harmed = story.shelf.files.contains(original);
+        let is_unseen = instead.is_some_and(|not| not.exit == Exit::CouldNot);
         let what = match () {
             () if story.shelf.is_away(&original.place) => "nobody can look now",
+            () if is_harmed && is_unseen => "nobody can look now",
             () if is_harmed => "other bytes lie",
             () => "nothing lies",
         };
