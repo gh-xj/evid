@@ -868,6 +868,7 @@ fn the_same_bytes_under_thousands_of_names_do_not_slow_a_question_about_one() {
         assert!(said.out().contains(&format!("small.{digits}.txt")), "{said:?}");
         start.elapsed()
     };
+    let time = |world: &World| (0..3).map(|_| time(world)).min().unwrap();
     let (same, own) = (time(&same), time(&own));
     assert!(same < own * 4 + Duration::from_secs(1), "{same:?} the same, {own:?} each its own");
 }
