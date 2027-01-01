@@ -17,27 +17,29 @@ what `format.md` says already is not said again.
 - What was missed is named, with why, and spoils only an answer that it could have changed: one hit is a
   `yes`, one citation that does not hold is a `no`; but `no` to a search and `yes` to a check need all of it,
   else 3. A picture, a sound, a film, a thing in a format that nothing here reads has no words: it is looked
-  at by its name and notes, counted, and spoils nothing. One that should have words and gives none (a PDF
-  under a password) was missed. So was a text that is not UTF-8 and does not say what it is: it is read by a
-  guess (UTF-8 with what is broken in it, GB18030 or windows-1252), so that what is found in it is there, and
-  what is not found may be. A file, an original or notes, whose bytes are not on this computer (a sync service
+  at by its name and notes, counted, and spoils nothing. Nor does a part of a letter, or a packed string, that
+  nothing here reads spoil a search, for almost every mailbox has one: its first sentence counts them. A check
+  that does not find its words there could not look. One that should have words and gives none (a PDF under a
+  password) was missed. So was a text that is not UTF-8 and does not say what it is: it is read by a guess
+  (UTF-8 with what is broken in it, GB18030 or windows-1252), so that what is found in it is there, and what
+  is not found may be. A file, an original or notes, whose bytes are not on this computer (a sync service
   holds them) is never opened: missed.
 - `--json` prints the same answer as one object: `answer`, `exit`, `evid` (the build), `store`, `say` (the
   sentences), `missed` (`what`, `why`), and `things`, all of them where a sentence names only some; of a check
   also `doubtful`, how many things or citations are in doubt. Of an original: the keys of its note, and of the
-  store's own knowledge `cite`, `doubts` (a list), `bytes` (of `ls` only if it is not simply there), `lies` (the
-  path where its bytes are, if that is another), `wrong` with the reason if it was called a mistake, `newer`
-  with the citation of the newest version if this is not it, `version` (its number among those of the name asked
-  for), `tried` with the citation of a later try that failed, `exit` if the command that printed it failed,
-  `errors` with the citation of what it wrote as errors, `strange` (what a newer evid wrote of it), `note`
-  (`none`). Of a citation in a text: `at` (`FILE:LINE`), `cite`, `bytes`, `means` (the path where its bytes
-  lie), `words`, `places` (how many times they stand there), `why`, `text` (with `--text`), `quotes` (each quote
-  with its own `words`, `places`, `why` and `text`; those of the citation are the worst of them), and what is
-  worth knowing of the original; `cite` is `null` for a text without any, for one that is not whole (`path`),
-  and for a web address that nothing stored came from (`from`). Of a place `lies` is where a link leads. (The
-  recipe for a gate stands in the [README](../README.md).) Order is by path, then line; of `search` newest
-  first. From the first release on, commands, flags, keys and these words are only ever added, and none changes
-  its meaning.
+  store's own knowledge `cite`, `doubts` (a list), `bytes` (of `ls` only if it is not simply there), `lies`
+  (the path where its bytes are, if that is another), `wrong` with the reason if it was called a mistake,
+  `newer` with the citation of the newest version if this is not it, `version` (its number among those of the
+  name asked for), `tried` with the citation of a later try that failed, `exit` if the command that printed it
+  failed, `errors` with the citation of what it wrote as errors, `strange` (what a newer evid wrote of it),
+  `note` (`none`). Of a citation in a text: `at` (`FILE:LINE`), `cite`, `bytes`, `means` (the path where its
+  bytes lie), `words`, `places` (how many times they stand there), `why`, `text` (with `--text`), `quotes`
+  (each quote with its own `words`, `places`, `why` and `text`; those of the citation are the worst of them),
+  and what is worth knowing of the original; `cite` is `null` for a text without any, for one that is not
+  whole (`path`), and for a web address that nothing stored came from (`from`). Of a place `lies` is where a
+  link leads. (The recipe for a gate stands in the [README](../README.md).) Order is by path, then line; of
+  `search` newest first. From the first release on, commands, flags, keys and these words are only ever added,
+  and none changes its meaning.
   - `bytes`: `good` `moved` `damaged` `lost` `taken out` `not here yet` `never stored` `a mistake` (a name
     under which nothing else came) `could not look`; and for what is no original `cut short` (a `.~evid-…`),
     `not evid's`; of a line of the notes `damaged`, and of a view (its `file`) whose words were changed; of a
@@ -67,45 +69,49 @@ what `format.md` says already is not said again.
   store of the main one. evid makes no store but `~/.evid`: one that is named and not there could not be
   looked into (3).
 - PLACE is a path of folders below the store: `T-12`, `bank/2031`; or one in another store, `~/.evid/bank`,
-  `/mnt/big/.evid/film`. Without `--in` it is `inbox`. A new place is made, and that is said. One that would not
-  lie on the disk as typed (`shop:T-22`, `tax 2031`, a dot in front), and the path of an original, are not
+  `/mnt/big/.evid/film`. Without `--in` it is `inbox`. A new place is made, and that is said. One that would
+  not lie on the disk as typed (`shop:T-22`, `tax 2031`, a dot in front), and the path of an original, are not
   understood (2), with the one that is there and the same but for hyphens, blanks and underscores, or else the
-  nearest that would; nor is one on whose way there is a link, with the path where that leads, but for one to a
-  place on another disk (section 7). One that differs from a place that is there only in capitals or in the form
-  of an accent is taken for that one, and that is said. Places that are alike are named: the same but for
+  nearest that would; nor is one on whose way there is a link, with the path where that leads, but for one to
+  a place on another disk (section 7). One that differs from a place that is there only in capitals or in the
+  form of an accent is taken for that one, and that is said. Places that are alike are named: the same but for
   hyphens, blanks and underscores, or but for what stands in front (`108`, `garden/108`), or with the same
   number (`T-40`, `task-40`); so they are, the closest first, with how much is in each, where no such place is
   found; and `ls 108` names `garden/108` too. A search in a place that is not there could not look (3).
 - WHAT is a citation, with or without `#` and words; 16 digits, of a thing or of a line; a place; `.evid`, the
-  whole; or a name as it was given, `T-12/fee-table.html` or `fee-table.html` alone: its newest version. A name
-  that was given just so goes before one that differs in capitals, in width, or as the disk writes it (`a
-  b.txt`, `a_b.txt`), also if all that came by it was a mistake or printed by a command that failed. Two names
-  may have the same bytes, and so one original: each has its own versions, and every answer speaks of the name
-  that was asked for. If it fits two things, evid names them and does nothing (2). Where a name leads nowhere,
-  the nearest names are given (1), and what came by that name but by mistake, and the other stores that have it.
-  A place, or a path, of which a line tells is known, though nothing lies there any more.
+  whole; or a name as it was given, `T-12/fee-table.html` or `fee-table.html` alone: its newest version. A
+  name that was given just so goes before one that differs in capitals, in width, or as the disk writes it
+  (`a b.txt`, `a_b.txt`), also if all that came by it was a mistake or printed by a command that failed. Two
+  names may have the same bytes, and so one original: each has its own versions, and every answer speaks of
+  the name that was asked for. A name that begins with 16 digits itself, as that of a card does
+  (`1234567890123456 receipt.pdf`), is meant if more than a line and words stands behind them and no original
+  has them. If it fits two things, evid names them and does nothing (2). Where a name leads nowhere, the
+  nearest names are given (1), and what came by that name but by mistake, and the other stores that have it. A
+  place, or a path, of which a line tells is known, though nothing lies there any more.
 - What somebody moved or renamed by hand is one thing: it is listed, counted, searched and read where it lies
   now, and the old path leads to it. An old version that was put aside stays an old one; the name in a place
-  that was renamed leads to what came to the new one since. A folder of the store that was renamed or copied has
-  its notes in it, and tells its own story: its own versions, and its own mistakes, whatever comes under the old
-  name. A folder within one has none, nor has a single file: they tell what is known of the original. One that
-  lost its digits is known by its bytes alone: it stays in the list of its old place, which names the file where
-  it lies now. A damaged line of the notes that has no whole twin could change any answer on what is newest:
-  `ls`, `cat`, and `check --every` name it as missed.
-- `add` cites by `.evid/...` what went to the nearest store, however that was named, by `~/.evid/...` what went
-  home, and by the whole path all else.
+  that was renamed leads to what came to the new one since. A folder of the store that was renamed or copied
+  has its notes in it, and tells its own story: its own versions, and its own mistakes, whatever comes under
+  the old name. A folder within one has none, nor has a single file: they tell what is known of the original.
+  One that lost its digits is known by its bytes alone: it stays in the list of its old place, which names the
+  file where it lies now. A damaged line of the notes that has no whole twin could change any answer on what
+  is newest: `ls`, `cat`, and `check --every` name it as missed.
+- `add` cites by `.evid/...` what went to the nearest store, however that was named, by `~/.evid/...` what
+  went home, and by the whole path all else.
 
 ## 3. add
-- **Things.** Files. Folders: each file in them, folders in them as folders in PLACE; nothing in a `.evid` or a
-  `.git`; links to files are followed, links to folders and whatever is no plain file are named and not stored.
-  `-`: standard input, once; if nothing came, that is stored, and evid ends with 3: what writes into it may have
-  failed. After `--`: a command, run once, here, without a shell; its standard output is the thing; its standard
-  error, if any, a second one with `-STDERR` in the name; if it does not end with 0, the first has `-EXIT1` or
-  `-SIGNAL9`, and evid ends with 3 (what has no name is called just `EXIT1`, `STDERR`). An `--in` that stands
-  only behind the `--` was meant for evid: nothing is run (2). A failed one is no version of its name, and is
-  told wherever that name is asked for. Files given before the `--` are stored too and stand in its note under
-  `with`: the script, and what it read. A file that is named as an original is, with its own digits, gets the
-  name before them; one that is called by them alone, as a picture in some archives, keeps them as its name.
+- **Things.** Files. Folders: each file in them, folders in them as folders in PLACE; nothing in a `.evid` or
+  a `.git`; links to files are followed, links to folders and whatever is no plain file are named and not
+  stored. `-`: standard input, once; if nothing came, that is stored, and evid ends with 3: what writes into
+  it may have failed. After `--`: a command, run once, here, without a shell; its standard output is the
+  thing; its standard error, if any, a second one with `-STDERR` in the name; if it does not end with 0, the
+  first has `-EXIT1` or `-SIGNAL9`, and evid ends with 3 (what has no name is called just `EXIT1`, `STDERR`).
+  An `--in` that stands only behind the `--` was meant for evid: nothing is run (2). A failed one is no
+  version of its name, and is told wherever that name is asked for. Handed over again from where it lies, it
+  stays one, in any place and by any name: the notes of its store tell. Files given before the `--` are stored
+  too and stand in its note under `with`: the script, and what it read. A file that is named as an original
+  is, with its own digits, gets the name before them; one that is called by them alone, as a picture in some
+  archives, keeps them as its name.
 - `--name` gives the name of the one thing handed over, for a file too (when its own name should not show);
   with several it is not understood. Where a command or `-` is among them it is the name of that one, and the
   files keep theirs; the errors of a command take it with `-STDERR`. Without a name (a command, standard
@@ -113,16 +119,17 @@ what `format.md` says already is not said again.
 - **It prints** the citation, with the words of `--quote` when they are in it. Then, on standard error, only
   what holds: the store, if it is `~/.evid`; its size and the first words that a reader sees; the size of the
   version before, when that came and from which folder; that the file is a day older than now, by its own date
-  (read then? `--when` says so); that this is *not* the newest version, with which one is and what would make it
-  so (`--when`), or that bytes which had a newer version are the newest again, with the command that calls this
-  an old copy; already here since that day; that what came again unchanged, by its own date too, counts as
-  of then (read there now? `--when` says so: a job that looks each day has to); of a table or JSON lines, how
-  many lines were not in the version before; the same bytes lie also there; the last five other things with the
-  same `--from`, and whether their bytes differ (`ls` of a thing says it too); new place, and places that are
-  alike; every sentence in which the quoted words stand; the doubts of section 6; that nothing says where it is
-  from; that what keeps git out was gone and is back. Of an empty thing it never says that it is here already or
-  lies elsewhere too. For more than one thing: how many, how big together, how many new, how many already here,
-  how many not stored and why; and of up to twenty, size and first words of each.
+  (read then? `--when` says so); that this is *not* the newest version, with which one is and what would make
+  it so (`--when`), or that bytes which had a newer version are the newest again, with the command that calls
+  this an old copy; already here since that day; that what came again unchanged, by its own date too, counts
+  as of then (read there now? `--when` says so: a job that looks each day has to); of a table or JSON lines,
+  how many lines were not in the version before; the same bytes lie also there; the last five other things
+  with the same `--from`, and whether their bytes differ (`ls` of a thing says it too); new place, and places
+  that are alike; every sentence in which the quoted words stand; the doubts of section 6; that nothing says
+  where it is from; that what keeps git out was gone and is back. Of an empty thing it never says that it is
+  here already or lies elsewhere too. For more than one thing: how many, how big together, how many new, how
+  many already here, how many of what was meant were not stored, and why; and of up to twenty, size and first
+  words of each.
 - `--quote`: if the words are not in it, the thing is stored, the citation is printed without them, the
   nearest passage is shown, and the exit is 1. It may be given again and again.
 - `--when` takes a day, or a day and a time, with or without a zone, as it was told; or `now`, written down as
@@ -142,14 +149,14 @@ what `format.md` says already is not said again.
 - A `.~evid-...` that was cut short, handed over by its path, is moved to its name instead of copied: the only
   file that evid ever takes away, and only once its bytes lie whole under a name. That says `-CUT`, and like
   what a failed command printed it is no version and no look: nobody knows whether it is whole. While another
-  evid is at work in that store (it holds a lock on the folder `.evid`), nothing there is called cut short, and
-  nothing taken (3).
+  evid is at work in that store (it holds a lock on the folder `.evid`), nothing there is called cut short,
+  and nothing taken (3).
 - `add WHAT... --wrong "WHY"`: a citation or a name: all that came as that so far was a mistake, but not what
   came by another name that has the same file, nor a copy in another folder; a place: all that lies below it;
   the 16 digits of a line, as `ls` of the thing prints them: that line alone, also a line `wrong`, which takes
-  the mistake back. It needs the line, not the file, and takes nothing with it but `--dry-run`. The answer says
-  what changed (which version is the newest now) and ends with the command that takes it back. A WHAT of which
-  no line speaks, or a mistake noted already, is said (1).
+  the mistake back. It needs the line, not the file, and takes nothing with it but `--dry-run`. The answer
+  says what changed (which version is the newest now) and ends with the command that takes it back. A WHAT of
+  which no line speaks, or a mistake noted already, is said (1).
 
 ## 4. ls, cat, search
 - `ls`: how many places and things; then the places: things, size, last look, last new thing, how many are
@@ -161,112 +168,120 @@ what `format.md` says already is not said again.
   own date, by whom, from where, what was said of it, and what was called a mistake, by whom and why; and
   where else its bytes lie, also in the other stores that can be meant here.
 - `cat` compares the bytes with the digits first; if they differ, and no other original in the store has the
-  right ones, it gives out none (1). On standard error: when it came, from where, by whom; which version it is,
-  of how many; a later one of its name, also one that failed, is wrong or is not here; that it moved, and what
-  lies at the cited name now; the mistakes, with why; its doubts. A name that only failed commands printed has
-  no version: evid names the last of these, and gives out nothing (1). For bytes that were taken out: the day
-  and the reason of the `wrong` line (to take something out: `--wrong` first, then delete the file). `#88` gives
-  that line of the file, and says of how many; `#120-134` those lines, as for one letter in a mailbox; what else
-  stands behind a `#` is not understood (2). `--text` is what a reader sees. To a screen it writes no more than
-  1 MB and nothing that is not text, but says where the file lies, its size, and `> FILE`. A file into which all
-  of the original went, and nothing else, gets its date: stored again, it is an old copy and not a new version.
+  right ones, it gives out none (1). On standard error: when it came, from where, by whom; which version it
+  is, of how many; a later one of its name, also one that failed, is wrong or is not here; that it moved, and
+  what lies at the cited name now; the mistakes, with why; its doubts. A name that only failed commands
+  printed has no version: evid names the last of these, and gives out nothing (1). For bytes that were taken
+  out: the day and the reason of the `wrong` line (to take something out: `--wrong` first, then delete the
+  file). `#88` gives that line of the file, and says of how many; `#120-134` those lines, as for one letter in
+  a mailbox; what else stands behind a `#` is not understood (2). `--text` is what a reader sees. To a screen
+  it writes no more than 1 MB and nothing that is not text, but says where the file lies, its size, and
+  `> FILE`. A file into which all of the original went, and nothing else, gets its date: stored again, it is
+  an old copy and not a new version.
 - `search` looks at lines: a row of a table or of JSON lines, a message, a paragraph of a page. It finds those
   that have all the words, at least one of them in the line itself, the others there or in the name of the
   thing or its notes; and a thing that has them all in its name and notes alone. Words in quotes are one
-  phrase; capitals, width and accents do not matter; a word or a number does not match inside a longer one,
-  but Chinese needs no blanks. A comma parts two numbers in a table (`.csv`, if its rows agree on their commas
-  more than on `;` or tabs; not `.tsv`) and in a list of JSON, but not between quotation marks; and where the
-  digits between more than one are not grouped as those of a number are. Of several versions it takes the
-  newest, of a place that was asked the newest there, and with `--when` also the newest of those that came
-  then; `--in T-12/fee-table.html` looks into every version of that name, each with its time. For each line:
-  the citation with its `#`, the line (at most 2,000 characters round the words; what was cut is marked, and
-  `cat` of the citation gives all), when, from whom. A letter in a mailbox is a line here, and so is a row of
-  a table whose cell goes over lines: its `#` names the lines from its first to its last. Newest first, by the
-  time that the line tells, else that of the thing. Without words it lists what fits the conditions.
+  phrase, also over line ends: then the `#` names its lines from the first to the last. Capitals, width and
+  accents do not matter; a word or a number does not match inside a longer one, but Chinese needs no blanks. A
+  comma parts two numbers in a table (`.csv`, if its rows agree on their commas more than on `;` or tabs; not
+  `.tsv`) and in a list of JSON, but not between quotation marks; and where the digits between more than one
+  are not grouped as those of a number are. Of several versions it takes the newest, of a place that was asked
+  the newest there, and with `--when` also the newest of those that came then; `--in T-12/fee-table.html`
+  looks into every version of that name, each with its time. For each line: the citation with its `#`, the
+  line (at most 2,000 characters round the words; what was cut is marked, and `cat` of the citation gives
+  all), when, from whom. A letter in a mailbox is a line here, and so are an event in a calendar, one of
+  several address cards, and a row of a table whose cell goes over lines: the `#` names the lines from its
+  first to its last. Newest first, by the time that the line tells, else that of the thing. Without words it
+  lists what fits the conditions.
 - `--from` and `--when` go by the notes, and by the sender and the time that a message tells: in a mail `From`
-  and `Date`; in a JSON line `from`, `sender`, `author` or `name`, and `time`, `date`, `timestamp`, `created_at`
-  or `at`. Asked for both, the notes answer with one and the same hand-over; if that is not the last, the line
-  tells of it too. DAY alone is that day, `09:15` on a day that minute, each as it is written there: a day is
-  the same day on every computer. With a zone behind it a time is that moment everywhere.
-- Its first sentence: how many lines in how many things; of which store and place, from which day to which day;
-  the words as they were understood; how many older versions and how many mistakes were passed over; how many
-  things could not be read, and how many parts of them nobody here reads (attachments of letters, packed strings).
-  The bytes are compared on the way: a line of a file that is not what it was is not shown, and the file is named
-  as missed. With `--in` also how many outside it have the words. Then the newest 20.
-- Nothing found? It goes on by itself, one condition less each time: older versions, inside longer words, in the
-  data of a page (its scripts, the values of its tags), another time (the nearest first), another sender,
-  another place; and if all that finds nothing, some of the words (Chinese in pairs). Of each the five best are
-  shown, marked with what was loosened, and the exit stays 1. A `no` names a word of the newest thing in reach
-  that the same pass did find; if it found none, or if DAY lies after the last look into the place, or if
-  nothing ever came from WHOM, it could not look (3).
+  and `Date`; in a JSON line `from`, `sender`, `author` or `name`, and `time`, `date`, `timestamp`,
+  `created_at` or `at`. Asked for both, the notes answer with one and the same hand-over; if that is not the
+  last, the line tells of it too. DAY alone is that day, `09:15` on a day that minute, each as it is written
+  there: a day is the same day on every computer. With a zone behind it a time is that moment everywhere.
+- Its first sentence: how many lines in how many things; of which store and place, from which day to which
+  day; the words as they were understood; how many older versions and how many mistakes were passed over; how
+  many things could not be read, and how many parts of them nobody here reads (attachments of letters, packed
+  strings). The bytes are compared on the way: a line of a file that is not what it was is not shown, and the
+  file is named as missed. With `--in` also how many outside it have the words. Then the newest 20.
+- Nothing found? It goes on by itself, one condition less each time: older versions, inside longer words, in
+  the data of a page (its scripts, the values of its tags), another time (the nearest first), another sender,
+  another place; and if all that finds nothing, some of the words (Chinese in pairs). Of each the five best
+  are shown, marked with what was loosened, and the exit stays 1. A `no` names a word of the newest thing in
+  reach that the same pass did find; if it found none, or if DAY lies after the last look into the place, or
+  if nothing ever came from WHOM, it could not look (3).
 
 ## 5. check
 - **Of the store or a place** (no TEXT; with nothing in it, there is nothing to check, 3): every original is
   read again and compared, the notes of a place are compared with their twins (the next `add` writes back what
   one of them lacks). `no` is for what a line promises and is not so: damaged, lost. After a `yes` it still
-  names what is not here yet, moved, cut short (last written when, how big, and the command that stores it), not
-  named yet by an evid that is at work, somebody else's, in doubt, damaged in the notes, a line that is ahead of
-  now, or a name whose last try failed. What lies on a disk that is away is counted as not seen (3), and is
-  never lost.
+  names what is not here yet, moved, cut short (last written when, how big, and the command that stores it),
+  not named yet by an evid that is at work, somebody else's, in doubt, damaged in the notes, a line that is
+  ahead of now, or a name whose last try failed. What lies on a disk that is away is counted as not seen (3),
+  and is never lost.
 - **`--every 31d`,** always with `--in PLACE`: is it in time? `no` (1) if the last look into PLACE or below it
   is older, or if there never was one; with `1d/7d` also if nothing new came in seven days. A look is a line
   `came` that counts, at its time, but not one that tells of a failed command, or of a standard input in which
   nothing came: `job | evid add -` hears no more than that of a job that failed; something new is one with
-  digits that were not in the place before, but not if it is empty, nor what a command wrote as errors. It lists the folders below PLACE with their last look, the oldest
-  first, so that a silent one shows: one that must not be silent gets a check of its own. A name that was tried
-  since it was last got is a `no` too (what a command wrote as errors is no try of its own). The limit is asked
-  with, and stands nowhere in the store: the host's list of jobs holds it.
+  digits that were not in the place before, but not if it is empty, nor what a command wrote as errors. It
+  lists the folders below PLACE with their last look, the oldest first, so that a silent one shows: one that
+  must not be silent gets a check of its own. A name that was tried since it was last got is a `no` too (what
+  a command wrote as errors is no try of its own). The limit is asked with, and stands nowhere in the store:
+  the host's list of jobs holds it.
 - **Of texts** (files, or folders with all in them but `.git` and `.evid`; each file once, however many of the
-  paths lead to it; in UTF-8, or in UTF-16 if its first two bytes say so; what is no plain file is named as not
-  read, with what it is): a string with `.evid/` in it is taken for a citation, a line of a diff (`+.evid/…`)
-  too; so are 16 digits that stand alone, if an original here has them. One that is not whole, as with too few
-  digits, is listed apart as not checked, with its line. The first sentence names what was read and of which
-  store, and counts: files; citations; how many open; how many hold their words; how many have none; how many
-  have a doubt (called a mistake since, printed by a command that failed, gone from the newest version); and how
-  many are not whole. Then a line for each that does not hold, `FILE:LINE`, what and why. `--text` also prints
-  the text: for absent words the passage of the original that is nearest, for words that hold the whole sentence
-  and in how many places they stand. Then what is worth knowing of the others: which have no words behind them
-  (more than 20 are only counted); moved; wrong; a newer version, and whether the words, or the cited line,
-  still stand in it (if a reader sees the same in both, that is said instead); printed by a command that failed;
-  its doubts. Then the texts without a citation, by name, and how many files are no text; and the web addresses
-  in the texts that nothing stored came from, all of them: one that only begins like a stored one is another
-  page.
+  paths lead to it; in UTF-8, or in UTF-16 if its first two bytes say so; what is no plain file is named as
+  not read, with what it is): a string with `.evid/` in it is taken for a citation, a line of a diff
+  (`+.evid/…`) too; so are 16 digits that stand alone, if an original here has them. One that is not whole, as
+  with too few digits, is listed apart as not checked, with its line. The first sentence names what was read
+  and of which store, and counts: files; citations; how many open; how many hold their words; how many have
+  none; how many have a doubt (called a mistake since, printed by a command that failed, gone from the newest
+  version); and how many are not whole. Then a line for each that does not hold, `FILE:LINE`, what and why.
+  `--text` also prints the text: for absent words the passage of the original that is nearest, for words that
+  hold the whole sentence and in how many places they stand. Then what is worth knowing of the others: which
+  have no words behind them (more than 20 are only counted); moved; wrong; a newer version, and whether the
+  words, or the cited line, still stand in it (if a reader sees the same in both, that is said instead);
+  printed by a command that failed; its doubts. Then the texts without a citation, by name, and how many files
+  are no text; and the web addresses in the texts that nothing stored came from, all of them: one that only
+  begins like a stored one is another page.
 - A text, or a folder, without any citation: `could not look: nothing to check` (3). An argument that is
   itself a citation, alone or with its words, is checked as if it stood in a text; `-` is a text from standard
   input.
-- **Words** are compared in full with what a reader sees, worked out from the original there and then, not from
-  a view: a run of blanks and line ends counts as one blank, and beside a Chinese letter or mark as none (a
-  wrapped line, `第 3 条` and `第3条`); a word or a number does not match inside a longer one: `0` not in `10`,
-  `0.5`, `-0`, `0%`, `1,000`, `1’000`, `1/0`, `5–0`; `3` not in `3万`, `$5` not in `-$5`, `Mu` not in `Müller`,
-  however that is written (but Thai, Lao, Burmese and Khmer set no blanks between words). All else must be
-  equal. Of a thing without words they are `could not look`, never `absent`; so are words not found in what was
-  read by a guess, or in a letter or in JSON with a part that nothing here reads (an attached PDF, a packed
-  string that is not read; a picture is none). A
-  letter in several forms is read in each: which one a reader saw nobody knows, and one may say what the others
-  leave out. Where two parts of a page touch, such as two links, or a word and its price, nobody can tell
-  whether a reader sees a blank between them: words hold with it and without. A number and the raised one of its
-  footnote are two. Of a PDF the lines stand twice, by its columns and as they lie on the page. In words from
-  YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter; a packed string (§7) counts in full,
-  and what it holds stands behind its line. Lines of a page are read after all that
-  stands before them, which may hide them. Found only without regard to capitals, width or the form of quotation
-  marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the thing does not have is a
-  `no`. Quotation marks that never close before an empty line, or the end of the string they stand in: could not
-  look.
-- Several quotes may stand behind a citation, as `"…", "…"` or `“…”“…”` ([format.md](format.md) says how): each
-  is compared, and one that is not there is a `no`, by its words, and with how to part from them what the
-  writer says. In a list of citations the next one is no quote, also if it is only digits that are known here.
-- Words that a reader does not see, but that an HTML page has in one of its scripts or in one value of a tag, are
-  `there` with a doubt that says so: many a page has its text only there, for a script to show. One word alone
-  proves nothing in them. Behind a `#` only what a reader sees in those lines counts.
-- An original that is what `shasum -a 256` prints speaks of bytes held elsewhere: each path in it is looked at,
-  through links as by whoever made it, and said to be the same there, changed, gone (its folder is there, and it
-  is not), or could not look. In a list that came as a file, a path that begins with no `/` is looked for from
-  the folder where that file lay; if nothing is there, nobody can say whether that is the right folder (3), nor
-  if no note tells of the list. If the same list came from several folders, it speaks of each that is still
-  there, and the answer names them. Here too the digits decide and the path only leads: if an original of the
-  store has those digits and those bytes, as of a folder that was stored with the list of its hashes, they are
-  there, whatever became of the path. A check of the list says where; one of the store counts the files listed
-  by hash, and names those that are not there. A list that was called a mistake promises nothing.
+- **Words** are compared in full with what a reader sees, worked out from the original there and then, not
+  from a view: a run of blanks and line ends counts as one blank, and beside a Chinese letter or mark as none
+  (a wrapped line, `第 3 条` and `第3条`); a word or a number does not match inside a longer one: `0` not in `10`,
+  `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not in `3万`, `$5` not in `-$5`, `Mu` not in
+  `Müller`, however that is written (but Thai, Lao, Burmese and Khmer set no blanks between words). Nor do
+  they hold where a hyphen, a `_` or `'t` makes them a part of more, which a search does find: `refundable` in
+  `non-refundable`, `admin` in `not_admin`, `can` in `can't`. All else must be equal. Of a thing without words
+  they are `could not look`, never `absent`; so are words not found in what was read by a guess, or in a
+  letter or in JSON with a part that nothing here reads (an attached PDF, a packed string that is not read; a
+  picture is none). A letter in several forms is read in each: which one a reader saw nobody knows, and one
+  may say what the others leave out. Where two parts of a page touch, such as two links, or a word and its
+  price, nobody can tell whether a reader sees a blank between them: words hold with it and without. A number
+  and the raised one of its footnote are two. Of a PDF the lines stand twice, by its columns and as they lie
+  on the page. In words from YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter and `\n` a
+  line end; a packed string (§7) counts in full, and what it holds stands behind its line. Lines of a page are
+  read after all that stands before them, which may hide them. Found only without regard to capitals, width or
+  the form of quotation marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the
+  thing does not have is a `no`. Quotation marks that never close before an empty line, the end of the string
+  they stand in, or 10,000 bytes: could not look.
+- Several quotes may stand behind a citation, as `"…", "…"` or `“…”“…”` ([format.md](format.md) says how);
+  marks in them that open and close (`"the "red" lamp"`) are a part of the words, and what begins each line of
+  a quotation, a table or a comment, also of one behind code, is not. Each is compared, and one that is not
+  there is a `no`, by its words, and with how to part from them what the writer says. In a list of citations
+  the next one is no quote, also if it is only digits that are known here.
+- Words that a reader does not see, but that an HTML page has in one of its scripts or in one value of a tag,
+  are `there` with a doubt that says so: many a page has its text only there, for a script to show. One word
+  alone proves nothing in them. Behind a `#` only what a reader sees in those lines counts.
+- An original that is what `shasum -a 256` prints speaks of bytes held elsewhere: each path in it is looked
+  at, through links as by whoever made it, and said to be the same there, changed, gone (its folder is there,
+  and it is not), or could not look. In a list that came as a file, a path that begins with no `/` is looked
+  for from the folder where that file lay; if nothing is there, nobody can say whether that is the right
+  folder (3), nor if no note tells of the list. If the same list came from several folders, it speaks of each
+  that is still there, and the answer names them. Here too the digits decide and the path only leads: if an
+  original of the store has those digits and those bytes, as of a folder that was stored with the list of its
+  hashes, they are there, whatever became of the path. A check of the list says where; one of the store counts
+  the files listed by hash, and names those that are not there. A list that was called a mistake promises
+  nothing.
 
 ## 6. What is said, and never decided
 - Doubts, worked out each time: it is empty; words that it should have are absent; the words relied on stand
@@ -280,54 +295,59 @@ what `format.md` says already is not said again.
 
 ## 7. Where things lie
 - **Two computers, one synced folder:** each adds to its own notes; the name of an original follows from its
-  bytes; there is no counter, nothing that waits for another, and no file that is for good and that two of them
-  write. A notes file that the sync service doubled is read like the others, and by its four digits is still of
-  its computer. One that got lost is written anew from its twin, above the next line that is added.
+  bytes; there is no counter, nothing that waits for another, and no file that is for good and that two of
+  them write. A notes file that the sync service doubled is read like the others, and by its four digits is
+  still of its computer. One that got lost is written anew from its twin, above the next line that is added.
 - **On this computer only:** `~/.evid`. **On a big disk:** a store there, cited by its full path; or the bytes
   stay where they are, and what `shasum` prints of them is stored.
-- **A place that moves to a big disk** goes into a store there, and a link takes its place: `mv .evid/film
-  /mnt/big/.evid/`, `ln -s /mnt/big/.evid/film .evid/film`. A citation says which one it is, and where that lies
-  is a detail: all commands go on as before, and so do the old citations. While the disk is away, what lies
-  there could not be looked at (3), nor whether somebody looked in time; nothing is made in its stead, and other
-  places go on. What is not where it lay may have been moved there: nothing is `lost` until the disk is back.
-  Only a link right in the store to a place right in another is followed, as that place has its own notes; any
-  other is not evid's. git, `rg` and `find` do not follow one (`rg -L` does), so `ls` and `check` name each. A
-  clone or a second computer without that disk could not look. The lines that came through a link lack their
-  twin in the store of the disk until something is added there.
+- **A place that moves to a big disk** goes into a store there, and a link takes its place:
+  `mv .evid/film /mnt/big/.evid/`, `ln -s /mnt/big/.evid/film .evid/film`. A citation says which one it is,
+  and where that lies is a detail: all commands go on as before, and so do the old citations. While the disk
+  is away, what lies there could not be looked at (3), nor whether somebody looked in time; nothing is made in
+  its stead, and other places go on. What is not where it lay may have been moved there: nothing is `lost`
+  until the disk is back. Only a link right in the store to a place right in another is followed, as that
+  place has its own notes; any other is not evid's. git, `rg` and `find` do not follow one (`rg -L` does), so
+  `ls` and `check` name each. A clone or a second computer without that disk could not look. The lines that
+  came through a link lack their twin in the store of the disk until something is added there.
 - evid renames, moves and removes no folder and no file but its own `.~evid-...`, so what somebody puts beside
   the originals (a mark, a rule of access) stays.
 - **git:** nothing in it adds, commits or stashes what lies in a store, and `git clean -fdx` takes only
-  `.gitignore` and `.ignore` (then `git add -A` stops until the next `evid add` puts them back). What does take
-  all of it is `git clean -ffdx`, and `git worktree remove` of a work tree that has a store of its own.
+  `.gitignore` and `.ignore` (then `git add -A` stops until the next `evid add` puts them back). What does
+  take all of it is `git clean -ffdx`, and `git worktree remove` of a work tree that has a store of its own.
 - **A clone** has no store: a citation in it is answered with "could not look: no .evid above this text".
-- **A view of the words** (`.text-3`) is made by `add`, and by `search` where one is missing, for HTML, mail,
-  JSON with escapes or packed strings, UTF-16, and, through `pdftotext` or `textutil` if they are there, for
-  PDF (its rows once more at the end), RTF and Word. A few zeros in a log do no harm; where every fourth byte
-  is one, or the rest is no UTF-8, there is no text. Before each letter of a mailbox stands `[lines 120-134]`,
-  the lines of the original that it is. A view serves `rg` and `search` only. In JSON a search looks into the
-  view first, and reads the original only if the words can stand in it: that one without them was damaged,
-  `check` finds out. `check` of a store or a place works the words out once more and names a view that has
-  others, but not one that `pdftotext` or `textutil` made: their next version may read the same page in
-  another way. Views that an older evid made (`.text-2`) are read no more, and `check` names their folder.
+- **A view of the words** (`.text-3`) is made by `add`, and by any command that wants one where it is missing,
+  for HTML, mail, calendars, JSON with escapes or packed strings, what is not UTF-8 and says what it is, and,
+  through `pdftotext` or `textutil` if they are there, for PDF (its rows once more at the end), RTF and Word.
+  A few zeros in a log do no harm; where every fourth byte is one, or the rest is no UTF-8, there is no text.
+  Before each letter of a mailbox stands `[lines 120-134]`, the lines of the original that it is. A view
+  serves `rg` and `search` only. In JSON a search looks into the view first, and reads the original only if
+  the words can stand in it: that one without them was damaged, `check` finds out. `check` of a store or a
+  place works the words out once more and names a view that has others, but not one that `pdftotext` or
+  `textutil` made: their next version may read the same page in another way. Views that an older evid made
+  (`.text-2`) are read no more, and `check` names their folder.
+- **A calendar, or address cards** (what begins with `BEGIN:VCALENDAR` or `BEGIN:VCARD`): a line that was
+  folded is whole, and `\,` is `,`. Each of several events or cards stands behind `[lines 12-30]`, as a letter
+  does.
 - **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is
-  text in UTF-8 or UTF-16: a table, a page, JSON, another letter. All else is named
-  `[attached: NAME, not read]`: a PDF, a text in another encoding, one that is locked (PGP); a picture, a
-  sound or a film `no text`.
-- **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB for
-  each processor. What must be held whole (a long line, a letter, a page) waits until all processors together
-  hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a command about
-  one small thing takes 50 MB, a search 300, a check of all 700 (measured). A question that leads to more holds
-  more: `ls` of one thing out of a hundred thousand that are all from one source 190; and mistakes and lines
-  with keys of a newer evid are always held, a hundred thousand of them in 130 to 200.
+  text in UTF-8, in UTF-16 or in what it says itself: a table, a page, JSON, another letter. All else is named
+  `[attached: NAME, not read]`: a PDF, a text that is not UTF-8 and does not say so, one that is locked (PGP);
+  a picture, a sound or a film `no text`.
+- **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB
+  for each processor. What must be held whole (a long line, a letter, a page) waits until all processors
+  together hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a
+  command about one small thing takes 50 MB, a search 300, a check of all 700 (measured). A question that
+  leads to more holds more: `ls` of one thing out of a hundred thousand that are all from one source 190; and
+  mistakes and lines with keys of a newer evid are always held, a hundred thousand of them in 130 to 200.
 - **A packed string** of JSON is all base64 (with `+/` or with `-_`, perhaps behind `data:…;base64,` or broken
-  by `\n`) or all hex, whatever escapes its signs are written with, as short as it can be, and holds a text, a list of properties (`bplist00`) or
-  more than 64 bytes: shorter other bytes are a hash, a key or an id. Its line stays one line, and behind it
-  stands `[unpacked: WORDS]`: a letter, a page or JSON in it read as such, four deep; of a list its strings;
-  of other bytes their runs of text, without the bytes before them that tell their length. Where less than a
-  third is text, or it is no UTF-8, or lies deeper, it is `[packed, N bytes: RUNS, not read]`; a picture or a
-  sound adds nothing, and what has three small letters in five signs, but no text in it, is a path or a name.
-  Of a packing that was read, and of a picture, the view, a search and `cat --text` show 40 signs if it has more
-  than 64 bytes, then `[...]`: a search finds what it holds, and only `check` compares its own signs to the end.
+  by `\n`) or all hex, whatever escapes its signs are written with, as short as it can be, and holds a text, a
+  list of properties (`bplist00`) or more than 64 bytes: shorter other bytes are a hash, a key or an id. Its
+  line stays one line, and behind it stands `[unpacked: WORDS]`: a letter, a page or JSON in it read as such,
+  four deep; of a list its strings; of other bytes their runs of text, without the bytes before them that tell
+  their length. Where less than a third is text, or it is no UTF-8, or lies deeper, it is
+  `[packed, N bytes: RUNS, not read]`; a picture or a sound adds nothing, and what has three small letters in
+  five signs, but no text in it, is a path or a name. Of a packing that was read, and of a picture, the view,
+  a search and `cat --text` show 40 signs if it has more than 64 bytes, then `[...]`: a search finds what it
+  holds, and only `check` compares its own signs to the end.
 - **JSON** is what a name says that ends in `.json`, `.jsonl`, `.ndjson` or `.har`, and what begins with `{"`,
   `[{`, `["` or `[[`; else a text whose first lines are each a whole list or string, but for a `.csv`.
 
@@ -337,7 +357,8 @@ what `format.md` says already is not said again.
 - The first `look.txt` in a place counts once as something new there, because its bytes are.
 - Words behind a citation are seen in text, Markdown, comments, and strings of JSON. Behind an HTML tag
   (`</code> "..."`) they are not, and the check says "no words stand behind it".
-- What a page hides from the eye (`hidden`, `display: none`) is read like the rest: only its styles could tell.
+- What a page hides from the eye (`hidden`, `display: none`) is read like the rest: only its styles could
+  tell.
 - One comma between digits in plain text (`3,50`) makes one number of them, also in a list of two.
 - A blank between the digits of a number (`5 000`) parts them: whether a table has two numbers there or one
   nobody can tell. So `5` is found in it, and with `total 5` around the sentence shows what follows.
