@@ -315,7 +315,7 @@ fn e079_a_plain_text_search_finds_a_packed_message_at_the_number_of_its_line() {
     let cite = keep(&world, "chat", "messages.jsonl", messages.as_bytes());
     assert_eq!(search(&world, "umbrella").end, End::Exit(0));
 
-    let line = "grep -rn 'Ben will bring the umbrella' .evid/.text-3 </dev/null";
+    let line = "grep -rn 'Ben will bring the umbrella' .evid/.text-4 </dev/null";
     let plain = run(world.sh("work", line));
 
     assert_eq!(plain.end, End::Exit(0), "{plain:?}");
@@ -347,7 +347,7 @@ fn e079_names_numbers_and_paths_that_look_packed_stay_as_they_are() {
     }
     // Nothing in it is hidden, so it has no view.
     let listing = world.listing("work/.evid");
-    assert!(!listing.contains(".text-3/ids/"), "{listing}");
+    assert!(!listing.contains(".text-4/ids/"), "{listing}");
 }
 
 // all four from one worked-out text that can be thrown away and made again from the stored bytes
@@ -500,7 +500,7 @@ fn of_three_hundred_files_each_gets_its_view_in_one_search() {
 
     let said = list(&found, "say").iter().map(Value::to_string).collect::<String>();
     assert!(said.contains("300 lines in 300 things have"), "{said}");
-    let listing = world.listing("work/.evid/.text-3");
+    let listing = world.listing("work/.evid/.text-4");
     assert_eq!(listing.lines().filter(|line| line.contains(".json.txt")).count(), 295);
     assert!(!listing.contains("~evid"), "{listing}");
     let whole = evid(&world, &["check"]);

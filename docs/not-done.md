@@ -119,7 +119,7 @@ Of these a test holds what evid does, and the line here says what it does not.
 - E-100, in part: evid lists the web addresses that nothing stored came from, not the files: a path in a text may be anything. Route: store the file, and cite that.
 - E-105, in part: evid keeps no description of a place, so none can be lost. Route: a text that you write is an original of the place like any other, `evid add ABOUT.md --in PLACE`.
 - E-109, in part: evid names the place in each path, and gives no second verdict for the place where one stands. Route: `evid check --in PLACE`.
-- E-112, in part: evid does not look into the folders of its own work, `.text-3/` and `.git/`. Route: `find .evid/.text-3 .evid/*/.git -type f`.
+- E-112, in part: evid does not look into the folders of its own work, `.text-4/` and `.git/`. Route: `find .evid/.text-4 .evid/*/.git -type f`.
 - E-125, in part: evid does not know when a first look is due. Route: the place goes on the host's list of daily checks on that day.
 - E-126, in part: a look into one part of a place makes the place look watched. Route: one `evid check --in PLACE/PART --every 31d` for each part that must not be silent.
 - E-161, in part: no test can make a real placeholder of a sync service; the tests simulate one. Route: `evid check` on the computer with the service, after a folder was made online-only.
