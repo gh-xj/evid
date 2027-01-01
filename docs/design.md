@@ -325,7 +325,7 @@ what `format.md` says already is not said again.
   place works the words out once more and names a view that has others, but not one that `pdftotext` or
   `textutil` made: their next version may read the same page in another way. Views that an older evid made
   (`.text-2`) are read no more, and `check` names their folder.
-- **A calendar, or address cards** (what begins with `BEGIN:VCALENDAR` or `BEGIN:VCARD`): a line that was
+- **A calendar, or address cards** (the first line is `BEGIN:VCALENDAR` or `BEGIN:VCARD`): a line that was
   folded is whole, and `\,` is `,`. Each of several events or cards stands behind `[lines 12-30]`, as a letter
   does.
 - **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is

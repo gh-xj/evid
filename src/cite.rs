@@ -79,7 +79,7 @@ const BETWEEN: &str = "`)]*_>）】》\u{200b}\u{200e}\u{200f}\u{2060}\u{feff}";
 const RANGE: &str = ".,;:/-–—~、～〜－\u{2010}\u{2011}\u{2012}\u{2015}−";
 /// So far are marks looked for from the beginning of a line, and back from a citation in it; and so
 /// long is what names no line.
-const NEAR: usize = 80;
+const NEAR: usize = 200;
 /// What goes on for longer was never closed. To look for its end to the end of a text takes too
 /// long where many citations have one behind them.
 const LONG: usize = 10_000;
@@ -340,12 +340,11 @@ fn marks(head: &str) -> Vec<&str> {
     }
     // A comment that begins behind code goes on below it with the same marks.
     let rest = head.get(begin.len() - rest.len()..).unwrap_or_default();
-    let bare = rest.trim_end_matches(BLANKS);
-    let last = tail(bare).rsplit_once(BLANKS).map_or("", |(_, last)| last);
-    let is_comment = COMMENT.iter().any(|mark| last.starts_with(mark));
-    if is_comment && !last.contains(char::is_alphanumeric) {
-        let own = rest.get(bare.len() - last.len()..).unwrap_or_default();
-        marks.extend(if last.starts_with("/*") { vec!["*"] } else { self::marks(own) });
+    for word in tail(rest).split_inclusive(BLANKS) {
+        let is_comment = COMMENT.iter().any(|mark| word.starts_with(mark));
+        if is_comment && !word.contains(char::is_alphanumeric) {
+            marks.extend(if word.starts_with("/*") { vec!["*"] } else { self::marks(word) });
+        }
     }
     marks
 }

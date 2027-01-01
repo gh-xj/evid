@@ -755,6 +755,10 @@ fn the_marks_of_a_comment_behind_code_and_of_a_manual_are_no_words() {
         "select 1 -- C \"one two\n         -- three\"",
         "mov a, b ; C\n         ; \"one two\n         ; three\"",
         "x = 1; /* C \"one two\n        * three\" */",
+        "x = 1  # see C \"one two\n       # three\"",
+        "x = 1  # the sum, as of C\n       # \"one two\n       # three\"",
+        "select 1 -- from C \"one two\n         -- three\"",
+        "x = 1; /* see C \"one two\n        * three\" */",
         "+x := 1 // C \"one two\n+       // three\"",
         "//! C \"one two\n//! three\"",
         "///< C \"one two\n///< three\"",
@@ -767,6 +771,20 @@ fn the_marks_of_a_comment_behind_code_and_of_a_manual_are_no_words() {
         assert_eq!(judged(&world, &text.replace('C', &cite)), ["there"], "{text}");
         let wrong = text.replace("three", "five").replace('C', &cite);
         assert_eq!(judged(&world, &wrong), ["absent"], "{text}");
+    }
+}
+
+/// A log that is cut off within the code of a colour, or of a title, goes on with other words.
+#[test]
+fn a_code_that_colours_a_log_and_is_cut_off_hides_none_of_its_words() {
+    let world = world();
+    let log =
+        "one \x1b[31\ntwo \x1b]0;three\nfour \x1b[\u{4e94} six \x1b]8;;seven\x1b[1m eight\x1b";
+    let cite = stored(&world, "run.log", log);
+    for words in ["one two", "three four", "four \u{4e94} six", "seven eight"] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), ["there"], "{words}");
+        let found = evid(&world, &format!("search '\"{words}\"'"));
+        assert!(found.out().starts_with("yes"), "{words}: {found:?}");
     }
 }
 

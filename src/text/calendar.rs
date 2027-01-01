@@ -1,9 +1,10 @@
 //! Calendars and address cards. Their long lines are folded, be it within a word, or within a letter
 //! that takes several bytes; and a backslash stands before a comma that is meant as one.
 
-/// Whether a text is one, by its beginning in small letters.
+/// Whether a text is one, by its beginning in small letters: nothing else stands in its first line.
 pub(super) fn is_one(beginning: &str) -> bool {
-    ["begin:vcalendar", "begin:vcard"].iter().any(|begin| beginning.starts_with(begin))
+    let first = beginning.lines().next().unwrap_or_default();
+    ["begin:vcalendar", "begin:vcard"].contains(&first.trim_end())
 }
 
 /// The bytes of one with each line whole. None, if they are something else.

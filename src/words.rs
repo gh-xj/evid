@@ -192,16 +192,23 @@ fn as_text(bytes: &[u8]) -> Cow<'_, str> {
     str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Cow::Borrowed)
 }
 
-/// Passes over a code by which a program colours what it prints, from behind its `ESC`: `[`,
-/// some signs and a letter; `]` up to its end; or a mark and one sign, as in `(B`.
+/// Passes over a code by which a program colours what it prints, from behind its `ESC`: `[`, some
+/// signs and a letter; `]` up to its end; or a mark and one sign, as in `(B`. Many a log is cut off
+/// within one: what stands behind that is there to be read.
 fn pass_colour(signs: &mut CharIndices) {
-    let is_mark = |(_, sign): &(usize, char)| ('!'..='/').contains(sign);
-    match signs.next() {
-        Some((_, '[')) => signs.find(|(_, sign)| ('@'..='~').contains(sign)),
-        Some((_, ']')) => signs.find(|(_, sign)| matches!(sign, '\u{7}' | '\\')),
-        Some(mark) if is_mark(&mark) => signs.find(|sign| !is_mark(sign)),
-        _ => None,
+    let code = signs.as_str();
+    let rest = if let Some(title) = code.strip_prefix(']') {
+        let end = title.find(['\u{7}', ESC, '\n']).unwrap_or(title.len());
+        let rest = title.get(end..).unwrap_or_default();
+        rest.strip_prefix('\u{7}').or(rest.strip_prefix("\u{1b}\\")).unwrap_or(title)
+    } else {
+        let (code, inner) = code.strip_prefix('[').map_or((code, '/'), |code| (code, '?'));
+        let rest = code.trim_start_matches(|sign| (' '..=inner).contains(&sign));
+        rest.strip_prefix(|sign| ('0'..='~').contains(&sign)).unwrap_or(rest)
     };
+    while signs.as_str().len() > rest.len() {
+        signs.next();
+    }
 }
 
 /// The letters of a text, without the codes that colour it.

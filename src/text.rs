@@ -219,7 +219,7 @@ fn attached(ext: &str, bytes: &[u8], deep: usize) -> Option<String> {
 /// Whether messages can be read as they stand, line by line, as far as their beginning tells: no
 /// mark says that two bytes are one letter in them, nor is there one to be left out.
 pub fn is_by_lines(units: Units, head: &[u8]) -> bool {
-    units == Units::Messages && encoding_rs::Encoding::for_bom(head).is_none()
+    units == Units::Messages && by_mark(head).is_none()
 }
 
 /// Whether another program reads the words of this.
@@ -467,9 +467,16 @@ fn is_mute(bytes: &[u8]) -> bool {
     zeros > 0 && (zeros * 4 >= bytes.len() || !is_utf8(bytes))
 }
 
+/// The encoding of which a mark at the beginning tells. With four bytes for a letter it begins as
+/// with two; nothing here reads that.
+fn by_mark(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let told = encoding_rs::Encoding::for_bom(bytes).map(|(encoding, _)| encoding);
+    told.filter(|_| !bytes.starts_with(b"\xff\xfe\0\0"))
+}
+
 /// Whether two bytes are one letter in it.
 fn is_wide(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")
+    by_mark(bytes).is_some_and(|told| told != encoding_rs::UTF_8)
 }
 
 /// The beginning of a text in small letters, by the mark of its encoding if it has one.
@@ -527,7 +534,7 @@ fn has_values(head: &str) -> bool {
 /// Turns bytes into text: by their mark at the beginning, as UTF-8, or by the name of their
 /// encoding, which a page or a letter tells. `None`: no text.
 fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
-    if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(bytes) {
+    if let Some(encoding) = by_mark(bytes) {
         return Some(encoding.decode(bytes).0);
     }
     if is_mute(bytes) {
@@ -547,8 +554,8 @@ fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
 /// `\u5e74` as the letter that it stands for, as many a program writes it. `None`: with a zero
 /// in it, it is no text.
 pub fn written(bytes: &[u8]) -> Option<String> {
-    let text = match encoding_rs::Encoding::for_bom(bytes) {
-        Some((encoding, _)) => encoding.decode(bytes).0.into_owned(),
+    let text = match by_mark(bytes) {
+        Some(encoding) => encoding.decode(bytes).0.into_owned(),
         None if bytes.contains(&0) => return None,
         None => String::from_utf8_lossy(bytes).into_owned(),
     };

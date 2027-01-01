@@ -286,6 +286,9 @@ fn a_calendar_and_a_card_are_read_without_their_folds() {
     }
     let card = b"BEGIN:VCARD\nVERSION:3.0\nORG:The Pelican Comp\n any\\; Fees\nEND:VCARD\n";
     found(&world, &stored(&world, "ann.vcf", card), "The Pelican Company; Fees");
+    // What only tells of them is read as it stands.
+    let text = b"BEGIN:VCALENDAR is how one begins.\nAs in C:\\notes\\new there.\n";
+    found(&world, &stored(&world, "about.txt", text), "As in C:\\notes\\new there.");
 }
 
 /// An event among others, a card among others and a letter in a mailbox are found by words out of
@@ -364,4 +367,14 @@ fn a_file_is_read_by_the_encoding_that_its_beginning_tells() {
     let file = [b"\n".as_slice(), head, fee, b" 7</a>"].concat();
     let cite = stored(&world, "letter.eml", &letter("application/octet-stream", "f.xml", &file));
     found(&world, &cite, "комиссия 7");
+    // With four bytes for a letter its mark begins as with two. It is not read, and that is said.
+    let signs = "the heron".chars().flat_map(|sign| u32::from(sign).to_le_bytes());
+    let file: Vec<u8> = [0xff, 0xfe, 0, 0].into_iter().chain(signs).collect();
+    for name in ["four.txt", "four.json", "four.html"] {
+        let cite = stored(&world, name, &file);
+        let said = evid(&world, &["search", "heron", "--in", &cite]);
+        assert_eq!(said.end, End::Exit(3), "{name}: {said:?}");
+        let said = evid(&world, &["check", &format!("{cite} \"the heron\"")]);
+        assert_eq!(said.end, End::Exit(3), "{name}: {said:?}");
+    }
 }
