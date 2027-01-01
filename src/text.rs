@@ -1,6 +1,7 @@
 //! What a reader sees of an original: the words of a page, a letter, a table, without what
 //! only a machine reads. One way for all who ask: search, check, cat and the doubts.
 
+mod calendar;
 mod html;
 pub mod json;
 mod mail;
@@ -44,7 +45,7 @@ pub enum Units {
     /// The same, but each is JSON, and may hide its words behind escapes, or packed in a string:
     /// what that holds stands behind its line.
     Messages,
-    /// Letters. Where there are several, `LETTER` stands before each.
+    /// Letters, or the entries of a calendar. Where there are several, `LETTER` stands before each.
     Letters,
     /// Lines that the original does not have.
     Paragraphs,
@@ -105,6 +106,7 @@ enum Hides {
     Html,
     Mail,
     Json,
+    Calendar,
     /// Another program knows how to read it.
     For(&'static str, &'static [&'static str]),
 }
@@ -138,6 +140,7 @@ pub fn of(
         Some(_) if hides == Some(Hides::Html) => bytes,
         Some(lines) => some_lines(bytes, lines).0,
     };
+    let first = lines.map_or(1, |(first, _)| first);
     // Lines out of the middle of a letter have no head that could be read.
     hides = hides.filter(|hides| *hides != Hides::Mail || lines.is_none() || is_letter(some));
     match hides {
@@ -148,9 +151,11 @@ pub fn of(
             }
             return Ok(made(words, Units::Paragraphs));
         }
-        Some(Hides::Mail) => return Ok(made(mail::text(some, 0), Units::Letters)),
-        Some(Hides::Html | Hides::Json) | None => {}
+        Some(Hides::Mail) => return Ok(made(mail::text(some, first, 0), Units::Letters)),
+        Some(Hides::Html | Hides::Json | Hides::Calendar) | None => {}
     }
+    let whole = (hides == Some(Hides::Calendar)).then(|| calendar::entries(some, first));
+    let some = whole.as_deref().unwrap_or(some);
     let (text, doubt) = match decode(some, "") {
         Some(text) => (text, ""),
         None if is_mute(some) => return Err(NoWords::Mute),
@@ -158,24 +163,53 @@ pub fn of(
     };
     let text = match hides {
         Some(Hides::Html) => made(page(&text, lines), Units::Paragraphs),
+        Some(Hides::Calendar) => made(calendar::text(&text), Units::Letters),
         Some(Hides::Json) if is_wide(bytes) => made(json::text(&text), Units::Paragraphs),
         Some(Hides::Json) => {
             let (words, is_unpacked) = json::unpacked(&text, rest);
             Text { is_made: is_unpacked || text.contains('\\'), ..made(words, Units::Messages) }
         }
         _ if is_wide(bytes) => made(text.into_owned(), Units::Paragraphs),
-        _ => Text { is_made: false, ..made(text.into_owned(), plain(ext, bytes)) },
+        // In another encoding the words are others than the bytes: `rg` needs them in this one.
+        _ => Text {
+            is_made: matches!(text, Cow::Owned(_)),
+            ..made(text.into_owned(), plain(ext, bytes))
+        },
     };
     Ok(Text { is_made: text.is_made && doubt.is_empty(), doubt, ..text })
+}
+
+/// The parts of a file, or of some lines of it from this one on, that end at these places and at its
+/// end. Before each of several stands which lines of the file it is.
+fn numbered(
+    some: &[u8],
+    ends: impl Iterator<Item = usize>,
+    mut line: usize,
+) -> Vec<(String, &[u8])> {
+    let (mut all, mut start) = (Vec::new(), 0);
+    for end in ends.chain([some.len()]) {
+        let part = some.get(start..end).unwrap_or_default();
+        let next = line + memchr::memchr_iter(b'\n', part).count();
+        let last = if part.ends_with(b"\n") { next - 1 } else { next };
+        all.push((format!("{LETTER}{line}-{last}]\n"), part));
+        (start, line) = (end, next);
+    }
+    if let [(lines, _)] = all.as_mut_slice() {
+        lines.clear();
+    }
+    all
 }
 
 /// The words of a file that hangs on a letter `deep` within others, as they are when it lies by
 /// itself. None, if it is no text, or one that another program has to read, or that is locked.
 fn attached(ext: &str, bytes: &[u8], deep: usize) -> Option<String> {
-    let text = packed::text(bytes).filter(|text| !text.contains(LOCKED))?;
+    let whole = calendar::whole(bytes);
+    let text = decode(whole.as_deref().unwrap_or(bytes), "")?;
     match hides(ext, text.as_bytes()) {
+        _ if text.contains(LOCKED) => None,
         Some(Hides::For(..)) => None,
-        Some(Hides::Mail) => Some(mail::text(text.as_bytes(), deep)),
+        Some(Hides::Calendar) => Some(calendar::text(&text)),
+        Some(Hides::Mail) => Some(mail::text(text.as_bytes(), 1, deep)),
         Some(Hides::Html) => Some(html::text(&text)),
         Some(Hides::Json) => Some(json::read(&text, deep.min(packed::DEEP)).0),
         None => Some(text.replace("\r\n", "\n")),
@@ -406,13 +440,19 @@ fn is_letter(bytes: &[u8]) -> bool {
 /// whether they stand in its bytes as they are.
 pub fn units(ext: &str, head: &[u8]) -> Result<(Units, bool), NoWords> {
     match hides(ext, head) {
-        Some(Hides::Mail) => Ok((Units::Letters, false)),
+        Some(Hides::Mail | Hides::Calendar) => Ok((Units::Letters, false)),
         Some(Hides::Json) if !is_wide(head) => Ok((Units::Messages, false)),
         Some(Hides::Json | Hides::Html | Hides::For(..)) => Ok((Units::Paragraphs, false)),
         None if is_wide(head) => Ok((Units::Paragraphs, false)),
         None if is_mute(head) => Err(NoWords::Mute),
-        None => Ok((plain(ext, head), is_utf8(head))),
+        None => Ok((plain(ext, head), is_utf8(head) && !is_told_another(head))),
     }
+}
+
+/// Whether XML tells of another encoding than UTF-8, of which its beginning may show nothing yet.
+fn is_told_another(head: &[u8]) -> bool {
+    let told = encoding_rs::Encoding::for_label(html::charset(head).as_bytes());
+    head.starts_with(b"<?xml") && told.is_some_and(|told| told != encoding_rs::UTF_8)
 }
 
 /// Whether bytes are UTF-8. The last letter may be cut.
@@ -432,14 +472,20 @@ fn is_wide(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")
 }
 
+/// The beginning of a text in small letters, by the mark of its encoding if it has one.
+fn beginning(bytes: &[u8]) -> String {
+    let head = encoding_rs::UTF_8.decode(bytes.get(..1024).unwrap_or(bytes)).0;
+    head.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']).to_ascii_lowercase()
+}
+
 fn hides(ext: &str, bytes: &[u8]) -> Option<Hides> {
-    let head = bytes.get(..bytes.len().min(1024)).unwrap_or_default();
-    let head = String::from_utf8_lossy(head).to_ascii_lowercase();
-    let head = head.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    let head = beginning(bytes);
+    let head = head.as_str();
     match ext.to_ascii_lowercase().as_str() {
         _ if head.starts_with("%pdf-") => Some(PDF),
         _ if head.starts_with("{\\rtf") => Some(OFFICE),
         _ if is_letter(bytes) && mail::begins(bytes) => Some(Hides::Mail),
+        _ if calendar::is_one(head) && !is_wide(bytes) => Some(Hides::Calendar),
         "doc" | "docx" | "odt" => Some(OFFICE),
         "eml" | "mbox" => Some(Hides::Mail),
         "html" | "htm" | "xhtml" => Some(Hides::Html),

@@ -133,6 +133,19 @@ fn a_text_that_hangs_on_a_letter_is_read_whatever_its_kind_is_called() {
         ("application/octet-stream", "o.eml", "\nSubject: the badger fee\n\nx", "the badger fee"),
         ("application/xml", "a.xml", "\n<fee>of the heron</fee>", "of the heron"),
         ("application/x-log", "log", "\n首年年费减免", "首年年费减免"),
+        // Between two pages of a printed text, and what colours the log of a build.
+        (
+            "application/octet-stream",
+            "pages.txt",
+            "\none\n\x0c\ntwo of the newt",
+            "two of the newt",
+        ),
+        (
+            "application/x-log",
+            "ci.log",
+            "\n\x1b[32mok\x1b(B\x1b[m of the stoat\x07",
+            "of the stoat",
+        ),
         ("message/delivery-status", "", "\nStatus: 5.1.1\nAction: failed", "Action: failed"),
         (
             "application/octet-stream",
@@ -241,4 +254,114 @@ fn a_row_of_any_table_may_go_over_lines() {
         let said = evid(&world, &["search", words[0], words[1], "--in", &cite]);
         assert_ne!(said.end, End::Exit(0), "{said:?}");
     }
+}
+
+/// Calendars and address cards fold their lines, also within a word and within a letter, and write
+/// some signs behind a backslash. A reader sees neither.
+#[test]
+fn a_calendar_and_a_card_are_read_without_their_folds() {
+    let world = world();
+    let calendar = |word: &str| {
+        let word = word.as_bytes();
+        let (head, tail) = word.split_at(word.len() - 2);
+        let parts: [&[u8]; 5] = [
+            b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDESCRIPTION:Join us in the ",
+            head,
+            b"\r\n ",
+            tail,
+            b" room\\, fourth floor.\\nBring a b\r\n\tadge.\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        ];
+        parts.concat()
+    };
+    for (name, word) in [("a.ics", "walrus"), ("b.txt", "海象"), ("c", "otter")] {
+        let cite = stored(&world, name, &calendar(word));
+        found(&world, &cite, &format!("the {word} room, fourth floor."));
+        assert_eq!(checked(&world, &cite, "Bring a badge."), "there", "{name}");
+        assert_eq!(checked(&world, &cite, "fourth floor.nBring"), "absent", "{name}");
+    }
+    for (kind, word) in [("text/calendar; charset=utf-8", "heron"), ("application/ics", "海牛")] {
+        let file = [b"\n".as_slice(), &calendar(word)].concat();
+        let cite = stored(&world, "letter.eml", &letter(kind, "invite.ics", &file));
+        found(&world, &cite, &format!("the {word} room, fourth floor."));
+    }
+    let card = b"BEGIN:VCARD\nVERSION:3.0\nORG:The Pelican Comp\n any\\; Fees\nEND:VCARD\n";
+    found(&world, &stored(&world, "ann.vcf", card), "The Pelican Company; Fees");
+}
+
+/// An event among others, a card among others and a letter in a mailbox are found by words out of
+/// several of their lines, and named by the lines that they are. So they are when somebody asks for
+/// some of them.
+#[test]
+fn one_of_several_events_cards_or_letters_is_named_by_its_lines() {
+    let world = world();
+    let event = |word: &str| {
+        let alarm = "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n";
+        format!(
+            "BEGIN:VEVENT\r\nSUMMARY:The {word} me\r\n eting\r\n{alarm}LOCATION:Room {word}7\r\nEND:VEVENT\r\n"
+        )
+    };
+    let events = ["walrus", "otter", "heron"].map(event).concat();
+    let calendar = format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{events}END:VCALENDAR\r\n");
+    let card = |word: &str| format!("BEGIN:VCARD\nFN:Ann {word}\nTEL:{word}7\nEND:VCARD\n");
+    let letter = |word: &str| {
+        let head = "From ann@example.org Mon Jan  6 09:15:00 2031\nFrom: ann@example.org\n";
+        format!("{head}Subject: The {word} meeting\n\nIn room {word}7.\n\n")
+    };
+    let of = |one: &dyn Fn(&str) -> String| ["walrus", "otter", "heron"].map(one).concat();
+    for (name, text, lines) in [
+        ("all.ics", calendar, (11, 18)),
+        ("all.vcf", of(&card), (5, 8)),
+        ("all.mbox", of(&letter), (7, 12)),
+    ] {
+        let cite = stored(&world, name, text.as_bytes());
+        let one = format!("{cite}#{}-{}", lines.0, lines.1);
+        let answer = evid(&world, &["search", "otter", "otter7", "--json"]).json();
+        let cites: Vec<&str> = answer["things"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|thing| thing["cite"].as_str().unwrap())
+            .collect();
+        assert!(cites.contains(&one.as_str()), "{one}: {cites:?}");
+        assert_eq!(checked(&world, &one, "otter7"), "there", "{one}");
+        assert_eq!(checked(&world, &one, "heron7"), "absent", "{one}");
+        // Seen as text, each part says which lines of the whole file it is.
+        let part = format!("{cite}#{}-{}", lines.0, text.lines().count());
+        for (asked, count) in [(&cite, 3), (&part, 2)] {
+            let said = evid(&world, &["cat", "--text", asked]);
+            let named = format!("[lines {}-{}]", lines.0, lines.1);
+            assert!(said.out().contains(&named), "{asked}: {said:?}");
+            assert!(said.out().matches("[lines ").count() >= count, "{asked}: {said:?}");
+        }
+        assert_eq!(evid(&world, &["check", "--in", "T-1"]).end, End::Exit(0), "{name}");
+    }
+}
+
+/// A file says at its beginning how its letters are written: by a mark, or as XML does.
+#[test]
+fn a_file_is_read_by_the_encoding_that_its_beginning_tells() {
+    let world = world();
+    let wide = |text: &str| -> Vec<u8> {
+        let signs = text.encode_utf16().flat_map(u16::to_le_bytes);
+        [0xff, 0xfe].into_iter().chain(signs).collect()
+    };
+    let data = wide("{\"note\": \"the walrus caf\\u00e9 fee\"}\n");
+    found(&world, &stored(&world, "out.txt", &data), "the walrus café fee");
+    let page = wide("<!DOCTYPE html><p>the <b>otter</b> caf&eacute; fee");
+    found(&world, &stored(&world, "page.txt", &page), "the otter café fee");
+    // "остаток" and "комиссия", as Windows writes them in Russia.
+    let (rest, fee) = (b"\xee\xf1\xf2\xe0\xf2\xee\xea", b"\xea\xee\xec\xe8\xf1\xf1\xe8\xff");
+    let head = b"<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n<a>".as_slice();
+    found(&world, &stored(&world, "bank.xml", &[head, rest, b"</a>\n"].concat()), "остаток");
+    // Without evid too: the view has the words as all else here is written.
+    let views = world.listing("work/.evid");
+    assert!(views.contains("bank"), "{views}");
+    let found_by_grep = run(world.sh("work", "grep -rl 'остаток' .evid"));
+    assert!(found_by_grep.out().contains("bank"), "{found_by_grep:?}");
+    let long = b"<b>filler</b>\n".repeat(2000);
+    let long = [head, &long, b"<c>", fee, b"</c></a>\n"].concat();
+    found(&world, &stored(&world, "feed.xml", &long), "комиссия");
+    let file = [b"\n".as_slice(), head, fee, b" 7</a>"].concat();
+    let cite = stored(&world, "letter.eml", &letter("application/octet-stream", "f.xml", &file));
+    found(&world, &cite, "комиссия 7");
 }

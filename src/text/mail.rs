@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use super::{HEAD, LETTER, UNREAD, attached, decode, guess, html, is_letter, is_utf8, is_wide};
+use super::{
+    HEAD, UNREAD, attached, calendar, decode, guess, html, is_letter, is_mute, is_utf8, is_wide,
+    numbered,
+};
 
 /// The lines at the head of a letter that somebody may look for.
 const SHOWN: [&str; 9] =
@@ -11,26 +14,19 @@ const SHOWN: [&str; 9] =
 const DEEP: usize = 12;
 
 /// The text of a letter; or of a mailbox with several, each behind a line that says which
-/// lines of the mailbox it is. `deep` is how deep it lies within others.
-pub(super) fn text(raw: &[u8], deep: usize) -> String {
+/// lines of the mailbox it is: `line` is the number of the first here. `deep` is how deep it lies
+/// within others.
+pub(super) fn text(raw: &[u8], line: usize, deep: usize) -> String {
     let mut out = String::new();
     let ends = memchr::memmem::find_iter(raw, b"\nFrom ").map(|at| at + 1);
     let ends = ends.filter(|at| is_letter(raw) && raw.get(*at..).is_some_and(begins));
-    let ends: Vec<usize> = ends.chain([raw.len()]).collect();
-    let (mut start, mut line) = (0, 1);
-    for end in &ends {
-        let mut one = raw.get(start..*end).unwrap_or_default();
-        let next = line + memchr::memchr_iter(b'\n', one).count();
-        if ends.len() > 1 {
-            let last = if one.ends_with(b"\n") { next - 1 } else { next };
-            out.push_str(&format!("{LETTER}{line}-{last}]\n"));
-        }
+    for (lines, mut one) in numbered(raw, ends, line) {
+        out.push_str(&lines);
         if is_letter(one) {
             let head = memchr::memchr(b'\n', one).map_or(one.len(), |at| at + 1);
             one = one.get(head..).unwrap_or_default();
         }
         letter(one, deep, &mut out);
-        (start, line) = (*end, next);
     }
     out
 }
@@ -96,13 +92,20 @@ fn part(raw: &[u8], deep: usize, out: &mut String) {
 /// The words of a part that is called a text.
 fn written(kind: &str, body: &[u8]) -> String {
     let charset = parameter(kind, "charset").unwrap_or_default().to_ascii_lowercase();
+    let calendar = calendar::whole(body);
+    let body = calendar.as_deref().unwrap_or(body);
     let text = decode(body, &charset);
     let guessed =
         if text.is_none() { format!("[a part, read by a guess{UNREAD}\n") } else { String::new() };
     let text = text.unwrap_or_else(|| guess(body).decode(body).0);
     // `text/html`, and its kin for a phone and a watch.
     let is_page = kind.split(';').next().unwrap_or_default().to_ascii_lowercase().contains("html");
-    guessed + &if is_page { html::text(&text) } else { text.replace("\r\n", "\n") }
+    guessed
+        + &match calendar {
+            Some(_) => calendar::text(&text),
+            None if is_page => html::text(&text),
+            None => text.replace("\r\n", "\n"),
+        }
 }
 
 /// The words of any other file that hangs on a letter, if it is a text: its beginning says so, and
@@ -111,7 +114,9 @@ fn file(name: &str, way: &str, body: &[u8], deep: usize) -> Option<String> {
     let head = body.get(..HEAD).unwrap_or(body);
     let end = memchr::memrchr(b'\n', head).map_or(head.len(), |at| at + 1);
     let head = undone(way, head.get(..end)?);
-    let is_text = is_wide(&head) || !head.contains(&0) && is_utf8(&head);
+    let head = calendar::whole(&head).unwrap_or(head);
+    let is_known = is_utf8(&head) || !html::charset(&head).is_empty();
+    let is_text = is_wide(&head) || is_known && !is_mute(&head);
     let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
     is_text.then(|| attached(ext, &undone(way, body), deep + 1)).flatten()
 }

@@ -486,7 +486,7 @@ fn is_control(sign: char) -> bool {
 fn read(text: &str, deep: usize) -> String {
     let head = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
     if is_mail(text) {
-        mail::text(text.as_bytes(), deep)
+        mail::text(text.as_bytes(), 1, deep)
     } else if is_page(head) {
         html::text(text)
     } else if is_json(head) {

@@ -376,10 +376,13 @@ fn entity(text: &str) -> Option<(char, usize)> {
     None
 }
 
-/// The encoding that a page names at its head: `<meta charset="gbk">` and its kin.
+/// The encoding that a page names at its head: `<meta charset="gbk">` and its kin; or XML, in
+/// `<?xml encoding="gbk"?>`.
 pub(super) fn charset(page: &[u8]) -> String {
     let head = String::from_utf8_lossy(page.get(..page.len().min(2048)).unwrap_or_default());
-    let behind = head.split_once("charset=").map_or("", |(_, behind)| behind);
-    let behind = behind.trim_start_matches(['"', '\'']);
+    let xml = head.strip_prefix("<?xml").and_then(|xml| xml.split_once("?>"));
+    let xml = xml.and_then(|(xml, _)| xml.split_once("encoding"));
+    let told = xml.or(head.split_once("charset=")).map_or("", |(_, behind)| behind);
+    let behind = told.trim_start_matches(['"', '\'', '=', ' ']);
     behind.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').take(1).collect()
 }
