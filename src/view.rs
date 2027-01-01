@@ -11,7 +11,7 @@ use crate::bytes::{self, NotRead, Placed, Staged, open_plain, open_proving};
 use crate::name::Original;
 use crate::room::{self, Room};
 use crate::store::{Store, TEXT};
-use crate::text::{self, HEAD, NoWords, Rest, Scan, Text, UNREAD, Units};
+use crate::text::{self, HEAD, NoWords, Rest, Scan, Signs, Text, UNREAD, Units};
 use crate::words::{Parts, Quote, has_several, quote};
 
 /// The words of an original, to be read from the beginning. Those of messages may still have
@@ -45,11 +45,20 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     let view = store.root.join(name(at));
     let mut kept = open_plain(&view).ok();
     let is_message = units == Units::Messages;
-    // Its beginning may be UTF-8, and a later line not.
-    let is_plain = is_plain && is_all(path, &mut |_| true);
-    let is_ready = is_plain || kept.is_some() || is_message && !hides(path);
+    let is_utf8 = || is_all(path, &mut |_| true);
+    let is_ready = if is_plain { is_utf8() } else { kept.is_some() || is_message && !hides(path) };
+    // The beginning may be UTF-8, and a later line not.
+    if !is_ready && text::is_to_guess(units, &head) && !is_utf8() {
+        let (mut parts, mut signs) = (Parts::new(plain()?), Signs::default());
+        while let Some(part) = parts.next_part().map_err(unread)? {
+            signs.take(part.own);
+        }
+        let guessed = Made::new(plain()?, move |part| Ok(signs.read(part)));
+        let text = Box::new(guessed);
+        return Ok(Words { text, units, is_page, copy: None, doubt: text::GUESSED });
+    }
     if !is_ready && text::is_by_lines(units, &head) {
-        kept = keep(&store.root, &view, &mut Unpacked::new(plain()?));
+        kept = keep(&store.root, &view, &mut Made::new(plain()?, unpacked));
     }
     let (mut words, mut doubt) = (None, "");
     if !is_ready && kept.is_none() {
@@ -60,12 +69,7 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
         if is_made {
             kept = keep(&store.root, &view, &mut plain.as_bytes());
         }
-        // Messages tell in their own lines who wrote them, and when.
-        words = match doubt {
-            "" => (!is_message).then_some(plain),
-            _ if is_message => Some(text::guessed(&proven(path, at)?)),
-            _ => Some(plain),
-        };
+        words = (!is_message || !doubt.is_empty()).then_some(plain);
     }
     let (text, copy): (Box<dyn Read>, _) = match (words, kept) {
         (Some(words), _) => (Box::new(Cursor::new(words)), None),
@@ -75,20 +79,28 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     Ok(Words { text, units, is_page, copy, doubt })
 }
 
-/// The words of messages as a view has them, made of them while they are read. If they are no
-/// UTF-8, or have a zero in them, the read fails: then all of them say together what they are.
-struct Unpacked<R> {
+/// A text that is made of the lines of another while these are read.
+struct Made<R, F> {
     parts: Parts<R>,
+    make: F,
     made: Cursor<Vec<u8>>,
 }
 
-impl<R: Read> Unpacked<R> {
-    fn new(source: R) -> Unpacked<R> {
-        Unpacked { parts: Parts::new(source), made: Cursor::default() }
+impl<R: Read, F: FnMut(&[u8]) -> io::Result<String>> Made<R, F> {
+    fn new(source: R, make: F) -> Made<R, F> {
+        Made { parts: Parts::new(source), make, made: Cursor::default() }
     }
 }
 
-impl<R: Read> Read for Unpacked<R> {
+/// The words of messages as a view has them. If these are no UTF-8, or have a zero in them, this
+/// fails: then all of them say together what they are.
+fn unpacked(part: &[u8]) -> io::Result<String> {
+    let own = str::from_utf8(part).ok().filter(|own| !own.contains('\0'));
+    let own = own.ok_or(io::ErrorKind::InvalidData)?;
+    Ok(text::without_cells(text::json::seen(own)))
+}
+
+impl<R: Read, F: FnMut(&[u8]) -> io::Result<String>> Read for Made<R, F> {
     fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
         loop {
             let read = self.made.read(room)?;
@@ -97,10 +109,7 @@ impl<R: Read> Read for Unpacked<R> {
             }
             room::spare(mem::take(&mut self.made).into_inner());
             let Some(part) = self.parts.next_part()? else { return Ok(0) };
-            let own = str::from_utf8(part.own).ok().filter(|own| !own.contains('\0'));
-            let own = own.ok_or(io::ErrorKind::InvalidData)?;
-            let seen = text::without_cells(text::json::seen(own));
-            self.made = Cursor::new(seen.into_bytes());
+            self.made = Cursor::new((self.make)(part.own)?.into_bytes());
         }
     }
 }
@@ -172,7 +181,7 @@ pub fn changed(store: &Store, path: &Path, at: &Original) -> Option<String> {
     }
     let (units, _) = text::units(&at.file.ext, &head).ok()?;
     if text::is_by_lines(units, &head)
-        && let Ok(is_same) = is_same(Unpacked::new(head.chain(own)), kept()?)
+        && let Ok(is_same) = is_same(Made::new(head.chain(own), unpacked), kept()?)
     {
         return (!is_same).then_some(view);
     }
@@ -293,6 +302,7 @@ pub fn in_data(path: &Path, at: &Original, words: &str) -> Option<Vec<String>> {
     }
     let there = |one: &Text| match quote(one, words) {
         Quote::There(shown) => shown,
+        Quote::Parted(near) => vec![near],
         Quote::Nearly(_) | Quote::Absent(_) => Vec::new(),
     };
     let there: Vec<String> = data(path, at)?.iter().flat_map(there).collect();
@@ -346,7 +356,7 @@ mod tests {
             let whole = text::of(Path::new(""), ".json", text.as_bytes(), None, Rest::LeftOut);
             let whole = whole.unwrap().plain();
             let mut parts = String::new();
-            Unpacked::new(text.as_bytes()).read_to_string(&mut parts).unwrap();
+            Made::new(text.as_bytes(), unpacked).read_to_string(&mut parts).unwrap();
             let same = parts.bytes().zip(whole.bytes()).take_while(|(one, other)| one == other);
             let same = same.count();
             let around = |text: &str| {
@@ -361,7 +371,8 @@ mod tests {
     fn messages_with_a_sign_that_is_no_text_are_not_made_part_by_part() {
         for sign in [0, 0xff] {
             let text = [b"{\"a\": \"\\u00e9\"}\n".as_slice(), &[sign]].concat();
-            assert!(Unpacked::new(text.as_slice()).read_to_end(&mut Vec::new()).is_err());
+            let mut made = Made::new(text.as_slice(), unpacked);
+            assert!(made.read_to_end(&mut Vec::new()).is_err());
         }
     }
 }

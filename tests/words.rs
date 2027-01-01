@@ -958,6 +958,48 @@ fn words_beside_a_hyphen_that_touches_one_side_only_may_be_a_part_of_one() {
     }
 }
 
+/// A line that ends behind a hyphen, a dash or a slash has no blank there, in the original or in the
+/// report; and parts of a page that touch may have one. Each such place is read by itself, as the
+/// quote has it: in one sentence a word is parted, and another has a hyphen of its own.
+#[test]
+fn each_place_that_can_be_read_in_two_ways_is_read_as_the_quote_has_it() {
+    let world = world();
+    let text = "A long-\nterm plan is waiv-\ned with all short-, mid- and co-\noperative cards.\n\
+                It ran 1990\u{2013}\n1995 and/\nor by 2031-05-\n01\u{2014}\ncall 1-800-\n555-0199.\n\
+                See https://example.org/\nterms. Pages 5-\n7, 5 - 7, a->b, non - taxable pay.\n\
+                A non-refundable deposit, a tax-free gift and presale.\n";
+    let text = stored(&world, "a.txt", text);
+    let page =
+        "<a>Home</a><a>Cards</a><b>Gold</b><i>Plus</i> <b>Fee</b><i>$95</i> is non-\nrefundable";
+    let page = stored(&world, "a.html", page);
+    for (cite, words, expected) in [
+        (&text, "A long-term plan is waived with", "there"),
+        (&text, "A longterm plan is waived with", "there"),
+        (&text, "waived with all short-, mid- and cooperative cards", "there"),
+        (&text, "A long term plan", "absent"),
+        (&text, "ran 1990\u{2013}1995 and/or by 2031-05-01\u{2014}call 1-800-555-0199", "there"),
+        (&text, "2031-05-02", "absent"),
+        (&text, "See https://example.org/terms", "there"),
+        (&text, "Pages 5-7", "there"),
+        (&text, "Pages 57", "absent"),
+        (&text, "5-7, a", "absent"),
+        (&text, "ab", "absent"),
+        (&text, "a-b", "absent"),
+        (&text, "a-\nb", "absent"),
+        (&text, "non-taxable pay", "absent"),
+        (&text, "nonrefundable deposit", "absent"),
+        (&text, "pre-sale", "absent"),
+        (&text, "A non-\nrefundable deposit, a tax-\nfree gift", "there"),
+        (&text, "A non- refundable deposit", "absent"),
+        (&page, "Home Cards GoldPlus Fee $95 is non-refundable", "there"),
+        (&page, "HomeCards Gold Plus Fee$95", "there"),
+        (&page, "Home-Cards", "absent"),
+        (&page, "Fee $9", "absent"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+}
+
 /// A blank of another width is one, and lines that are named in a way of their own are not
 /// passed over together with the words behind them.
 #[test]

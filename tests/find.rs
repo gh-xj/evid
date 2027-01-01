@@ -720,3 +720,14 @@ fn a_phrase_over_line_ends_is_cited_by_the_lines_from_its_first_to_its_last() {
         assert_eq!(said.end, End::Exit(0), "{said:?}");
     }
 }
+
+/// That a search works is shown by a word which it finds. A log begins with a time, of whose
+/// numbers none is a word by itself: there it is one behind them.
+#[test]
+fn in_a_log_of_which_each_line_begins_with_a_time_a_search_can_say_no() {
+    let world = world();
+    keep(&world, "T-1", "a.log", &b"2031-05-03 09:00:00 INFO worker ready\n".repeat(3));
+    let said = evid(&world, &["search", "heron"]);
+    assert_eq!(said.end, End::Exit(1), "{said:?}");
+    assert!(said.out().contains("does find \"info\""), "{said:?}");
+}

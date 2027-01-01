@@ -17,7 +17,7 @@ use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
 use crate::text::{NoWords, Text};
 use crate::view;
-use crate::words::{Quote, folded, quote, squeezed};
+use crate::words::{PARTED, Quote, folded, quote, squeezed};
 
 /// Programs hand over their output in pieces of this size: one that ends with a whole piece
 /// may have been cut there.
@@ -284,7 +284,8 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
         });
         for words in quotes.iter().map(String::as_str) {
             match text.as_ref().map(|text| quote(text, words)) {
-                Ok(Quote::There(..)) => {}
+                Ok(Quote::There(_)) => {}
+                Ok(Quote::Parted(_)) => all.push(format!("words relied on, {words:?}: {PARTED}")),
                 Ok(_) if view::in_data(&story.path(thing), &thing.at, words).is_some() => {
                     all.push(only_data(words));
                 }

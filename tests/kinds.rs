@@ -194,6 +194,32 @@ fn a_text_that_hangs_on_a_letter_is_read_whatever_its_kind_is_called() {
     }
 }
 
+/// An empty line stands between the head of a letter and its text. Where it was lost, or somebody
+/// called a text a letter that has no head, no word is passed over.
+#[test]
+fn a_letter_without_an_empty_line_below_its_head_or_without_a_head_is_read() {
+    let world = world();
+    for lost in [b"".as_slice(), b"\xff\n"] {
+        let (way, body) = (b"Content-Transfer-Encoding: base64\n", b"dGhlIGliaXMgZmVl");
+        let file = [way.as_slice(), lost, body].concat();
+        let cite = stored(&world, "a.eml", &letter("application/octet-stream", "b.txt", &file));
+        found(&world, &cite, "the ibis fee");
+    }
+    let draft = "to do: the puffin fee\nis due\n\nask Ann\n";
+    for (name, bytes) in [("b.eml", draft.into()), ("c.mbox", draft.into()), ("d.eml", wide(draft))]
+    {
+        let cite = stored(&world, name, &bytes);
+        assert_eq!(checked(&world, &cite, "the puffin fee is due"), "there", "{name}");
+        assert_eq!(checked(&world, &cite, "ask Bob"), "absent", "{name}");
+    }
+    // A line that is no field ends no head while fields are below it.
+    let odd = "Subject : The heron\n>From ann Thu May 1 09:00:00 2031\nX-A: b;\nc=d\n\
+               Content-Transfer-Encoding: base64\n\ndGhlIHR1cmFjbyBmZWU=\n";
+    let cite = stored(&world, "e.eml", odd.as_bytes());
+    found(&world, &cite, "the turaco fee");
+    assert_eq!(checked(&world, &cite, "subject: The heron"), "there");
+}
+
 /// Letters that hang on letters, and data with letters in it: there is an end to it, and what
 /// lies deeper is not called absent.
 #[test]
@@ -227,6 +253,12 @@ fn a_few_broken_bytes_do_not_change_what_the_others_say() {
     }
     let cite = stored(&world, "letter.eml", &[b"Subject: s\n\n".as_slice(), &mixed].concat());
     found(&world, &cite, "首年年费减免");
+    // A line of one byte for a letter, added to a log with two.
+    for line in ["ERROR the heron\r\n", "ERROR the herons\r\n"] {
+        let cite = stored(&world, "wide.log", &[&wide("started\r\n"), line.as_bytes()].concat());
+        assert_eq!(checked(&world, &cite, "started"), "there");
+        assert_eq!(checked(&world, &cite, line.trim_end()), "could not look");
+    }
     // What has another encoding as a whole is read by that.
     for (name, bytes, words) in [
         ("west.txt", b"The caf\xe9 takes a fee\n".as_slice(), "The café takes"),

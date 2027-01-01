@@ -31,9 +31,9 @@ const SHOWN: usize = 300;
 const NUMBER: usize = 40;
 /// It begins a code by which a program colours what it prints.
 const ESC: char = '\u{1b}';
-/// Stands before a word that goes on from the line above, where a hyphen ends that one. It is a sign
-/// that Unicode leaves to programs for themselves: no text has it.
-const WRAP: char = '\u{fdd0}';
+/// Why nobody can tell whether a quote is whole.
+pub const PARTED: &str = "a hyphen stands beside them there, and they may be only a part of a word: \
+                          quote it too, with what is on its other side";
 
 thread_local! {
     /// The memory for a part of a text, and for its folded form, from one text to the next:
@@ -571,7 +571,12 @@ fn is_cut(text: &str, at: usize, words: &str) -> bool {
         _ => false,
     };
     let is_not = matches!(next, '\'' | '’') && matches!(then, 't' | 'T') && !is_joined(then, more);
-    joins(near, far, first) || joins(next, last, then) || is_letter(last) && is_not
+    // `BBB+`, `C#`, and `12+` months.
+    let is_more = matches!(next, '+' | '#') && !then.is_alphanumeric();
+    joins(near, far, first)
+        || joins(next, last, then)
+        || is_letter(last) && is_not
+        || (is_letter(last) || last.is_ascii_digit()) && is_more
 }
 
 /// All places in a text where words stand whole; `borders` as in `is_whole`.
@@ -739,6 +744,8 @@ fn cut(text: &str, at: usize, shown: usize) -> String {
 pub enum Quote {
     /// All of it, letter by letter: the sentences in which it stands.
     There(Vec<String>),
+    /// So too, in this sentence; but it may be only a part of a word, for the reason `PARTED`.
+    Parted(String),
     /// Only without regard to capitals, width, or the form of quotation marks.
     Nearly(String),
     /// Not in it. This passage comes nearest, if any does.
@@ -746,59 +753,100 @@ pub enum Quote {
 }
 
 pub fn quote(text: &Text, words: &str) -> Quote {
-    let text = text.marked();
-    let text = wrapped(&text);
+    let text = visible(&text.marked());
     let apart = Laid::new(&text.replace(JOINT, " "));
-    let blank = words.replace(JOINT, " ");
-    let there = apart.there(&blank);
-    if !there.is_empty() {
-        return Quote::There(there);
-    }
-    // What touches may be one word; `''` is how YAML writes `'`, and `\n` a string a line end.
-    let joined = text.contains(JOINT).then(|| Laid::new(&text.replace(JOINT, "")).there(words));
+    // `''` is how YAML writes `'`, and `\n` a string a line end.
     let single = words.contains("''").then(|| words.replace("''", "'"));
     let string = || format!("\"{}\"", squeezed(words).replace('"', "\\\""));
     let plain = words.contains('\\').then(|| serde_json::from_str::<String>(&string()).ok());
-    let others = single.into_iter().chain(plain.flatten()).map(|words| apart.there(&words));
-    // A word that a line end parts is whole to a reader, with its hyphen or without.
-    let hyphens = ["-", ""].into_iter().filter(|_| text.contains(WRAP));
-    let whole = hyphens
-        .map(|hyphen| Laid::new(&unwrapped(&text, hyphen).replace(JOINT, " ")).there(&blank));
-    let there = joined.into_iter().chain(others).chain(whole).find(|there| !there.is_empty());
-    there.map_or_else(|| apart.nearest(&blank), Quote::There)
+    let forms = [Some(words.to_owned()), single, plain.flatten()].into_iter().flatten();
+    let forms: Vec<String> = forms.map(|words| visible(&words.replace(JOINT, " "))).collect();
+    let read = |words: &String| Laid::new(&as_quoted(&text, words)?).there(words);
+    let stands = forms.iter().filter_map(|words| apart.there(words));
+    let mut parted = None;
+    for found in stands.chain(forms.iter().filter_map(read)) {
+        if matches!(found, Quote::There(_)) {
+            return found;
+        }
+        parted = parted.or(Some(found));
+    }
+    parted.unwrap_or_else(|| apart.nearest(forms.first().map_or("", String::as_str)))
 }
 
-/// The text with `WRAP` where a word goes on from the line above: a hyphen ends that one, behind a
-/// letter, and a letter begins the next, perhaps behind the marks of a quotation.
-fn wrapped(text: &str) -> Cow<'_, str> {
-    let (mut out, mut from) = (String::new(), 0);
-    for end in memchr::memchr_iter(b'\n', text.as_bytes()) {
-        let above = text.get(from..end).unwrap_or_default().trim_end_matches([' ', '\t', '\r']);
-        if !above.strip_suffix(is_hyphen).is_some_and(|word| word.ends_with(is_letter)) {
-            continue;
-        }
-        let below = text.get(end..).unwrap_or_default();
-        let below = below.trim_start_matches(['\n', ' ', '\t', '>']);
-        if below.starts_with(is_letter) {
-            let at = text.len() - below.len();
-            out.push_str(text.get(from..at).unwrap_or_default());
-            out.push(WRAP);
-            from = at;
-        }
+/// The text with each place read as the quote has it that may be read in more than one way: where
+/// parts of a page touch, and where a line ends behind a hyphen. `None`, if the signs of the quote
+/// stand nowhere in it, whatever is between them.
+fn as_quoted(text: &str, words: &str) -> Option<String> {
+    let bare = |text| runs(text).map(|(signs, _)| signs).collect::<String>();
+    let (all, wanted) = (bare(text), bare(words));
+    let mut places = memmem::find_iter(all.as_bytes(), wanted.as_bytes()).peekable();
+    places.peek().filter(|_| !wanted.is_empty())?;
+    let (mut said, mut at) = (BTreeMap::new(), 0);
+    for (signs, gap) in runs(words) {
+        at += signs.len();
+        said.insert(at, gap);
     }
-    if from == 0 { text.into() } else { (out + text.get(from..).unwrap_or_default()).into() }
+    let (mut out, mut at, mut place) = (String::with_capacity(text.len()), 0, None);
+    for (signs, gap) in runs(text) {
+        out.push_str(signs);
+        at += signs.len();
+        while let Some(next) = places.next_if(|next| *next < at) {
+            place = Some(next);
+        }
+        let inside = place.map(|place| at - place).filter(|inside| *inside < wanted.len());
+        let said = inside.map(|inside| said.get(&inside).copied().unwrap_or_default());
+        let sides = (signs, all.get(at..).unwrap_or_default());
+        out.push_str(said.filter(|said| may_be(gap, said, sides)).unwrap_or(gap));
+    }
+    Some(out.replace(JOINT, " "))
 }
 
-/// The same text with each such word whole, and this for the hyphen in it.
-fn unwrapped(text: &str, hyphen: &str) -> String {
-    let (mut out, mut parts) = (String::with_capacity(text.len()), text.split(WRAP).peekable());
-    while let Some(part) = parts.next() {
-        let is_last = parts.peek().is_none();
-        let is_between = |sign: char| sign.is_whitespace() || sign == '>' || is_hyphen(sign);
-        out.push_str(if is_last { part } else { part.trim_end_matches(is_between) });
-        out.push_str(if is_last { "" } else { hyphen });
+/// A text in turns: signs, and what stands between them that may look otherwise elsewhere.
+fn runs(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let is_loose = |sign| is_between(sign) || is_dash(sign) || matches!(sign, JOINT | CELL);
+    let mut rest = text;
+    iter::from_fn(move || {
+        let (signs, behind) = rest.split_at_checked(rest.find(is_loose).unwrap_or(rest.len()))?;
+        let next = behind.trim_start_matches(is_loose);
+        let gap = behind.get(..behind.len() - next.len())?;
+        rest = next;
+        (!signs.is_empty() || !gap.is_empty()).then_some((signs, gap))
+    })
+}
+
+/// Whether a reader may see between two signs what a quote has there. Parts of a page that touch
+/// have a blank between them or none. Where a line ends behind a dash, in the text or in the quote,
+/// there is no blank; and a hyphen that parts a word there may be only for that.
+fn may_be(gap: &str, said: &str, (before, next): (&str, &str)) -> bool {
+    if gap.contains(JOINT) {
+        return said.trim().is_empty();
     }
-    out
+    let Some(own) = dashed(gap) else { return false };
+    let is_over = gap.contains(char::is_whitespace) || said.contains('\n');
+    let is_word = before.ends_with(is_letter) && next.starts_with(is_letter);
+    let is_for_that = said.is_empty() && is_word && own.strip_prefix(is_hyphen) == Some("");
+    is_over && (is_for_that || dashed(said) == Some(own))
+}
+
+/// What begins with a dash between two signs, without the blanks and line ends behind it, and
+/// without the mark of a quotation that begins the next line.
+fn dashed(gap: &str) -> Option<String> {
+    let begin = gap.trim_start_matches('*');
+    let behind = begin.trim_start_matches(is_dash);
+    let (same, next) = gap.split_at(gap.find(char::is_whitespace).unwrap_or(gap.len()));
+    let is_mark = |sign: &char| !sign.is_whitespace() && *sign != '>';
+    let has_dash = behind.len() < begin.len() && behind.chars().all(is_between);
+    has_dash.then(|| same.chars().chain(next.chars().filter(is_mark)).collect())
+}
+
+/// A sign behind which a line may end without a blank.
+fn is_dash(sign: char) -> bool {
+    matches!(sign, '-' | '\u{2010}'..='\u{2015}' | '/')
+}
+
+/// What may stand between the halves of a word: blanks, the mark of a quotation, that of bold words.
+fn is_between(sign: char) -> bool {
+    sign.is_whitespace() || matches!(sign, '>' | '*')
 }
 
 /// A text as a quote is compared with it: without what nobody sees, and with one blank for many.
@@ -806,52 +854,54 @@ struct Laid {
     text: String,
     /// Where a cell begins or ends, in their order.
     borders: Vec<usize>,
-    /// Where a word goes on from the line above.
-    wraps: Vec<usize>,
 }
 
 impl Laid {
     fn new(text: &str) -> Laid {
-        let marked = tight(&visible(text));
-        let (mut text, mut from) = (String::with_capacity(marked.len()), 0);
-        let (mut borders, mut wraps) = (Vec::new(), Vec::new());
-        for (at, sign) in marked.match_indices([CELL, WRAP]) {
-            text.push_str(marked.get(from..at).unwrap_or_default());
-            if sign.starts_with(CELL) { &mut borders } else { &mut wraps }.push(text.len());
-            from = at + sign.len();
+        let marked = tight(text);
+        let (mut text, mut borders) = (String::with_capacity(marked.len()), Vec::new());
+        for part in marked.split_inclusive(CELL) {
+            text.push_str(part.trim_end_matches(CELL));
+            borders.extend(part.ends_with(CELL).then_some(text.len()));
         }
-        text.push_str(marked.get(from..).unwrap_or_default());
-        Laid { text, borders, wraps }
+        Laid { text, borders }
     }
 
-    /// Whether the words from here to there are a part of one that a line end parts, as
-    /// `refundable` below `non-` is, and `non` above it.
-    fn is_parted(&self, from: usize, to: usize) -> bool {
-        let next = self.wraps.get(self.wraps.partition_point(|wrap| *wrap < to));
-        let gap = next.and_then(|next| self.text.get(to..*next)).filter(|gap| !gap.is_empty());
-        let goes_on = gap.is_some_and(|gap| gap.chars().all(|sign| sign == ' ' || is_hyphen(sign)));
-        let is_word = self.text.get(..to).is_some_and(|text| text.ends_with(is_letter));
-        self.wraps.binary_search(&from).is_ok() || is_word && goes_on
+    /// How words stand in it, letter by letter; `None`, if they do not.
+    fn there(&self, words: &str) -> Option<Quote> {
+        let words = tight(words);
+        let all = wholes(&self.text, &self.borders, &words);
+        let all = all.filter(|at| !is_cut(&self.text, *at, &words));
+        let (parted, whole): (Vec<_>, Vec<_>) = all.partition(|at| self.is_parted(*at, &words));
+        let shown = |at: &usize| sentence(&self.text, *at);
+        if whole.is_empty() {
+            return parted.first().map(shown).map(Quote::Parted);
+        }
+        Some(Quote::There(whole.iter().map(shown).collect()))
     }
 
-    /// The sentences in which words stand, letter by letter.
-    fn there(&self, words: &str) -> Vec<String> {
-        let words = tight(&visible(words));
-        let there = wholes(&self.text, &self.borders, &words);
-        let there = there.filter(|at| !is_cut(&self.text, *at, &words));
-        let there = there.filter(|at| !self.is_parted(*at, at + words.len()));
-        there.map(|at| sentence(&self.text, at)).collect()
+    /// Whether nobody can tell if the words that stand there are whole: a hyphen that touches one
+    /// word only stands before them, as in `non-` above `refundable`, or behind them, as in `BBB-`.
+    fn is_parted(&self, at: usize, words: &str) -> bool {
+        let (before, rest) = self.text.split_at_checked(at).unwrap_or_default();
+        let near = before.trim_end_matches(is_between);
+        let above = near.strip_suffix(is_hyphen).filter(|_| near.len() < before.len());
+        let is_word = |word: &str| word.trim_end_matches('*').ends_with(is_letter);
+        let behind = rest.get(words.len()..).unwrap_or_default().trim_start_matches('*');
+        let next = behind.strip_prefix(is_hyphen).map(|rest| rest.trim_start_matches('*'));
+        let is_end = |sign: char| sign.is_whitespace() || ",.;:!?)]}|".contains(sign);
+        let is_open = next.is_some_and(|rest| rest.is_empty() || rest.starts_with(is_end));
+        words.starts_with(is_letter) && above.is_some_and(is_word)
+            || words.ends_with(is_letter) && is_open
     }
 
     /// The passage that comes nearest to words which are not there.
     fn nearest(&self, words: &str) -> Quote {
-        let word = folded(&tight(&visible(words)));
+        let word = folded(&tight(words));
         let (small, places) = folded_with_places(&self.text);
-        let place = |at: usize| places.get(at).copied().unwrap_or(self.text.len());
-        let nearly = wholes(&small, &[], &word).filter(|at| !is_cut(&small, *at, &word));
-        let mut nearly = nearly.filter(|at| !self.is_parted(place(*at), place(at + word.len())));
-        match nearly.next() {
-            Some(at) => Quote::Nearly(sentence(&self.text, place(at))),
+        let nearly = wholes(&small, &[], &word).find(|at| !is_cut(&small, *at, &word));
+        match nearly.and_then(|at| places.get(at)) {
+            Some(at) => Quote::Nearly(sentence(&self.text, *at)),
             None => Quote::Absent(nearest(&self.text, &word)),
         }
     }
@@ -884,7 +934,17 @@ fn visible(text: &str) -> String {
     if text.is_ascii() && !codes().any(|code| memchr::memchr(code, text.as_bytes()).is_some()) {
         return text.to_owned();
     }
-    seen(text).filter(|sign| !is_unseen(*sign)).collect()
+    let (mut out, mut signs) = (String::with_capacity(text.len()), seen(text).peekable());
+    while let Some(sign) = signs.next() {
+        // At the end of a line the hyphen is seen that is hidden elsewhere.
+        let is_last = sign == '\u{ad}' && matches!(signs.peek(), Some('\n' | '\r'));
+        if is_last && out.ends_with(is_letter) {
+            out.push('-');
+        } else if !is_unseen(sign) {
+            out.push(sign);
+        }
+    }
+    out
 }
 
 /// The sentence that stands at a place of a text without line ends. No more is looked at than

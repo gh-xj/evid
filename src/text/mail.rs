@@ -1,5 +1,7 @@
 //! The words of a letter: who, when, about what, its text, and the names of what hung on it.
 
+use std::mem;
+
 use super::{
     HEAD, UNREAD, as_it_seems, attached, calendar, decode, html, is_letter, is_mute, is_utf8,
     is_wide, numbered,
@@ -119,14 +121,16 @@ fn file(name: &str, way: &str, body: &[u8], deep: usize) -> Option<String> {
     is_text.then(|| attached(ext, &undone(way, body), deep + 1)).flatten()
 }
 
-/// The fields at the head, each with its name in small letters and its lines made one.
+/// The fields at the head, each with its name in small letters and its lines made one; and the
+/// text below it. An empty line parts them. Where that was lost, the text begins with the first
+/// line that is no field; and all is text, if no field is there that somebody looks for.
 fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
-    let (mut head, mut rest) = (Vec::<(String, String)>::new(), raw);
+    let (mut head, mut rest, mut odd) = (Vec::<(String, String)>::new(), raw, None);
     while let Some(end) = memchr::memchr(b'\n', rest) {
         let (line, behind) = rest.split_at(end + 1);
         let line = decode(line, "latin1").unwrap_or_default();
         let line = line.trim_end();
-        rest = behind;
+        let begins = mem::replace(&mut rest, behind);
         if line.is_empty() {
             break;
         }
@@ -134,11 +138,29 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
             && let Some((_, value)) = head.last_mut()
         {
             value.push_str(line);
-        } else if let Some((name, value)) = line.split_once(':') {
-            head.push((name.to_ascii_lowercase(), value.trim().to_owned()));
+        } else if let Some((name, value)) = field_in(line) {
+            odd = odd.filter(|_| !is_known(&name));
+            head.push((name, value.to_owned()));
+        } else {
+            odd = odd.or(Some(begins));
         }
     }
-    (head, rest)
+    let has_none = head.is_empty() && odd.is_none();
+    let is_head = has_none || head.iter().any(|(name, _)| is_known(name));
+    if is_head { (head, odd.unwrap_or(rest)) } else { (Vec::new(), raw) }
+}
+
+/// The name of a field in small letters, and what it says; `None`, if the line is none.
+fn field_in(line: &str) -> Option<(String, &str)> {
+    let (name, value) = line.split_once(':')?;
+    let name = name.trim_end();
+    let is_name = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_graphic());
+    is_name.then(|| (name.to_ascii_lowercase(), value.trim()))
+}
+
+/// Whether a letter, or a part of one, has a field of this name.
+fn is_known(name: &str) -> bool {
+    SHOWN.contains(&name) || name.starts_with("content-")
 }
 
 fn field<'h>(head: &'h [(String, String)], name: &str) -> Option<&'h str> {

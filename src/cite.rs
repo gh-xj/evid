@@ -357,14 +357,19 @@ fn marks(head: &str) -> Vec<&str> {
 /// Where a comment begins in a word, also right behind code: in `{/*` and `f();//`, and not in the
 /// path `src/*`.
 fn comment(word: &str) -> Option<usize> {
-    let begins = |at: &usize| !word.get(..*at).unwrap_or_default().ends_with(is_path_sign);
+    let begins = |at: &usize| !word.get(..*at).unwrap_or_default().ends_with(is_glob);
     ["/*", "//"].iter().filter_map(|mark| word.find(mark)).filter(begins).min()
 }
 
 /// Whether a comment goes on behind a line that begins with `/*` in it.
 fn has_open_comment(line: &str) -> bool {
     let last = line.rfind("/*").and_then(|at| line.split_at_checked(at));
-    last.is_some_and(|(code, own)| !code.ends_with(is_path_sign) && !own.contains("*/"))
+    last.is_some_and(|(code, own)| !code.ends_with(is_glob) && !own.contains("*/"))
+}
+
+/// A sign of a path, or of a pattern for many, as `**/*`.
+fn is_glob(sign: char) -> bool {
+    is_path_sign(sign) || sign == '*'
 }
 
 /// A text less what stands before all lines where it begins. A mark that has a blank behind it

@@ -22,7 +22,7 @@ use crate::story::{Story, Thing};
 use crate::surface::TEXT;
 use crate::tell::{Fact, Not, echo, facts, keys, only_data, opened};
 use crate::text::{Rest, some_lines, unread, written};
-use crate::words::{Quote, quote};
+use crate::words::{PARTED, Quote, quote};
 use crate::{Exit, each, view, what};
 
 /// So many citations without words are named to a person; more are only counted.
@@ -583,7 +583,8 @@ pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &s
         Err(why) => return Held::new(Exit::CouldNot, "could not look", why.why()),
         Ok(text) => text,
     };
-    let is_there = |text: &_, words: &str| matches!(quote(text, words), Quote::There(_));
+    let is_there =
+        |text: &_, words: &str| matches!(quote(text, words), Quote::There(_) | Quote::Parted(_));
     let not = |word, why: String, shown| Held { shown, ..Held::new(Exit::No, word, why) };
     let is_seen = is_there(&there, words);
     let data = lines.is_none().then(|| view::in_data(path, at, words)).filter(|_| !is_seen);
@@ -592,6 +593,9 @@ pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &s
     }
     match quote(&there, words) {
         Quote::There(shown) => Held { shown, ..Held::new(Exit::Yes, "there", "") },
+        Quote::Parted(near) => {
+            Held { shown: vec![near], ..Held::new(Exit::CouldNot, "could not look", PARTED) }
+        }
         Quote::Nearly(near) => {
             let why = "capitals, width or marks differ (--text shows it)";
             not("nearly", why.to_owned(), vec![near])
@@ -640,7 +644,7 @@ fn still<'s>(
         (Words::None | Words::Open, None) => vec![old.clone()],
     };
     let stands = |words: &String| {
-        matches!(quote(&new, words), Quote::There(_))
+        matches!(quote(&new, words), Quote::There(_) | Quote::Parted(_))
             || view::in_data(&story.path(newer), &newer.at, words).is_some()
     };
     Some(if new.words == old {

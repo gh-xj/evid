@@ -20,7 +20,8 @@ what `format.md` says already is not said again.
   at by its name and notes, counted, and spoils nothing. Nor does a part of a letter, or a packed string, that
   nothing here reads spoil a search, for almost every mailbox has one: its first sentence counts them. A check
   that does not find its words there could not look. One that should have words and gives none (a PDF under a
-  password) was missed. So was a text that is not UTF-8 and does not say rightly what it is: it is read by a
+  password) was missed. So was a text that is not UTF-8 and does not say rightly what it is, or that is broken
+  in places, as a log with two bytes for a letter to which somebody added a line with one: it is read by a
   guess (UTF-8 with what is broken in it, GB18030 or windows-1252), so that what is found in it is there, and
   what is not found may be. A file, an original or notes, whose bytes are not on this computer (a sync service
   holds them) is never opened: missed.
@@ -250,16 +251,20 @@ what `format.md` says already is not said again.
   (a wrapped line, `第 3 条` and `第3条`); a word or a number does not match inside a longer one: `0` not in `10`,
   `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not in `3万`, `$5` not in `-$5`, `Mu` not in
   `Müller`, however that is written (but Thai, Lao, Burmese and Khmer set no blanks between words). Nor do
-  they hold where a hyphen, a `_` or `'t` makes them a part of more, which a search does find: `refundable` in
-  `non-refundable`, `admin` in `not_admin`, `can` in `can't`. So it is where the line ends behind that hyphen;
-  the whole word holds there, with its hyphen and without (`non-refundable`, `refund` of `re-` and `fund`),
-  though a search does not put it together. All else must be equal. Of a thing without words they are `could
-  not look`, never `absent`; so are words not found in what was read by a guess, or in a letter or in JSON
-  with a part that nothing here reads (an attached PDF, a packed string that is not read; a picture is none).
-  A letter in several forms is read in each: which one a reader saw nobody knows, and one may say what the
-  others leave out. Where two parts of a page touch, such as two links, or a word and its price, nobody can
-  tell whether a reader sees a blank between them: words hold with it and without. A number and the raised one
-  of its footnote are two. Of a PDF the lines stand twice, by its columns and as they lie on the page. In
+  they hold where a hyphen, `_`, `+`, `#` or `'t` makes them a part of more, which a search does find:
+  `refundable` in `non-refundable`, `admin` in `not_admin`, `BBB` in `BBB+`, `can` in `can't`. Where a hyphen
+  touches one word only, as in `BBB-`, in `pre- and post-sale`, or in `non-` with `refundable` below it,
+  nobody can tell whether that word, or the one behind it, is whole: could not look; and they hold with what
+  stands on the other side of the hyphen. The word that it parts holds as a whole, with the hyphen and
+  without. A line that ends behind any dash or a slash (`1990–` above `1995`) has no blank there, in the
+  original or in the quote. Each such place is read as the quote has it; but a search does not put together
+  what a line end parts. All else must be equal. Of a thing without words they are `could not look`, never
+  `absent`; so are words not found in what was read by a guess, or in a letter or in JSON with a part that
+  nothing here reads (an attached PDF, a packed string that is not read; a picture is none). A letter in
+  several forms is read in each: which one a reader saw nobody knows, and one may say what the others leave
+  out. Where two parts of a page touch, such as two links, or a word and its price, nobody can tell whether a
+  reader sees a blank between them: each such place, too, is read as the quote has it. A number and the raised
+  one of its footnote are two. Of a PDF the lines stand twice, by its columns and as they lie on the page. In
   words from YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter and `\n` a line end; a packed
   string (§7) counts in full, and what it holds stands behind its line. Lines of a page are read after all
   that stands before them, which may hide them. Found only without regard to capitals, width or the form of
@@ -333,9 +338,11 @@ what `format.md` says already is not said again.
   folded is whole, and `\,` is `,`. Each of several events or cards stands behind `[lines 12-30]`, as a letter
   does.
 - **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is
-  text in UTF-8, in UTF-16 or in what it says itself: a table, a page, JSON, another letter. All else is named
-  `[attached: NAME, not read]`: a PDF, a text that is not UTF-8 and does not say so, one that is locked (PGP);
-  a picture, a sound or a film `no text`.
+  text in UTF-8, in UTF-16 or in what it says itself: a table, a page, JSON, another letter. Where the empty
+  line was lost between the head of a letter and its text, this begins with the first line that is no field;
+  and what is called a letter and has no head is all text. All else is named `[attached: NAME, not read]`: a
+  PDF, a text that is not UTF-8 and does not say so, one that is locked (PGP); a picture, a sound or a film
+  `no text`.
 - **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB
   for each processor. What must be held whole (a long line, a letter, a page) waits until all processors
   together hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a

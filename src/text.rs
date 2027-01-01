@@ -111,7 +111,7 @@ enum Hides {
     For(&'static str, &'static [&'static str]),
 }
 
-const GUESSED: &str =
+pub const GUESSED: &str =
     "it is not UTF-8 and does not say rightly what it is, so it was read by a guess";
 const BROKEN: &str = "some of its signs are broken, so what stands there was read by a guess";
 
@@ -155,8 +155,10 @@ pub fn of(
         }
         // Once it is UTF-8 it is read as such, but the lines are not those of the original.
         _ if is_wide(bytes) => {
-            let words = attached(ext, bytes, 0).or_else(|| Some(decode(bytes, "")?.into_owned()));
-            return Ok(made(words.unwrap_or_default(), Units::Paragraphs));
+            let (text, doubt) = as_it_seems(bytes, "", bytes);
+            let words = attached(ext, text.as_bytes(), 0).unwrap_or_else(|| text.into_owned());
+            let text = made(words, Units::Paragraphs);
+            return Ok(Text { is_made: doubt.is_empty(), doubt, ..text });
         }
         Some(Hides::Mail) => return Ok(made(mail::text(some, first, 0), Units::Letters)),
         // What is a text at its beginning is one, whatever a log has further down.
@@ -406,22 +408,73 @@ fn page(text: &str, lines: Option<(usize, usize)>) -> String {
     all.get(own..).unwrap_or_default().trim_start().to_owned()
 }
 
-/// The encoding of a text that tells none: UTF-8, if fewer of its signs are broken than are not;
-/// that of China, where what is not ASCII stands in pairs; else the one that browsers take.
+/// What tells how to read a text that says nothing true of it: its lines that are not ASCII. They
+/// may come part by part.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Signs {
+    /// So many signs are UTF-8 and not ASCII, and so many are broken.
+    whole: usize,
+    broken: usize,
+    /// So many stretches have an even number of bytes, and so many have not.
+    pairs: usize,
+    others: usize,
+    /// So many lines are not in the encoding of China.
+    foreign: usize,
+}
+
+impl Signs {
+    /// Looks at some more lines.
+    pub fn take(&mut self, lines: &[u8]) {
+        let lines = lines.split(|byte| *byte == b'\n').filter(|line| !line.is_ascii());
+        for line in lines {
+            for chunk in line.utf8_chunks() {
+                self.whole += chunk.valid().chars().filter(|sign| !sign.is_ascii()).count();
+                self.broken += usize::from(!chunk.invalid().is_empty());
+            }
+            let runs = line.split(u8::is_ascii).filter(|run| !run.is_empty());
+            let (pairs, others): (Vec<_>, Vec<_>) = runs.partition(|run| run.len() % 2 == 0);
+            (self.pairs, self.others) = (self.pairs + pairs.len(), self.others + others.len());
+            let is_broken = encoding_rs::GB18030.decode_without_bom_handling(line).1;
+            self.foreign += usize::from(is_broken);
+        }
+    }
+
+    /// The encoding of it all: UTF-8, if fewer signs are broken than are not; that of China, where
+    /// what is not ASCII stands in pairs; else the one that browsers take.
+    fn encoding(self) -> &'static encoding_rs::Encoding {
+        if self.whole > self.broken {
+            encoding_rs::UTF_8
+        } else if self.foreign == 0 && self.pairs > self.others {
+            encoding_rs::GB18030
+        } else {
+            encoding_rs::WINDOWS_1252
+        }
+    }
+
+    /// Some of its lines as a text.
+    pub fn read(self, lines: &[u8]) -> String {
+        self.encoding().decode_without_bom_handling(lines).0.into_owned()
+    }
+}
+
 fn guess(bytes: &[u8]) -> &'static encoding_rs::Encoding {
-    let (mut whole, mut broken) = (0, 0);
-    for chunk in bytes.utf8_chunks() {
-        whole += chunk.valid().chars().filter(|sign| !sign.is_ascii()).count();
-        broken += usize::from(!chunk.invalid().is_empty());
-    }
-    if whole > broken {
-        return encoding_rs::UTF_8;
-    }
-    let runs = bytes.split(u8::is_ascii).filter(|run| !run.is_empty());
-    let (pairs, others): (Vec<&[u8]>, Vec<&[u8]>) = runs.partition(|run| run.len() % 2 == 0);
-    let is_broken = encoding_rs::GB18030.decode_without_bom_handling(bytes).1;
-    let is_chinese = !is_broken && pairs.len() > others.len();
-    if is_chinese { encoding_rs::GB18030 } else { encoding_rs::WINDOWS_1252 }
+    let mut signs = Signs::default();
+    signs.take(bytes);
+    signs.encoding()
+}
+
+/// Whether what is no UTF-8 in such a text can only be guessed: each line is read as it stands
+/// there, and neither a mark nor a name tells of an encoding.
+pub fn is_to_guess(units: Units, head: &[u8]) -> bool {
+    let is_by_itself = matches!(units, Units::Lines | Units::Cells(_) | Units::Messages);
+    is_by_itself && by_mark(head).is_none() && told(&html::charset(head)).is_none()
+}
+
+/// The encoding of this name. Of what is no UTF-8 that name is false, and so is one that asks for
+/// two bytes for a letter.
+fn told(charset: &str) -> Option<&'static encoding_rs::Encoding> {
+    let told = encoding_rs::Encoding::for_label(charset.as_bytes());
+    told.filter(|told| told.output_encoding() != encoding_rs::UTF_8)
 }
 
 /// Some lines of a file, and how many it has.
@@ -543,12 +596,10 @@ fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
     if is_mute(bytes) {
         return None;
     }
-    let told = if charset.is_empty() { html::charset(bytes) } else { charset.to_owned() };
-    let encoding = encoding_rs::Encoding::for_label(told.as_bytes());
+    let encoding =
+        told(&if charset.is_empty() { html::charset(bytes) } else { charset.to_owned() });
     // This one writes Japanese in the signs of ASCII: only its name tells.
     let is_hidden = encoding == Some(encoding_rs::ISO_2022_JP) && bytes.is_ascii();
-    // Of what is no UTF-8 that name is false; and so is one that asks for two bytes for a letter.
-    let encoding = encoding.filter(|told| told.output_encoding() != encoding_rs::UTF_8);
     match str::from_utf8(bytes) {
         Ok(text) if !is_hidden => Some(Cow::Borrowed(text)),
         Ok(_) | Err(_) => Some(encoding?.decode(bytes).0),
@@ -559,17 +610,16 @@ fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
 /// there all the same.
 fn as_it_seems<'b>(some: &'b [u8], charset: &str, all: &[u8]) -> (Cow<'b, str>, &'static str) {
     match decode(some, charset) {
-        Some(Cow::Owned(text)) if text.contains(char::REPLACEMENT_CHARACTER) => {
+        // Who adds a line to a text with two bytes for a letter may write it with one.
+        Some(Cow::Owned(text))
+            if text.contains(char::REPLACEMENT_CHARACTER)
+                || is_wide(some) && memchr::memmem::find(some, b"\r\n").is_some() =>
+        {
             (text.into(), BROKEN)
         }
         Some(text) => (text, ""),
         None => (guess(all).decode(some).0, GUESSED),
     }
-}
-
-/// A file that has to be read by a guess, as it stands there.
-pub fn guessed(bytes: &[u8]) -> String {
-    as_it_seems(bytes, "", bytes).0.into_owned()
 }
 
 /// What somebody wrote, as far as it can be read: by the mark at its beginning, or as UTF-8;

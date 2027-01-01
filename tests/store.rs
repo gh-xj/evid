@@ -929,6 +929,25 @@ fn e019_thousands_of_hand_overs_and_a_gigabyte_elsewhere_do_not_slow_one_small_t
     }
 }
 
+/// One broken sign in a big log: nobody can say that words are not in it, and so it is read another
+/// way than others, but part by part as they are.
+#[test]
+fn a_big_log_with_a_broken_sign_is_not_held_whole() {
+    let world = project();
+    let line = b"{\"at\": \"09:00\", \"text\": \"the worker took a request of the heron\"}\n";
+    let lines = line.repeat((90 << 20) / line.len());
+    for name in ["a.log", "b.jsonl"] {
+        world.write(
+            &format!("work/{name}"),
+            &[&lines, b"{\"text\": \"Z\xfcrich\"}\n".as_slice()].concat(),
+        );
+        for words in [format!("add {name} --in {name}"), format!("search Zürich --in {name}")] {
+            let held = memory(&world, &words);
+            assert!(held < 90, "evid {words}: {held} MB");
+        }
+    }
+}
+
 // After a large existing collection is taken in, the place it came from is unchanged, every item
 // there compares byte for byte equal to a stored one with matched and total counts reported, and
 // taking it in again stores nothing new.

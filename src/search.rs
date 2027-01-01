@@ -718,7 +718,11 @@ fn control(story: &Story, things: &[&Thing]) -> Option<(String, String)> {
             };
             word.chars().count() > 1 && asks.read(story, thing).0 > 0
         };
-        let word = pieces(&folded(&text)).into_iter().take(NEAR).find(is_word)?;
+        // A log begins with a time, whose numbers are no words by themselves.
+        let all = pieces(&folded(&text)).into_iter();
+        let (words, numbers): (Vec<_>, Vec<_>) =
+            all.partition(|piece| piece.contains(char::is_alphabetic));
+        let word = words.into_iter().chain(numbers).take(NEAR).find(is_word)?;
         Some((word, story.cite(thing)))
     })
 }
