@@ -617,10 +617,16 @@ impl Asks {
             seen.extend((0..starts.len()).map(|unit| (unit, Seen::default())));
         }
         for (unit, seen) in seen {
-            let number = part.first + unit;
-            let lines = part.names.get(unit).copied().unwrap_or(Some((number, number)));
-            let number = lines.map_or(number, |(from, _)| from);
-            let (raw, shown) = (line(part.raw, raws, unit), line(part.shown, starts, unit));
+            let own = |unit: usize| {
+                let number = part.first + unit;
+                part.names.get(unit).copied().unwrap_or(Some((number, number)))
+            };
+            // A phrase that goes over a line end stands in the lines from its first to its last.
+            let last = unit + seen.more;
+            let lines = own(unit).zip(own(last)).map(|((from, _), (_, to))| (from, to));
+            let number = lines.map_or(part.first + unit, |(from, _)| from);
+            let (raw, shown) =
+                (between(part.raw, raws, unit, unit), between(part.shown, starts, unit, last));
             each(OneLine { number, lines, seen, raw, shown, units });
         }
     }
@@ -654,7 +660,7 @@ impl Asks {
     /// Whether some line of a text can have enough of the words, if these are all that stand in
     /// it, be it inside longer ones.
     fn can_have_words(&self, seen: u128, told: Seen) -> bool {
-        let all = Seen { whole: 0, inside: seen };
+        let all = Seen { inside: seen, ..Seen::default() };
         self.loose == Loose::Words && seen != 0 || self.near(all, told) >= Near::Inside
     }
 
@@ -684,10 +690,10 @@ impl Asks {
     }
 }
 
-/// The line that begins at one of these places.
-fn line<'t>(text: &'t str, starts: &[usize], number: usize) -> &'t str {
-    let end = starts.get(number + 1).copied().unwrap_or(text.len());
-    starts.get(number).and_then(|start| text.get(*start..end)).unwrap_or_default()
+/// The lines of a text from one to another, by the places where its lines begin.
+fn between<'t>(text: &'t str, starts: &[usize], from: usize, to: usize) -> &'t str {
+    let end = starts.get(to + 1).copied().unwrap_or(text.len());
+    starts.get(from).and_then(|start| text.get(*start..end)).unwrap_or_default()
 }
 
 /// The first word of the newest thing that has one, and where it stands: a search that does

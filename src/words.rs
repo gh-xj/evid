@@ -193,11 +193,13 @@ fn as_text(bytes: &[u8]) -> Cow<'_, str> {
 }
 
 /// Passes over a code by which a program colours what it prints, from behind its `ESC`: `[`,
-/// some signs and a letter, or `]` up to its end.
+/// some signs and a letter; `]` up to its end; or a mark and one sign, as in `(B`.
 fn pass_colour(signs: &mut CharIndices) {
+    let is_mark = |(_, sign): &(usize, char)| ('!'..='/').contains(sign);
     match signs.next() {
         Some((_, '[')) => signs.find(|(_, sign)| ('@'..='~').contains(sign)),
         Some((_, ']')) => signs.find(|(_, sign)| matches!(sign, '\u{7}' | '\\')),
+        Some(mark) if is_mark(&mark) => signs.find(|sign| !is_mark(sign)),
         _ => None,
     };
 }
@@ -407,22 +409,35 @@ fn is_whole(text: &str, borders: &[usize], at: usize, words: &str) -> bool {
     let behind = rest.get(words.len()..).unwrap_or_default();
     let end = at + words.len();
     let is_apart = |at: usize| borders.binary_search(&at).is_ok() || is_in_list(text, at);
-    let begins = || begins_inside(before, words) && !is_apart(at);
-    let ends = || ends_inside(words, behind) && !is_apart(end);
+    let begins = || (begins_inside(before, words) || is_grouped(text, at)) && !is_apart(at);
+    let ends = || (ends_inside(words, behind) || is_grouped(text, end)) && !is_apart(end);
     !(is_web(words) && is_other_page(behind) || begins() || ends())
+}
+
+/// The digits around a place of a text, with the signs of this kind between them, if one of these
+/// stands right there.
+fn digits_around(text: &str, at: usize, sign: char) -> Option<String> {
+    let (before, behind) = text.split_at_checked(at)?;
+    let is_there = before.ends_with(sign) || behind.starts_with(sign);
+    let is_part = |c: &char| c.is_ascii_digit() || *c == sign;
+    let head: Vec<char> = before.chars().rev().take(NUMBER).take_while(is_part).collect();
+    let tail = behind.chars().take(NUMBER).take_while(is_part);
+    is_there.then(|| head.into_iter().rev().chain(tail).collect())
+}
+
+/// Whether a number goes on there in groups of three, as `30_000` is written in a program. In a
+/// name as `img_001_002` or `2026_001` none does.
+fn is_grouped(text: &str, at: usize) -> bool {
+    let run = digits_around(text, at, '_').unwrap_or_default();
+    let mut groups = run.split('_');
+    let first = groups.next().unwrap_or_default();
+    (1..=3).contains(&first.len()) && !first.starts_with('0') && groups.all(|more| more.len() == 3)
 }
 
 /// Whether a comma of a list as in `1,95,1200` ends or begins at a place of a text: the digits
 /// between more than one of them are not those of one number, as in `1,200,000` or `12,00,000`.
 fn is_in_list(text: &str, at: usize) -> bool {
-    let (before, behind) = text.split_at_checked(at).unwrap_or_default();
-    if !before.ends_with(',') && !behind.starts_with(',') {
-        return false;
-    }
-    let is_part = |c: &char| c.is_ascii_digit() || *c == ',';
-    let head: Vec<char> = before.chars().rev().take(NUMBER).take_while(is_part).collect();
-    let tail = behind.chars().take(NUMBER).take_while(is_part);
-    let run: String = head.into_iter().rev().chain(tail).collect();
+    let Some(run) = digits_around(text, at, ',') else { return false };
     let groups: Vec<usize> = run.trim_matches(',').split(',').map(str::len).collect();
     let is_number = |groups: &[usize]| match groups {
         [first, middle @ .., 3] => {
@@ -502,6 +517,24 @@ fn ends_inside(words: &str, behind: &str) -> bool {
         || is_unit_of && (near.is_ascii_digit() || is_unit(near))
 }
 
+/// Whether words that stand at a place of a text are a part of a longer one there by a sign that
+/// joins letters: `refundable` in `non-refundable`, `can` in `can't`, `admin` in `not_admin`. Who
+/// searches for them sees the line; who quotes them would say something else.
+fn is_cut(text: &str, at: usize, words: &str) -> bool {
+    let (before, rest) = text.split_at_checked(at).unwrap_or_default();
+    let ([first, ..], [last, ..]) = (three(words.chars()), three(words.chars().rev()));
+    let [near, far, _] = three(before.chars().rev());
+    let [next, then, more] = three(rest.get(words.len()..).unwrap_or_default().chars());
+    let is_letter = |c: char| c.is_alphabetic() && is_joined(c, c);
+    let joins = |sign: char, a: char, b: char| match sign {
+        '-' | '\u{2010}' | '\u{2011}' => is_letter(a) && is_letter(b),
+        '_' => is_joined(a, b),
+        _ => false,
+    };
+    let is_not = matches!(next, '\'' | '’') && matches!(then, 't' | 'T') && !is_joined(then, more);
+    joins(near, far, first) || joins(next, last, then) || is_letter(last) && is_not
+}
+
 /// All places in a text where words stand whole; `borders` as in `is_whole`.
 fn wholes<'t>(
     text: &'t str,
@@ -524,11 +557,12 @@ fn wholes<'t>(
 }
 
 /// Which of the words stand in a line, one bit for each: whole, or perhaps only inside longer
-/// ones.
+/// ones; and over how many more lines one of them goes on that begins there.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Seen {
     pub whole: u128,
     pub inside: u128,
+    pub more: usize,
 }
 
 /// A folded text that is made of lines or of letters: where these begin in the text, and in
@@ -572,13 +606,16 @@ pub fn find(text: &str, starts: &[usize], words: &[String]) -> BTreeMap<usize, S
     let Lined { mut small, at_small, borders, .. } = lined;
     let mut found: BTreeMap<usize, Seen> = BTreeMap::new();
     for (number, word) in words.iter().enumerate().filter(|(_, word)| !word.is_empty()) {
+        let line = |at: usize| at_small.partition_point(|start| *start <= at).saturating_sub(1);
         for at in memmem::find_iter(small.as_bytes(), word.as_bytes()) {
-            let line = at_small.partition_point(|start| *start <= at).saturating_sub(1);
-            let (seen, bit) = (found.entry(line).or_default(), 1 << number);
-            seen.inside |= bit;
-            if seen.whole & bit == 0 && is_whole(&small, &borders, at, word) {
-                seen.whole |= bit;
+            let (first, bit) = (line(at), 1 << number);
+            let seen = found.entry(first).or_default();
+            let is_whole = seen.whole & bit == 0 && is_whole(&small, &borders, at, word);
+            if is_whole || seen.inside & bit == 0 {
+                seen.more = seen.more.max(line(at + word.len() - 1) - first);
             }
+            seen.inside |= bit;
+            seen.whole |= if is_whole { bit } else { 0 };
         }
     }
     small.clear();
@@ -676,11 +713,14 @@ pub fn quote(text: &Text, words: &str) -> Quote {
     if is_there(&apart) {
         return apart;
     }
-    // What touches may be one word; and `''` is how YAML writes `'`.
+    // What touches may be one word; `''` is how YAML writes `'`, and `\n` a string a line end.
     let joined = text.contains(JOINT).then(|| quote_in(&text.replace(JOINT, ""), words));
     let single = words.contains("''").then(|| words.replace("''", "'"));
-    let single = single.map(|words| quote_in(&text.replace(JOINT, " "), &words));
-    joined.into_iter().chain(single).find(is_there).unwrap_or(apart)
+    let string = || format!("\"{}\"", squeezed(words).replace('"', "\\\""));
+    let plain = words.contains('\\').then(|| serde_json::from_str::<String>(&string()).ok());
+    let others = single.into_iter().chain(plain.flatten());
+    let others = others.map(|words| quote_in(&text.replace(JOINT, " "), &words));
+    joined.into_iter().chain(others).find(is_there).unwrap_or(apart)
 }
 
 /// A text without its marks of cells, and where these stood.
@@ -695,13 +735,14 @@ fn unmarked(text: &str) -> (String, Vec<usize>) {
 
 fn quote_in(text: &str, words: &str) -> Quote {
     let ((text, borders), words) = (unmarked(&tight(&visible(text))), tight(&visible(words)));
-    let there: Vec<String> =
-        wholes(&text, &borders, &words).map(|at| sentence(&text, at)).collect();
+    let there = wholes(&text, &borders, &words).filter(|at| !is_cut(&text, *at, &words));
+    let there: Vec<String> = there.map(|at| sentence(&text, at)).collect();
     if !there.is_empty() {
         return Quote::There(there);
     }
     let (word, (small, places)) = (folded(&words), folded_with_places(&text));
-    match wholes(&small, &[], &word).next().and_then(|at| places.get(at)) {
+    let nearly = wholes(&small, &[], &word).find(|at| !is_cut(&small, *at, &word));
+    match nearly.and_then(|at| places.get(at)) {
         Some(at) => Quote::Nearly(sentence(&text, *at)),
         None => Quote::Absent(nearest(&text, &word)),
     }

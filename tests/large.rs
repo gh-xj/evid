@@ -118,6 +118,36 @@ fn e194_two_projects_of_one_name_share_an_outside_folder() {
     }
 }
 
+/// One line with thousands of citations, as a program writes it, and odd marks behind each, or none
+/// at all: each citation is judged, and the time grows with the length of the line, not faster.
+#[test]
+fn a_long_line_full_of_citations_and_odd_marks_takes_no_time() {
+    let world = project();
+    world.write("work/a.txt", b"one two three\n");
+    let cite = add(&world, &["a.txt", "--in", "T-1"]);
+    let digits = cite.split('.').nth(2).unwrap().to_owned();
+    let pages: Vec<(&str, String, &str)> = vec![
+        ("nothing between them", format!("{cite}#1x"), ""),
+        ("a list without blanks", format!("\"{cite}\","), ""),
+        ("a straight mark that opens another", format!("{cite} \"a (\"b "), ""),
+        ("marks that never close", format!("{cite} \u{201c}one \u{201c}two "), ""),
+        ("a comment behind each", format!("{cite} \"one two\" // "), ""),
+        ("line ends of a string", format!("\\n> {cite} \\\"one two\\\""), ""),
+        ("digits alone", format!("{digits} \"one two\" "), ""),
+        ("marks before the line", format!("{cite} \"one two\" "), "> // "),
+    ];
+    // One after the other: all at once they would wait for each other.
+    let many = 10_000;
+    for (number, (name, one, lead)) in pages.into_iter().enumerate() {
+        let (file, lead) =
+            (format!("page-{number}.md"), lead.repeat(if lead.is_empty() { 0 } else { many }));
+        world.write(&format!("work/{file}"), (lead + &one.repeat(many)).as_bytes());
+        let said = evid(&world, &["check", &file]);
+        assert!(matches!(said.end, End::Exit(0..=3)), "{name}: {:?}", said.end);
+        assert!(said.out().contains(&many.to_string()), "{name}: {}", said.out());
+    }
+}
+
 // After a store of a big file has been interrupted two or more times in a row, the same store tried
 // again succeeds with no person touching the disk
 #[test]

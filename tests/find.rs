@@ -694,3 +694,29 @@ fn a_day_that_is_asked_for_finds_the_version_of_that_day() {
     assert_eq!(of("2025-05-05"), ["the fee is 44"]);
     assert_eq!(lines(&["search", "fee", "--json"]), ["the fee is 44"], "no day: the newest");
 }
+
+/// A sentence that goes over a line end is cited by all its lines, so that the citation holds it.
+#[test]
+fn a_phrase_over_line_ends_is_cited_by_the_lines_from_its_first_to_its_last() {
+    let world = world();
+    let waived = b"Your fee\nYour annual\nfee is waived,\nsays Ann. The fee\nis 40.\n";
+    let waived = keep(&world, "p", "n.txt", waived);
+    let rows = b"item,note\nlease,annual\nfee,\"is\npaid\"\nend,x\n";
+    let rows = keep(&world, "p", "t.csv", rows);
+    for (cite, words, lines) in [
+        (&waived, "annual fee is waived", "#2-3"),
+        (&waived, "Your annual fee is waived, says", "#2-4"),
+        (&waived, "fee is 40.", "#4-5"),
+        (&waived, "is waived", "#3"),
+        (&rows, "annual fee", "#2-4"),
+    ] {
+        let phrase = format!("\"{words}\"");
+        let said = evid(&world, &["search", &phrase, "--in", cite, "--json"]);
+        let found = list(&said, "things");
+        let cites: Vec<&str> = found.iter().map(|hit| text(hit, "cite")).collect();
+        assert_eq!(cites, [format!("{cite}{lines}")], "{words}: {said:?}");
+        assert!(text(&found[0], "text").contains(words), "{words}: {said:?}");
+        let said = evid(&world, &["check", &format!("{}{lines} {phrase}", cite)]);
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+    }
+}

@@ -503,6 +503,13 @@ fn words_in_a_string_of_json_are_read_as_the_string_says() {
         ("x: \"C\\n「年费涨」\"", "absent"),
         ("x: \"C \\\"is 40\\\",\\n\\\"is 45\\\"\"", "absent"),
         ("x: \"* C\\n* \\\"is 45\\\" comes next\"", "none given"),
+        // Each line of it begins with the same marks there.
+        ("{\"t\":\"> C \\\"is 40 \\\\\\\\ a\\n> year.\\\"\"}", "there"),
+        ("{\"t\":\"> C \\\"is 40 \\\\\\\\ a\\n> month.\\\"\"}", "absent"),
+        ("{\"t\":\"So:\\n// see C “a\\n// year.”\"}", "there"),
+        ("{\"t\":\"So:\\n// see C “a\\n// month.”\"}", "absent"),
+        ("{\"t\":\"C 「年费免了。\\nThe end」\"}", "there"),
+        ("{\"t\":\"C 「年费免了。\\nNo end」\"}", "absent"),
     ] {
         assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
     }
@@ -652,7 +659,8 @@ fn a_tag_is_known_by_its_whole_name_and_a_template_may_hold_another() {
 fn what_colours_a_text_and_what_ends_itself_hides_no_words() {
     let world = world();
     let log = "test result: \x1b[32mok\x1b[0m. \x1b[1m45\x1b[0m passed\n\
-        \x1b]8;;https://ci.example/7\x1b\\run 7\x1b]8;;\x1b\\ took 12 s\n";
+        \x1b]8;;https://ci.example/7\x1b\\run 7\x1b]8;;\x1b\\ took 12 s\n\
+        \x1b[32mPASS\x1b(B\x1b[m done\n";
     let log = stored(&world, "run.log", log);
     let page = "<!doctype html><p>Intro</p><svg><style/><path/></svg><p>The fee is 45.</p>\
         <script src=\"a.js\" /></script><style>.a{}</style><p>Pay by May.</p>";
@@ -660,14 +668,16 @@ fn what_colours_a_text_and_what_ends_itself_hides_no_words() {
     let other = "<html><head><script src=\"a.js\" /></head><body>The fee is 45.</body></html>";
     let other = stored(&world, "other.xhtml", other);
     let text = format!(
-        "{log} \"ok. 45 passed\"\n{log} \"run 7 took 12 s\"\n{log} \"32\"\n\
+        "{log} \"ok. 45 passed\"\n{log} \"run 7 took 12 s PASS done\"\n{log} \"32\"\n\
          {page} \"The fee is 45.\"\n{page} \"Pay by May.\"\n{page} \".a{{}}\"\n\
          {other} \"The fee is 45.\"\n"
     );
     let all = ["there", "there", "absent", "there", "there", "absent", "there"];
     assert_eq!(judged(&world, &text), all);
-    let found = evid(&world, "search 45 passed");
-    assert!(found.out().starts_with("yes"), "{found:?}");
+    for words in ["45 passed", "PASS"] {
+        let found = evid(&world, &format!("search {words}"));
+        assert!(found.out().starts_with("yes"), "{found:?}");
+    }
 }
 
 #[test]
@@ -701,4 +711,123 @@ fn a_row_whose_cell_goes_over_lines_is_one_row_for_a_search() {
     let agents = stored(&world, "agents.csv", agents);
     let text = format!("{agents} \"200\"\n{agents} \"300\"\n");
     assert_eq!(judged(&world, &text), ["there", "there"]);
+}
+
+/// Who quotes a sentence with quotation marks in it writes them as they stand there. A mark that
+/// finds no other ends the words, as on a pipe of 12".
+#[test]
+fn straight_marks_within_straight_marks_are_a_part_of_the_words() {
+    let world = world();
+    let text = "We charge \"nothing\" at all.\n\"No\" was the answer (or \"yes\").\nA 12\" pipe.\n";
+    let cite = stored(&world, "a.txt", text);
+    for (words, expected) in [
+        ("\"We charge \"nothing\" at all.\"", "there"),
+        ("\"We charge \"nothing\" for it.\"", "absent"),
+        ("\"\"No\" was the answer\"", "there"),
+        ("\"\"No\" was an answer\"", "absent"),
+        ("\"the answer (or \"yes\").\"", "there"),
+        ("\"the answer (or \"maybe\").\"", "absent"),
+        ("\"We charge \"nothing", "there"),
+        ("\"We charge \" and then \"more\"", "there"),
+        ("\"We charge\" and \"more\"", "there"),
+        ("\"A 12\" pipe", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} {words}\n\nMore.\n")), [expected], "{words}");
+    }
+    // A table of cells writes each mark of a cell twice.
+    for (words, expected) in [("one \"\"We charge\"\"", "none given"), ("\"\"at all\"\"", "there")]
+    {
+        let cell = format!("1,\"see {cite} {words}\",2\n");
+        assert_eq!(judged(&world, &cell), [expected], "{cell}");
+    }
+    let cell = format!("1,\"{cite} \"\"at last\"\", \"\"at all\"\"\",2\n");
+    assert_eq!(judged(&world, &cell), ["absent"], "{cell}");
+}
+
+/// A comment may begin behind code, and some have one more sign behind their marks.
+#[test]
+fn the_marks_of_a_comment_behind_code_and_of_a_manual_are_no_words() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "one two three four\n");
+    for text in [
+        "x := 1 // C \"one two\n       // three\"",
+        "x = 1  # C \"one two\n       # three\"",
+        "select 1 -- C \"one two\n         -- three\"",
+        "mov a, b ; C\n         ; \"one two\n         ; three\"",
+        "x = 1; /* C \"one two\n        * three\" */",
+        "+x := 1 // C \"one two\n+       // three\"",
+        "//! C \"one two\n//! three\"",
+        "///< C \"one two\n///< three\"",
+        "#' C \"one two\n#' three\"",
+        "#: C \"one two\n#: three\"",
+        "#| C \"one two\n#| three\"",
+        "| C \"one two\n| three\"",
+        "> | C \"one two\n> | three\"",
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), ["there"], "{text}");
+        let wrong = text.replace("three", "five").replace('C', &cite);
+        assert_eq!(judged(&world, &wrong), ["absent"], "{text}");
+    }
+}
+
+/// What a short quote leaves out can turn the meaning round. Who searches for a part sees the line.
+#[test]
+fn a_word_that_goes_on_behind_a_hyphen_or_an_apostrophe_is_not_whole() {
+    let world = world();
+    let text = "We can't refund a non-refundable deposit, tax-free.\nIt won\u{2019}t change.\n\
+                The bank's fee: 30_000 or 1_000_000.\nis_not_admin = True\n\
+                img_001_002 of 2026_001, COVID-19, a re- entry, _waived_\n";
+    let cite = stored(&world, "a.txt", text);
+    for (words, expected) in [
+        ("We can", "absent"),
+        ("We can't refund", "there"),
+        ("It won", "absent"),
+        ("The bank", "there"),
+        ("refundable deposit", "absent"),
+        ("non-refundable deposit", "there"),
+        ("deposit, tax", "absent"),
+        ("WE CAN", "absent"),
+        ("admin = True", "absent"),
+        ("is_not_admin", "there"),
+        ("30", "absent"),
+        ("000", "absent"),
+        ("1_000", "absent"),
+        ("1_000_000", "there"),
+        ("001", "absent"),
+        ("2026_001", "there"),
+        ("COVID", "there"),
+        ("entry", "there"),
+        ("waived", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+    for (word, count) in [("refundable", 1), ("admin", 1), ("30", 0), ("2026", 1)] {
+        let said = evid(&world, &format!("search {word} --json")).json();
+        let hits = said["things"].as_array().unwrap().iter();
+        assert_eq!(hits.filter(|hit| hit["loosened"] == "").count(), count, "{word}: {said}");
+    }
+}
+
+/// A blank of another width is one, and lines that are named in a way of their own are not
+/// passed over together with the words behind them.
+#[test]
+fn words_behind_a_wide_blank_or_an_odd_range_are_compared() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "one two three\n");
+    for behind in [
+        "\u{3000}「W」",
+        "\u{a0}\"W\"",
+        "\u{202f}\u{200b}\"W\"",
+        "#1\u{ff5e}1 \"W\"",
+        "#1\u{301c}1 \"W\"",
+        "#1\u{ff0d}1 \"W\"",
+        "#1\u{2011}1 \"W\"",
+        "#1\u{2212}1 \"W\"",
+        "\u{ff03}1 \"W\"",
+    ] {
+        for (words, expected) in [("one two", "there"), ("one six", "absent")] {
+            let text = format!("{cite}{}\n", behind.replace('W', words));
+            assert_eq!(judged(&world, &text), [expected], "{text}");
+        }
+    }
 }
