@@ -342,7 +342,11 @@ pub fn facts<'s>(story: &Story<'s>, thing: &Thing<'s>, name: &str) -> Vec<Fact> 
     }
     if thing.last().is_none() {
         let yet = if story.shelf.is_in_work { " yet, and an evid is at work" } else { "" };
-        tell("note", "none".into(), format!("no note tells of it{yet}"));
+        // One that nobody could read may well tell of it.
+        let is_read = story.shelf.missed_in(&thing.at.place).is_empty();
+        let (word, of) =
+            if is_read { ("none", "") } else { ("could not look", " that could be read") };
+        tell("note", word.into(), format!("no note{of} tells of it{yet}"));
     }
     for doubt in doubts(story, thing, name) {
         tell("doubt", doubt.as_str().into(), format!("doubt: {doubt}"));

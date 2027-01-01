@@ -204,6 +204,26 @@ fn e161_unreadable_notes_stop_neither_storing_nor_checking() {
     assert_eq!(added.out().lines().count(), 1, "{added:?}");
 }
 
+/// A thing may have come from another computer before the notes that tell of it. That no note tells
+/// of it is said only when all were read.
+#[test]
+fn what_notes_may_tell_that_nobody_could_read_is_not_called_untold() {
+    let world = project();
+    store(&world, "a.txt", b"a\n", &["--in", "p"]);
+    let notes = world.listing("work/.evid/p");
+    let notes = notes.lines().find(|l| l.starts_with("notes.")).unwrap();
+    fs::remove_dir_all(world.path("work/.evid/.notes")).unwrap();
+    world.set_mode(&format!("work/.evid/p/{notes}"), 0o000);
+    let unread = evid(&world, &["check", "--json"]);
+    assert_eq!(unread.end, End::Exit(3), "{unread:?}");
+    assert_eq!(things(&unread)[0]["note"], "could not look", "{unread:?}");
+    world.set_mode(&format!("work/.evid/p/{notes}"), 0o600);
+    fs::remove_file(world.path(&format!("work/.evid/p/{notes}"))).unwrap();
+    let none = evid(&world, &["check", "--json"]);
+    assert_eq!(none.end, End::Exit(0), "{none:?}");
+    assert_eq!(things(&none)[0]["note"], "none", "{none:?}");
+}
+
 // When two computers store into one shared folder in the same moment, even under one name and even
 // as the first file under that name, then after the sync both originals are whole under their own
 // hashes, each can be cited and opened from either computer, the sync service has made no conflict
