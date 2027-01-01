@@ -397,7 +397,7 @@ fn the_marks_that_begin_each_line_of_a_quotation_or_a_comment_are_no_words() {
         "> > C\n> > \"one two\n> > three\"",
         "  // C \"one two\n  // three\"",
         "// C\n// \"one two\n// three\"",
-        " * C \"one two\n * three\"",
+        "/*\n * C \"one two\n * three\"\n */",
         "# C \"one\n# two\n# three\"",
         "+C \"one two\n+three\"",
         "- C \"one two\n  three\"",
