@@ -14,7 +14,7 @@ use crate::surface::{JSON, TEXT};
 use crate::tell::{facts, opened, row, size};
 use crate::text::{NoWords, Rest, some_lines, units};
 use crate::what::{self, Meant, Reach, shell_path};
-use crate::{Exit, cite, view};
+use crate::{Exit, view};
 
 /// So much is written to a screen at most.
 const SCREEN: u64 = 1_000_000;
@@ -25,7 +25,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         return Answer::refused("one thing at a time: write evid cat WHAT");
     };
     // Digits say which bytes are meant. Of a name, a newer version may lie where nobody could look.
-    let is_cite = matches!(cite::read(what), Ok(Some(_)));
+    let is_cite = matches!(what::cited(what), Ok(Some(_)));
     let spoils = if is_cite { Exit::NotUnderstood } else { Exit::Yes };
     what::about(what, Reach::Own, |story, meant, lines| match meant {
         // What a failed command printed is no version of its name.

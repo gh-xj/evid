@@ -1,6 +1,6 @@
 //! `evid add`: hands things over, and says of each what is worth knowing right then.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -55,9 +55,62 @@ struct Ask<'a> {
     place: Place,
     files: Files,
     told: Told,
+    /// So many things were handed over, or meant to be.
+    meant: usize,
     stored: Vec<(Store, Stored)>,
     missed: Vec<Missed>,
     said: Vec<String>,
+}
+
+/// An original that is handed over again, and that a command printed which failed, or that evid
+/// did not finish. It stays that, whatever its place or its name is now.
+struct Failure {
+    file: FileName,
+    name: String,
+    /// How it ended, as a name says it.
+    mark: String,
+    seen: Vec<(&'static str, Value)>,
+}
+
+impl Failure {
+    /// Those among some files, by their paths: the notes of their own stores tell.
+    fn among(files: &[(PathBuf, Place)]) -> BTreeMap<&Path, Failure> {
+        let mut stores: BTreeMap<PathBuf, Vec<(&Path, Original)>> = BTreeMap::new();
+        for (path, _) in files {
+            let real = fs::canonicalize(path).unwrap_or_default();
+            let root = real.ancestors().find(|folder| folder.ends_with(FOLDER));
+            let at = root.and_then(|root| real.strip_prefix(root).ok()?.to_str());
+            if let Some((root, at)) = root.zip(at.and_then(Original::read)) {
+                stores.entry(root.to_owned()).or_default().push((path, at));
+            }
+        }
+        let mut all = BTreeMap::new();
+        for (root, some) in stores {
+            let digits = some.iter().map(|(_, at)| at.file.digits.clone()).collect();
+            let shelf = Shelf::read(&Store::new(root), &Scope { digits, ..Scope::default() });
+            let story = Story::of(&shelf);
+            for (path, at) in some {
+                let last = story.thing(&at).and_then(Thing::last).filter(|line| line.failed());
+                all.extend(last.map(|line| {
+                    let (mut keys, name) = (line.keys(), line.get("name").to_owned());
+                    let seen = ["ran", "exit"].map(|key| (key, keys.remove(key).into()));
+                    (path, Failure { file: at.file, name, mark: line.mark(), seen: seen.into() })
+                }));
+            }
+        }
+        all
+    }
+
+    /// The same once more, by the name that is told, if one is.
+    fn again(&self, one: Handed, told: &str) -> Handed {
+        let (name, shown) = if told.is_empty() {
+            (self.name.clone(), self.file.given())
+        } else {
+            (told.to_owned(), with(told, &self.mark))
+        };
+        let seen = one.seen.into_iter().chain(self.seen.clone()).collect();
+        Handed { name, shown, seen, ..one }
+    }
 }
 
 impl<'a> Ask<'a> {
@@ -119,8 +172,8 @@ impl<'a> Ask<'a> {
             quotes: asked.values(&QUOTE).map(str::to_owned).collect(),
         };
         let (store, place, said) = (spot.store, spot.place, spot.said);
-        let (stored, missed) = (Vec::new(), Vec::new());
-        Ok(Ask { asked, store, place, files, told, stored, missed, said })
+        let (meant, stored, missed) = (0, Vec::new(), Vec::new());
+        Ok(Ask { asked, store, place, files, told, meant, stored, missed, said })
     }
 
     fn has_streams(&self) -> bool {
@@ -175,6 +228,7 @@ impl<'a> Ask<'a> {
 
     fn store(mut self) -> Answer {
         let files = mem::take(&mut self.files);
+        self.meant = files.found.len() + files.missed.len() + files.passed.len();
         self.missed.extend(files.missed);
         let passed = files
             .passed
@@ -191,12 +245,16 @@ impl<'a> Ask<'a> {
         };
         let mended = "what keeps git out of the store was gone, and is back";
         self.said.extend(made.is_mended.then(|| mended.to_owned()));
-        let mut count = 0;
+        let (mut count, failures) = (0, Failure::among(&files.found));
         for some in files.found.chunks(AT_ONCE) {
             let mut handed = Vec::new();
             for (path, place) in some {
-                match intake::file(&self.store, path, place, self.file_name()) {
-                    Ok(one) => handed.push(one),
+                let (told, old) = (self.file_name(), failures.get(path.as_path()));
+                match intake::file(&self.store, path, place, told) {
+                    Ok(one) => handed.push(match old {
+                        Some(old) => old.again(one, told),
+                        None => one,
+                    }),
                     Err(why) => {
                         count += 1;
                         let why = refused.clone().unwrap_or(why);
@@ -335,6 +393,7 @@ impl<'a> Ask<'a> {
     ) -> Option<Handed> {
         let (place, name) = (self.place.clone(), name.to_owned());
         let shown = if mark.is_empty() { name.clone() } else { with(&name, mark) };
+        self.meant += 1;
         match kept {
             Ok((staged, why)) => {
                 self.missed.extend(why.map(|why| Missed::new(self.store.cite(&place), why)));
@@ -399,7 +458,8 @@ impl<'a> Ask<'a> {
         } else {
             let is_new = self.stored.iter().filter(|(_, one)| one.is_new).count();
             let big = size(self.stored.iter().map(|(_, one)| one.size).sum());
-            let (count, not) = (self.stored.len(), self.missed.len());
+            let count = self.stored.len();
+            let not = self.meant.saturating_sub(count);
             let (all, known) = (many(count, "thing"), count - is_new);
             let all = format!("{all}, {big}: {is_new} new, {known} already here");
             answer.aside.push(format!("{all}, {not} not stored"));

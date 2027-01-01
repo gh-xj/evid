@@ -495,3 +495,26 @@ fn e187_nothing_in_a_store_is_open_to_others_even_under_an_open_umask() {
     }
     assert_eq!(fs::metadata(world.path("home/.evid")).unwrap().permissions().mode() & 0o077, 0);
 }
+
+/// An evid that keeps its views in a new folder guards that too, and nothing was taken away.
+#[test]
+fn a_new_folder_for_views_is_no_sign_that_something_was_gone() {
+    let world = World::empty();
+    world.folder("work/.evid");
+    world.write("work/a.txt", b"The fee is waived.\n");
+    world.write("work/b.html", b"<p>The fee is <b>40</b>.\n");
+    let line = |line: &str| {
+        let said = run(world.sh("work", line));
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+        said.err().to_owned()
+    };
+    line("evid add a.txt --in T-1 && evid add b.html --in T-2");
+    for before in ["", "evid search fee && "] {
+        let said = line(&format!("rm -r .evid/.text-*; {before}evid add a.txt --in T-1"));
+        assert!(!said.contains("gone"), "{said}");
+        assert!(line("ls -a .evid/.text-*").is_empty());
+        line("for views in .evid/.text-*; do test -f \"$views/.git/HEAD\"; done");
+    }
+    let said = line("rm -r .evid/T-2/.git; evid add a.txt --in T-1");
+    assert!(said.contains("is back"), "{said}");
+}

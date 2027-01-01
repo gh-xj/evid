@@ -159,7 +159,8 @@ impl Store {
             bytes::make_folder(&self.root, &self.root.join(folder))?;
         }
         let mut new = Vec::new();
-        let mut fresh = Vec::new();
+        // A search may have made the folder for views, or an older evid had another one.
+        let mut fresh = vec![self.root.join(TEXT)];
         for place in places {
             let outermost = self.root.join(place.outermost());
             if !outermost.is_dir() {

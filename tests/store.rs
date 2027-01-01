@@ -1293,3 +1293,52 @@ fn e035_one_unreadable_of_fifty_gets_its_own_verdict_and_the_others_theirs() {
     assert!(things(&store).iter().any(|t| t["cite"] == damaged.get(5..).unwrap()), "{store:?}");
     assert!(store.json()["missed"].to_string().contains(shut.get(5..).unwrap()), "{store:?}");
 }
+
+/// Who hands an original over once more, to add a quote or to put it with another task, does not
+/// make an answer of what a failed command printed, nor a whole thing of a piece.
+#[test]
+fn what_a_failed_command_printed_stays_that_when_it_is_handed_over_again() {
+    let world = project();
+    let line = "evid add --in T-1 --name orders.txt -- sh -c 'echo total 0; exit 4'";
+    let first = run(world.sh("work", line));
+    let cite = first.out().trim().to_owned();
+    let again = |words: &[&str]| {
+        let said = evid(&world, &[&["add", &cite], words].concat());
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+        said.out().split(" \"").next().unwrap().trim().to_owned()
+    };
+    let same = again(&["--in", "T-1", "--quote", "total 0", "--from", "the desk"]);
+    let other = again(&["--in", "T-2"]);
+    let named = again(&["--in", "T-3", "--name", "orders.txt"]);
+    for cite in [&same, &other, &named] {
+        world.write("work/report.md", format!("None: {cite} \"total 0\"\n").as_bytes());
+        let said = evid(&world, &["check", "report.md"]);
+        assert!(said.err().contains("ended with 4"), "{cite}: {said:?}");
+    }
+    for what in ["T-1/orders.txt", "T-3/orders.txt"] {
+        let said = evid(&world, &["cat", what]);
+        assert_eq!((said.end, said.out()), (End::Exit(1), ""), "{what}: {said:?}");
+    }
+    // The same answer of a command that ended well is one.
+    let well = run(world.sh("work", &line.replace("exit 4", "exit 0")));
+    assert_eq!(well.end, End::Exit(0), "{well:?}");
+    assert_eq!(evid(&world, &["cat", "T-1/orders.txt"]).out(), "total 0\n");
+    let well = evid(&world, &["add", well.out().trim(), "--in", "T-4"]);
+    assert_eq!(evid(&world, &["cat", "T-4/orders.txt"]).out(), "total 0\n", "{well:?}");
+}
+
+/// What was passed over in a folder was not stored; and that a command failed does not make one
+/// of its outputs less.
+#[test]
+fn the_sum_counts_what_was_not_stored_and_nothing_else() {
+    let world = project();
+    world.write("work/f/a.txt", b"one\n");
+    world.write("work/f/b.txt", b"two\n");
+    let said = run(world.sh("work", "mkfifo f/p; ln -s . f/back; evid add f --in F"));
+    assert!(said.err().contains("2 new, 0 already here, 2 not stored"), "{said:?}");
+    let said = run(world.sh("work", "evid add --in G -- sh -c 'echo out; echo err >&2; exit 2'"));
+    assert!(said.err().contains("2 new, 0 already here, 0 not stored"), "{said:?}");
+    let line = "evid add - none.txt --in H -- sh -c 'echo out; echo err >&2' </dev/null";
+    let said = run(world.sh("work", line));
+    assert!(said.err().contains("3 new, 0 already here, 1 not stored"), "{said:?}");
+}

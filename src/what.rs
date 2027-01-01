@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::Exit;
 use crate::answer::{Answer, Row, many};
-use crate::cite;
+use crate::cite::{self, Cite};
 use crate::name::{FileName, Original, Place, folded, join_path, loose};
 use crate::scope::Scope;
 use crate::shelf::Shelf;
@@ -150,6 +150,23 @@ fn is_found(story: &Story, text: &str) -> bool {
     }
 }
 
+/// The citation that a WHAT is, if it is one; or what stands there as a line and names none. The
+/// name of a file may begin with sixteen digits too: of a card, or as a site calls a picture.
+pub fn cited(text: &str) -> Result<Option<Cite>, String> {
+    let is_name = |cite: &Cite| {
+        let (path, rest) = split(text);
+        let stores = stores(path).unwrap_or_default();
+        let digits = BTreeSet::from([cite.file.digits.clone()]);
+        let lies = |store: &Store| !Shelf::with_digits(store, &digits).is_empty();
+        let has_name = |store: &Store| {
+            let shelf = read(store, rest, Reach::Own);
+            !matches!(find(&Story::of(&shelf), rest), Ok(Meant::Nothing))
+        };
+        !stores.iter().any(lies) && stores.first().is_some_and(has_name)
+    };
+    Ok(cite::read(text)?.filter(|cite| !cite::goes_on(text, cite) || !is_name(cite)))
+}
+
 /// Reads the store that a WHAT is about, and lets `tell` answer of what is meant there, with
 /// the lines behind `#`. Digits are looked for in all the stores that they may mean.
 pub fn about(
@@ -157,7 +174,7 @@ pub fn about(
     reach: Reach,
     tell: impl FnOnce(&Story, Meant, Option<(usize, usize)>) -> Answer,
 ) -> Answer {
-    let cite = match cite::read(text) {
+    let cite = match cited(text) {
         Ok(cite) => cite,
         Err(odd) => {
             let how = "write #88 or #120-134, or nothing for the whole of it";

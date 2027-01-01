@@ -834,3 +834,41 @@ fn a_file_that_is_called_by_its_own_digits_keeps_them_as_its_name() {
     assert_eq!(listed.len(), 2, "{listed:?}");
     assert!(listed.iter().all(|thing| thing.get("newer").is_none()), "{listed:?}");
 }
+
+/// A name may begin with sixteen digits that are no hash: of a card, or as a site calls a picture.
+#[test]
+fn a_name_that_begins_with_sixteen_digits_is_found_by_itself() {
+    let world = world();
+    for (number, name) in [
+        "1234567890123456 receipt.pdf",
+        "3f9c2ab1deadbeef_large.jpg",
+        "3f9c2ab1deadbeef@2x.png",
+        "3f9c2ab1deadbeef (1).png",
+        "3f9c2ab1deadbeef-1.json",
+        "3f9c2ab1deadbeef.min.js",
+        "3f9c2ab1deadbeef.tar.gz",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let bytes = format!("{number} walrus\n");
+        let cite = keep(&world, "T", name, bytes.as_bytes());
+        for what in [(*name).to_owned(), format!("T/{name}"), format!(".evid/T/{name}"), cite] {
+            assert_eq!(evid(&world, &["cat", &what]).out(), bytes, "{what}");
+            let said = evid(&world, &["search", "walrus", "--in", &what]);
+            assert_eq!(said.end, End::Exit(0), "{what}: {said:?}");
+        }
+        let marked = evid(&world, &["add", &format!("T/{name}"), "--wrong", "a trial"]);
+        assert_eq!(marked.end, End::Exit(0), "{name}: {marked:?}");
+        let said = evid(&world, &["cat", &format!("T/{name}")]);
+        assert_eq!(said.end, End::Exit(1), "{name}: {said:?}");
+    }
+    // The digits of an original lead to it, whatever stands behind them.
+    let cite = keep(&world, "T", "fees.txt", b"The fee is waived.\n");
+    let digits = cite.rsplit('.').nth(1).unwrap();
+    for what in
+        [digits.to_owned(), format!("{digits} \"The fee is waived.\""), format!("{digits}#1")]
+    {
+        assert_eq!(evid(&world, &["cat", &what]).out(), "The fee is waived.\n", "{what}");
+    }
+}

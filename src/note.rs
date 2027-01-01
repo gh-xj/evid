@@ -165,6 +165,11 @@ impl Line {
         format!("the command that printed it ended with {exit}")
     }
 
+    /// The same for a name: `EXIT1`, or `CUT`.
+    pub fn mark(&self) -> String {
+        if self.exit == CUT { "CUT".to_owned() } else { format!("EXIT{}", self.exit) }
+    }
+
     /// Whether it tells of no look: a command that ended badly printed it, or nothing came on
     /// standard input. Of a file its date is known, and it may be empty.
     pub fn is_no_look(&self) -> bool {
