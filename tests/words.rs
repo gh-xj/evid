@@ -884,7 +884,7 @@ fn a_word_that_goes_on_behind_a_hyphen_or_an_apostrophe_is_not_whole() {
         ("001", "absent"),
         ("2026_001", "there"),
         ("COVID", "there"),
-        ("entry", "there"),
+        ("entry", "could not look"),
         ("waived", "there"),
     ] {
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
@@ -896,35 +896,65 @@ fn a_word_that_goes_on_behind_a_hyphen_or_an_apostrophe_is_not_whole() {
     }
 }
 
-/// A line may end within a word that has a hyphen, or that got one there. Half of it says something
-/// else, and the whole of it is what a reader sees.
+/// A hyphen that touches a word on one side only may part it, belong to it, or stand for a dash, as
+/// in `non-` above `refundable`, in `pre- and post-sale`, `O-` and `waived- see`. Nobody can tell
+/// which: evid says so, and that the words are there with what is on its other side. The word that
+/// it parts is there as a whole.
 #[test]
-fn a_word_that_a_line_end_parts_is_whole_only_as_a_whole() {
+fn words_beside_a_hyphen_that_touches_one_side_only_may_be_a_part_of_one() {
     let world = world();
     let text = "This fare is non-\nrefundable. A long re-\n  fund period, pre-\r\npaid: -\n30 points.\n\
                 > It is tax-\n> deductible, and a big dis\u{ad}\ncount.\n\
-                It is un-**limited**, **re**-sold -\nnow.\n";
+                It is un-**limited**, **re**-sold -\nnow. All pre- and post-sale help--\nalways.\n\
+                It is **un**-\nchanged. Blood type: O-\nDonors are welcome: bring form W-2.\n\
+                Rated BBB+ by C# users for 12+ months, 年费+利息, fare+tax.\n";
     let cite = stored(&world, "a.txt", text);
     for (words, expected) in [
-        ("refundable", "absent"),
-        ("Refundable", "absent"),
-        ("This fare is non", "absent"),
+        ("refundable", "could not look"),
+        ("Refundable", "nearly"),
+        ("This fare is non", "could not look"),
         ("This fare is non-", "there"),
         ("fare is non- refundable. A long", "there"),
         ("fare is non-refundable. A long", "there"),
         ("A long refund period", "there"),
-        ("fund period", "absent"),
-        ("paid", "absent"),
+        ("fund period", "could not look"),
+        ("paid", "could not look"),
         ("prepaid", "there"),
         ("30 points", "there"),
-        ("deductible", "absent"),
+        ("deductible", "could not look"),
         ("It is tax-deductible", "there"),
         ("a big discount", "there"),
+        ("count", "could not look"),
         ("limited", "absent"),
         ("sold", "absent"),
         ("now", "there"),
+        ("and post-sale help", "could not look"),
+        ("pre- and post-sale help", "there"),
+        ("always", "there"),
+        ("changed", "could not look"),
+        ("Blood type: O", "could not look"),
+        ("Donors are welcome", "could not look"),
+        ("O- Donors are welcome", "there"),
+        ("bring form W", "there"),
+        ("bring form W-2", "there"),
+        ("Rated BBB", "absent"),
+        ("Rated BBB+", "there"),
+        ("by C", "absent"),
+        ("for 12", "absent"),
+        ("年费", "there"),
+        ("fare", "there"),
     ] {
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+    // A page shows a line end as a blank, and JSON has it as `\n`.
+    for (name, text) in [
+        ("a.html", "<p>This fare is non-\nrefundable."),
+        ("b.html", "<b>This fare is non-</b>\nrefundable."),
+        ("a.json", "{\"text\": \"This fare is non-\\nrefundable.\"}\n"),
+    ] {
+        let cite = stored(&world, name, text);
+        let said = judged(&world, &format!("{cite} \"refundable\"\n{cite} \"non-refundable\"\n"));
+        assert_eq!(said, ["could not look", "there"], "{name}");
     }
 }
 
