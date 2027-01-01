@@ -191,8 +191,9 @@ fn a_letter_in_several_forms_is_read_in_each_of_them() {
     let part = |kind: &str, text: &str| format!("--b\nContent-Type: {kind}\n\n{text}\n");
     let forms = part("text/plain", "the plain form")
         + &part("text/html", "<p>the <b>shown</b> form</p>")
+        + &part("text/x-watch-html", "<p>the <b>small</b> form</p>")
         + &part("text/calendar", "SUMMARY:the visit");
-    let hung = part("application/pdf; name=\"fees.pdf\"", "%PDF")
+    let hung = part("application/pdf; name=\"fees.pdf\"", "%PDF-1.4")
         + &part("image/png; name=\"logo.png\"", "-");
     let letter = |kind: &str, parts: &str| {
         format!("Subject: s\nContent-Type: multipart/{kind}; boundary=b\n\n{parts}--b--\nend\n")
@@ -205,6 +206,7 @@ fn a_letter_in_several_forms_is_read_in_each_of_them() {
         // Which form a reader saw, nobody knows; and one may say what the others leave out.
         (&invited, "the plain form", "there"),
         (&invited, "the shown form", "there"),
+        (&invited, "the small form", "there"),
         (&invited, "the visit", "there"),
         (&invited, "end", "absent"),
         // It may stand in the page that hangs on it, but not in a picture that signs it.

@@ -530,7 +530,7 @@ fn again(story: &Story, (thing, name): (&Thing, &str), when: &str) -> String {
 fn new_lines(story: &Story, before: &Thing, thing: &Thing) -> Option<String> {
     let lines = |thing: &Thing| -> Option<Vec<String>> {
         let words = view::open(&story.shelf.store, &story.path(thing), &thing.at).ok()?;
-        let is_lines = matches!(words.units, Units::Lines | Units::Cells | Units::Messages);
+        let is_lines = matches!(words.units, Units::Lines | Units::Cells(_) | Units::Messages);
         let words = Some(words).filter(|_| is_lines && thing.size() < COUNTED);
         Some(view::all(words?).ok()?.lines().map(str::to_owned).collect())
     };

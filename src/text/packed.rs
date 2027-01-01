@@ -448,7 +448,7 @@ fn one_line(words: &str) -> String {
 
 /// The text that bytes are, if they are one: UTF-8, or UTF-16 with its mark or with a zero in
 /// nearly each pair, and no sign of control in it but tabs and line ends.
-fn text(bytes: &[u8]) -> Option<Cow<'_, str>> {
+pub(super) fn text(bytes: &[u8]) -> Option<Cow<'_, str>> {
     let (encoding, mark) = encoding_rs::Encoding::for_bom(bytes)
         .or_else(|| pairs(bytes).map(|encoding| (encoding, 0)))
         .unwrap_or((encoding_rs::UTF_8, 0));
@@ -486,7 +486,7 @@ fn is_control(sign: char) -> bool {
 fn read(text: &str, deep: usize) -> String {
     let head = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
     if is_mail(text) {
-        mail::text(text.as_bytes())
+        mail::text(text.as_bytes(), deep)
     } else if is_page(head) {
         html::text(text)
     } else if is_json(head) {

@@ -557,9 +557,9 @@ impl Asks {
         let read = parts(&mut source, &mut |first, again, raw| {
             let shown = match units {
                 Units::Messages => Cow::Owned(json::seen(raw)),
-                Units::Cells => Cow::Owned(cells(raw)),
+                Units::Cells(b',') => Cow::Owned(cells(raw)),
                 Units::Paragraphs => Cow::Owned(without_own(raw)),
-                Units::Lines | Units::Letters => Cow::Borrowed(raw),
+                Units::Lines | Units::Cells(_) | Units::Letters => Cow::Borrowed(raw),
             };
             let (mut raws, mut starts, mut names) = (lines(raw), lines(&shown), Vec::new());
             if copy.is_none() && matches!(units, Units::Messages | Units::Paragraphs) {
@@ -568,8 +568,8 @@ impl Asks {
                 let some = shown.get(..end).unwrap_or_default().as_bytes();
                 unread += memchr::memmem::find_iter(some, UNREAD).count();
             }
-            if units == Units::Cells {
-                let rows = rows_of(raw);
+            if let Units::Cells(sign) = units {
+                let rows = rows_of(raw, sign);
                 let ends = rows.iter().skip(1).copied().chain([raws.len()]);
                 let of_row = |(at, end)| Some((first + at, first + end - 1));
                 names = rows.iter().zip(ends).map(of_row).collect();

@@ -19,9 +19,9 @@ what `format.md` says already is not said again.
   else 3. A picture, a sound, a film, a thing in a format that nothing here reads has no words: it is looked
   at by its name and notes, counted, and spoils nothing. One that should have words and gives none (a PDF
   under a password) was missed. So was a text that is not UTF-8 and does not say what it is: it is read by a
-  guess (GB18030 or windows-1252), so that what is found in it is there, and what is not found may be. A file,
-  an original or notes, whose bytes are not on this computer (a sync service holds them) is never opened:
-  missed.
+  guess (UTF-8 with what is broken in it, GB18030 or windows-1252), so that what is found in it is there, and
+  what is not found may be. A file, an original or notes, whose bytes are not on this computer (a sync service
+  holds them) is never opened: missed.
 - `--json` prints the same answer as one object: `answer`, `exit`, `evid` (the build), `store`, `say` (the
   sentences), `missed` (`what`, `why`), and `things`, all of them where a sentence names only some; of a check
   also `doubtful`, how many things or citations are in doubt. Of an original: the keys of its note, and of the
@@ -171,18 +171,18 @@ what `format.md` says already is not said again.
   1 MB and nothing that is not text, but says where the file lies, its size, and `> FILE`. A file into which all
   of the original went, and nothing else, gets its date: stored again, it is an old copy and not a new version.
 - `search` looks at lines: a row of a table or of JSON lines, a message, a paragraph of a page. It finds those
-  that have all the words, at least one of them in the line itself, the others there or in the name of the thing
-  or its notes; and a thing that has them all in its name and notes alone. Words in quotes are one phrase;
-  capitals, width and accents do not matter; a word or a number does not match inside a longer one, but Chinese
-  needs no blanks. A comma parts two numbers in a table (`.csv`, if its rows agree on their commas more than on
-  `;` or tabs) and in a list of JSON, but not between quotation marks; and where the digits between more than
-  one are not grouped as those of a number are. Of several versions it takes the newest, of a place that was
-  asked the newest there, and with `--when` also the newest of those that came then; `--in T-12/fee-table.html`
-  looks into every version of that name, each with its time. For each line: the citation with its `#`, the line
-  (at most 2,000 characters round the words; what was cut is marked, and `cat` of the citation gives all), when,
-  from whom. A letter in a mailbox is a line here, and so is a row of a table whose cell goes over lines: its
-  `#` names the lines from its first to its last. Newest first, by the time that the line tells, else that of
-  the thing. Without words it lists what fits the conditions.
+  that have all the words, at least one of them in the line itself, the others there or in the name of the
+  thing or its notes; and a thing that has them all in its name and notes alone. Words in quotes are one
+  phrase; capitals, width and accents do not matter; a word or a number does not match inside a longer one,
+  but Chinese needs no blanks. A comma parts two numbers in a table (`.csv`, if its rows agree on their commas
+  more than on `;` or tabs; not `.tsv`) and in a list of JSON, but not between quotation marks; and where the
+  digits between more than one are not grouped as those of a number are. Of several versions it takes the
+  newest, of a place that was asked the newest there, and with `--when` also the newest of those that came
+  then; `--in T-12/fee-table.html` looks into every version of that name, each with its time. For each line:
+  the citation with its `#`, the line (at most 2,000 characters round the words; what was cut is marked, and
+  `cat` of the citation gives all), when, from whom. A letter in a mailbox is a line here, and so is a row of
+  a table whose cell goes over lines: its `#` names the lines from its first to its last. Newest first, by the
+  time that the line tells, else that of the thing. Without words it lists what fits the conditions.
 - `--from` and `--when` go by the notes, and by the sender and the time that a message tells: in a mail `From`
   and `Date`; in a JSON line `from`, `sender`, `author` or `name`, and `time`, `date`, `timestamp`, `created_at`
   or `at`. Asked for both, the notes answer with one and the same hand-over; if that is not the last, the line
@@ -300,7 +300,7 @@ what `format.md` says already is not said again.
   `.gitignore` and `.ignore` (then `git add -A` stops until the next `evid add` puts them back). What does take
   all of it is `git clean -ffdx`, and `git worktree remove` of a work tree that has a store of its own.
 - **A clone** has no store: a citation in it is answered with "could not look: no .evid above this text".
-- **A view of the words** (`.text-2`) is made by `add`, and by `search` where one is missing, for HTML, mail,
+- **A view of the words** (`.text-3`) is made by `add`, and by `search` where one is missing, for HTML, mail,
   JSON with escapes or packed strings, UTF-16, and, through `pdftotext` or `textutil` if they are there, for
   PDF (its rows once more at the end), RTF and Word. A few zeros in a log do no harm; where every fourth byte
   is one, or the rest is no UTF-8, there is no text. Before each letter of a mailbox stands `[lines 120-134]`,
@@ -308,7 +308,11 @@ what `format.md` says already is not said again.
   view first, and reads the original only if the words can stand in it: that one without them was damaged,
   `check` finds out. `check` of a store or a place works the words out once more and names a view that has
   others, but not one that `pdftotext` or `textutil` made: their next version may read the same page in
-  another way. Views that an older evid made (`.text-1`) are read no more, and `check` names their folder.
+  another way. Views that an older evid made (`.text-2`) are read no more, and `check` names their folder.
+- **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is
+  text in UTF-8 or UTF-16: a table, a page, JSON, another letter. All else is named
+  `[attached: NAME, not read]`: a PDF, a text in another encoding, one that is locked (PGP); a picture, a
+  sound or a film `no text`.
 - **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB for
   each processor. What must be held whole (a long line, a letter, a page) waits until all processors together
   hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a command about

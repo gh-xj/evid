@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use super::{LETTER, UNREAD, decode, guess, html, is_letter};
+use super::{HEAD, LETTER, UNREAD, attached, decode, guess, html, is_letter, is_utf8, is_wide};
 
 /// The lines at the head of a letter that somebody may look for.
 const SHOWN: [&str; 9] =
@@ -11,8 +11,8 @@ const SHOWN: [&str; 9] =
 const DEEP: usize = 12;
 
 /// The text of a letter; or of a mailbox with several, each behind a line that says which
-/// lines of the mailbox it is.
-pub(super) fn text(raw: &[u8]) -> String {
+/// lines of the mailbox it is. `deep` is how deep it lies within others.
+pub(super) fn text(raw: &[u8], deep: usize) -> String {
     let mut out = String::new();
     let ends = memchr::memmem::find_iter(raw, b"\nFrom ").map(|at| at + 1);
     let ends = ends.filter(|at| is_letter(raw) && raw.get(*at..).is_some_and(begins));
@@ -29,7 +29,7 @@ pub(super) fn text(raw: &[u8]) -> String {
             let head = memchr::memchr(b'\n', one).map_or(one.len(), |at| at + 1);
             one = one.get(head..).unwrap_or_default();
         }
-        letter(one, 0, &mut out);
+        letter(one, deep, &mut out);
         (start, line) = (*end, next);
     }
     out
@@ -61,40 +61,59 @@ fn letter(raw: &[u8], deep: usize, out: &mut String) {
 /// Adds the text of one part of a letter. What is not read is named.
 fn part(raw: &[u8], deep: usize, out: &mut String) {
     let (head, body) = split(raw);
-    let kind = field(&head, "content-type").unwrap_or("text/plain");
-    let is = |start: &str| kind.trim_start().to_ascii_lowercase().starts_with(start);
-    let border = parameter(kind, "boundary").filter(|_| is("multipart/"));
-    let mark = match () {
-        () if is("text/") => "]",
-        () if deep < DEEP && (border.is_some() || is("message/rfc822")) => "]",
-        () if ["image/", "audio/", "video/"].into_iter().any(is) => ", no text]",
-        () => UNREAD,
-    };
+    let kind = field(&head, "content-type").unwrap_or("text/plain").trim_start();
+    let is = |start: &str| kind.to_ascii_lowercase().starts_with(start);
     let place = field(&head, "content-disposition").unwrap_or_default();
     let name = parameter(place, "filename").or(parameter(kind, "name"));
-    if let Some(name) = name.or_else(|| (mark != "]").then(|| kind.to_owned())) {
-        out.push_str(&format!("[attached: {}{mark}\n", decoded_words(&name)));
+    let name = name.map(|name| decoded_words(&name));
+    let way = field(&head, "content-transfer-encoding").unwrap_or_default();
+    let border = parameter(kind, "boundary").filter(|_| is("multipart/"));
+    let is_letter = is("message/rfc822");
+    let words = match () {
+        () if is("text/") => Ok(written(kind, &undone(way, body))),
+        () if ["image/", "audio/", "video/"].into_iter().any(is) => Err(", no text]"),
+        () if deep >= DEEP => Err(UNREAD),
+        () if border.is_some() || is_letter => Ok(String::new()),
+        () if is("multipart/") => Err(UNREAD),
+        () => file(name.as_deref().unwrap_or_default(), way, body, deep).ok_or(UNREAD),
+    };
+    if let Some(name) = name.or_else(|| words.is_err().then(|| kind.to_owned())) {
+        out.push_str(&format!("[attached: {name}{}\n", words.as_ref().err().unwrap_or(&"]")));
     }
-    if mark != "]" {
-        return;
-    }
+    let Ok(words) = words else { return };
     if let Some(border) = border {
         // Of a letter in several forms each is read: one may say what the others leave out.
         let parts = pieces(body, &format!("--{border}")).into_iter();
-        return parts.for_each(|piece| part(piece, deep + 1, out));
+        parts.for_each(|piece| part(piece, deep + 1, out));
+    } else if is_letter {
+        letter(&undone(way, body), deep + 1, out);
+    } else {
+        out.push_str(&words);
+        out.push('\n');
     }
-    let body = undone(field(&head, "content-transfer-encoding").unwrap_or_default(), body);
-    if is("message/rfc822") {
-        return letter(&body, deep + 1, out);
-    }
+}
+
+/// The words of a part that is called a text.
+fn written(kind: &str, body: &[u8]) -> String {
     let charset = parameter(kind, "charset").unwrap_or_default().to_ascii_lowercase();
-    let text = decode(&body, &charset).unwrap_or_else(|| {
-        out.push_str(&format!("[a part, read by a guess{UNREAD}\n"));
-        guess(&body).decode(&body).0
-    });
-    let is_page = is("text/html") || is("text/x-amp-html");
-    out.push_str(&if is_page { html::text(&text) } else { text.replace("\r\n", "\n") });
-    out.push('\n');
+    let text = decode(body, &charset);
+    let guessed =
+        if text.is_none() { format!("[a part, read by a guess{UNREAD}\n") } else { String::new() };
+    let text = text.unwrap_or_else(|| guess(body).decode(body).0);
+    // `text/html`, and its kin for a phone and a watch.
+    let is_page = kind.split(';').next().unwrap_or_default().to_ascii_lowercase().contains("html");
+    guessed + &if is_page { html::text(&text) } else { text.replace("\r\n", "\n") }
+}
+
+/// The words of any other file that hangs on a letter, if it is a text: its beginning says so, and
+/// of a long one that is none not more is unpacked.
+fn file(name: &str, way: &str, body: &[u8], deep: usize) -> Option<String> {
+    let head = body.get(..HEAD).unwrap_or(body);
+    let end = memchr::memrchr(b'\n', head).map_or(head.len(), |at| at + 1);
+    let head = undone(way, head.get(..end)?);
+    let is_text = is_wide(&head) || !head.contains(&0) && is_utf8(&head);
+    let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    is_text.then(|| attached(ext, &undone(way, body), deep + 1)).flatten()
 }
 
 /// The fields at the head, each with its name in small letters and its lines made one.

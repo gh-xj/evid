@@ -29,6 +29,8 @@ pub const JOINT: char = '\u{1f}';
 pub const CELL: char = '\u{1e}';
 /// Stands for what a view leaves out of a long packed string.
 const LEFT_OUT: &str = "[...]";
+/// A text with this in it says something only to who has the key.
+const LOCKED: &str = "-----BEGIN PGP MESSAGE-----";
 /// So much of an original is looked at to see what it is.
 pub const HEAD: usize = 8 << 10;
 
@@ -37,8 +39,8 @@ pub const HEAD: usize = 8 << 10;
 pub enum Units {
     /// Lines, the same as those of the original.
     Lines,
-    /// The same, those of a table whose cells are parted by commas.
-    Cells,
+    /// The same, those of a table: its cells are parted by this sign.
+    Cells(u8),
     /// The same, but each is JSON, and may hide its words behind escapes, or packed in a string:
     /// what that holds stands behind its line.
     Messages,
@@ -64,9 +66,9 @@ impl Text {
     /// lines that evid itself put between them.
     pub fn marked(&self) -> String {
         match self.units {
-            Units::Cells => cells(&self.words),
+            Units::Cells(b',') => cells(&self.words),
             Units::Letters | Units::Paragraphs => without_own(&self.words),
-            Units::Lines | Units::Messages => self.words.clone(),
+            Units::Lines | Units::Cells(_) | Units::Messages => self.words.clone(),
         }
     }
 
@@ -146,7 +148,7 @@ pub fn of(
             }
             return Ok(made(words, Units::Paragraphs));
         }
-        Some(Hides::Mail) => return Ok(made(mail::text(some), Units::Letters)),
+        Some(Hides::Mail) => return Ok(made(mail::text(some, 0), Units::Letters)),
         Some(Hides::Html | Hides::Json) | None => {}
     }
     let (text, doubt) = match decode(some, "") {
@@ -165,6 +167,19 @@ pub fn of(
         _ => Text { is_made: false, ..made(text.into_owned(), plain(ext, bytes)) },
     };
     Ok(Text { is_made: text.is_made && doubt.is_empty(), doubt, ..text })
+}
+
+/// The words of a file that hangs on a letter `deep` within others, as they are when it lies by
+/// itself. None, if it is no text, or one that another program has to read, or that is locked.
+fn attached(ext: &str, bytes: &[u8], deep: usize) -> Option<String> {
+    let text = packed::text(bytes).filter(|text| !text.contains(LOCKED))?;
+    match hides(ext, text.as_bytes()) {
+        Some(Hides::For(..)) => None,
+        Some(Hides::Mail) => Some(mail::text(text.as_bytes(), deep)),
+        Some(Hides::Html) => Some(html::text(&text)),
+        Some(Hides::Json) => Some(json::read(&text, deep.min(packed::DEEP)).0),
+        None => Some(text.replace("\r\n", "\n")),
+    }
 }
 
 /// Whether messages can be read as they stand, line by line, as far as their beginning tells: no
@@ -197,11 +212,16 @@ fn rows(laid_out: &str) -> String {
     if rows.is_empty() { String::new() } else { format!("\n{ROWS}\n{}\n", rows.join("\n")) }
 }
 
-/// Lines, or those of a table: by its name, and if more of its first rows have as many commas
-/// as each other than have as many of another sign that parts cells. A title may stand before.
-/// A sign with a blank behind it is one of a sentence.
+/// Lines, or those of a table, as its name says. Its cells are parted by the sign that more of its
+/// first rows have as often as each other: a title may stand before, and a sign with a blank
+/// behind it is one of a sentence.
 fn plain(ext: &str, bytes: &[u8]) -> Units {
-    let mut quoted = Quoted::default();
+    if ext.eq_ignore_ascii_case("tsv") {
+        return Units::Cells(b'\t');
+    } else if !ext.eq_ignore_ascii_case("csv") {
+        return Units::Lines;
+    }
+    let mut quoted = Quoted::new(*b",;\t");
     let head = bytes.get(..HEAD).unwrap_or(bytes);
     let open = head.iter().enumerate().filter(|(at, _)| !quoted.goes_on(head, *at));
     let open: Vec<u8> = open.map(|(_, byte)| *byte).collect();
@@ -213,27 +233,32 @@ fn plain(ext: &str, bytes: &[u8]) -> Units {
         }
         rows.into_iter().filter(|(signs, _)| *signs > 0).map(|(_, rows)| rows).max()
     };
-    let is_table = ext.eq_ignore_ascii_case("csv") && alike(b',') > alike(b';').max(alike(b'\t'));
-    if is_table { Units::Cells } else { Units::Lines }
+    let sign = *b",;\t";
+    sign.into_iter().max_by_key(|sign| alike(*sign)).map_or(Units::Lines, Units::Cells)
 }
 
 /// Whether one is within the quotation marks of a cell. They begin where it does, there may be
 /// line ends in them, and two of them there are one that is meant.
-#[derive(Default)]
 struct Quoted {
+    /// What can stand before a cell, besides a line end.
+    signs: [u8; 3],
     is_within: bool,
     /// The second one of two.
     passed: Option<usize>,
 }
 
 impl Quoted {
+    fn new(signs: [u8; 3]) -> Quoted {
+        Quoted { signs, is_within: false, passed: None }
+    }
+
     /// Whether what stands at a place of a table is within them. All places have to be asked in
     /// their order, or at least those where one stands.
     fn goes_on(&mut self, table: &[u8], at: usize) -> bool {
         if table.get(at) == Some(&b'"') && self.passed != Some(at) {
             let before = table.get(..at).unwrap_or_default().iter().rev();
             let before = before.copied().find(|sign| *sign != b' ');
-            let begins = before.is_none_or(|sign| b",;\t\n".contains(&sign));
+            let begins = before.is_none_or(|sign| sign == b'\n' || self.signs.contains(&sign));
             let is_double = self.is_within && table.get(at + 1) == Some(&b'"');
             self.passed = is_double.then_some(at + 1);
             self.is_within = is_double || !self.is_within && begins;
@@ -245,7 +270,7 @@ impl Quoted {
 /// Marks each comma of a table that stands between two digits and parts two cells: it does so
 /// where it is not within quotation marks.
 pub fn cells(table: &str) -> String {
-    let (bytes, mut quoted) = (table.as_bytes(), Quoted::default());
+    let (bytes, mut quoted) = (table.as_bytes(), Quoted::new([b','; 3]));
     let places = memchr::memchr2_iter(b',', b'"', bytes);
     let places = places.filter(|at| !quoted.goes_on(bytes, *at) && parts_digits(bytes, *at));
     with_cells(table, places)
@@ -277,10 +302,11 @@ pub fn without_cells(mut text: String) -> String {
     text
 }
 
-/// The numbers of the lines, from 0, with which the rows of a table begin: a cell within
-/// quotation marks may go over some. One that is never closed goes over none.
-pub fn rows_of(table: &str) -> Vec<usize> {
-    let (mut rows, mut line, mut quoted) = (vec![0], 0, Quoted::default());
+/// The numbers of the lines, from 0, with which the rows of a table begin that has this sign
+/// between its cells: one within quotation marks may go over some. One that is never closed goes
+/// over none.
+pub fn rows_of(table: &str, sign: u8) -> Vec<usize> {
+    let (mut rows, mut line, mut quoted) = (vec![0], 0, Quoted::new([sign; 3]));
     for at in memchr::memchr2_iter(b'\n', b'"', table.as_bytes()) {
         let is_within = quoted.goes_on(table.as_bytes(), at);
         if table.as_bytes().get(at) == Some(&b'\n') {
@@ -343,9 +369,17 @@ fn page(text: &str, lines: Option<(usize, usize)>) -> String {
     all.get(own..).unwrap_or_default().trim_start().to_owned()
 }
 
-/// The encoding of a text that tells none: that of China, where what is not ASCII stands in
-/// pairs; else the one that browsers take.
+/// The encoding of a text that tells none: UTF-8, if fewer of its signs are broken than are not;
+/// that of China, where what is not ASCII stands in pairs; else the one that browsers take.
 fn guess(bytes: &[u8]) -> &'static encoding_rs::Encoding {
+    let (mut whole, mut broken) = (0, 0);
+    for chunk in bytes.utf8_chunks() {
+        whole += chunk.valid().chars().filter(|sign| !sign.is_ascii()).count();
+        broken += usize::from(!chunk.invalid().is_empty());
+    }
+    if whole > broken {
+        return encoding_rs::UTF_8;
+    }
     let runs = bytes.split(u8::is_ascii).filter(|run| !run.is_empty());
     let (pairs, others): (Vec<&[u8]>, Vec<&[u8]>) = runs.partition(|run| run.len() % 2 == 0);
     let is_broken = encoding_rs::GB18030.decode_without_bom_handling(bytes).1;

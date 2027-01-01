@@ -12,6 +12,8 @@ const BLOCKS: &str = " address article aside blockquote body br button caption c
 const CELLS: &str = " td th ";
 /// What stands in these is no text.
 const SILENT: &str = " script style template ";
+/// What stands in these is shown as it is written: `<b>` and `<!--` begin nothing in them.
+const PLAIN: &str = " textarea title ";
 /// What stands in these is set higher or lower: `100` and the `1` of a footnote are not 1001.
 const RAISED: &str = " sup sub ";
 
@@ -78,7 +80,7 @@ pub(super) fn text(html: &str) -> String {
     while let Some((before, behind)) = rest.split_once('<') {
         page.words(before);
         rest = match behind.chars().next() {
-            Some('!') if behind.starts_with("!--") => after(behind, "-->"),
+            Some('!') if behind.starts_with("!--") => after_comment(behind),
             Some('!' | '?') => after(behind, ">"),
             Some(sign) if sign == '/' || sign.is_ascii_alphabetic() => page.tag(behind),
             _ => {
@@ -100,17 +102,16 @@ pub(super) fn data(html: &str) -> Vec<String> {
     while let Some((_, behind)) = rest.split_once('<') {
         let begin = behind.chars().next();
         if behind.starts_with("!--") {
-            rest = after(behind, "-->");
+            rest = after_comment(behind);
         } else if begin.is_some_and(|sign| sign.is_ascii_alphabetic()) {
             let (tag, more) = behind.split_at(tag_end(behind));
             let more = more.get(1..).unwrap_or_default();
             let name = tag.split(|c| !is_name(c)).next().unwrap_or_default().to_ascii_lowercase();
+            let (name, closed) = (name.as_str(), closed(&name, tag, more));
             all.extend(values(tag).map(|value| plain(&unescaped(value))));
-            let is_alone = tag.ends_with('/') && !is_ended(more, &name);
-            let is_silent = SILENT.contains(&format!(" {name} ")) && !is_alone;
-            rest = if is_silent { after_silent(more, &name) } else { more };
-            let inside = more.get(..more.len() - rest.len()).unwrap_or_default();
-            all.extend((is_silent && name != "style").then(|| plain(inside)));
+            let inside = closed.filter(|_| matches!(name, "script" | "template"));
+            all.extend(inside.map(|(inside, _)| plain(inside)));
+            rest = closed.map_or(more, |(_, rest)| rest);
         } else {
             rest = behind;
         }
@@ -193,11 +194,12 @@ impl Page {
             self.words(attribute(inside, "alt"));
         }
         let rest = rest.get(1..).unwrap_or_default();
-        // A template is there for a program, unless a browser shows it as the root of a shadow.
-        let is_shown = is_end || !SILENT.contains(&name) || inside.contains("shadowroot");
-        let name = name.trim();
-        let is_alone = || inside.ends_with('/') && !is_ended(rest, name);
-        if is_shown || is_alone() { rest } else { after_silent(rest, name) }
+        let closed = if is_end { None } else { closed(name.trim(), inside, rest) };
+        let Some((within, rest)) = closed else { return rest };
+        if PLAIN.contains(&name) {
+            self.words(within);
+        }
+        rest
     }
 
     fn words(&mut self, text: &str) {
@@ -257,6 +259,17 @@ fn after<'h>(text: &'h str, end: &str) -> &'h str {
     text.split_once(end).map_or("", |(_, rest)| rest)
 }
 
+/// What follows a comment, from behind its `<`. It ends with `-->`, for which the two signs that
+/// began it will do, or with a `--!>` of its own.
+fn after_comment(text: &str) -> &str {
+    let is_end = |at: &usize| {
+        let inside = text.get(..*at).unwrap_or_default();
+        inside.ends_with("--") || inside.get(3..).is_some_and(|own| own.ends_with("--!"))
+    };
+    let end = memchr::memchr_iter(b'>', text.as_bytes()).find(is_end);
+    end.and_then(|at| text.get(at + 1..)).unwrap_or_default()
+}
+
 /// Where the `>` of a tag is. One within quotes is not it, and quotes are only what follows a
 /// `=`: a page is full of others that stray there.
 fn tag_end(tag: &str) -> usize {
@@ -281,7 +294,17 @@ fn is_name(sign: char) -> bool {
     !sign.is_whitespace() && sign != '/' && sign != '>'
 }
 
-/// What follows a tag that nobody sees, from its end on. Only a template may hold another.
+/// What stands in a tag in which no other begins, and what follows, from its end on. A template is
+/// there for a program, unless a browser shows it as the root of a shadow.
+fn closed<'h>(name: &str, tag: &str, rest: &'h str) -> Option<(&'h str, &'h str)> {
+    let is = |names: &str| names.split(' ').any(|one| one == name && !name.is_empty());
+    let is_one = is(PLAIN) || is(SILENT) && !tag.contains("shadowroot");
+    if !is_one || tag.ends_with('/') && !is_ended(rest, name) {
+        return None;
+    }
+    rest.split_at_checked(end_of(rest, name))
+}
+
 /// Whether the end of a tag comes before the next one of its name. If not, `<style/>` ended
 /// itself, as it does in a picture and in a page of XHTML.
 fn is_ended(text: &str, name: &str) -> bool {
@@ -299,7 +322,8 @@ fn is_tag(text: &str, at: usize, name: &str) -> bool {
         && !behind.is_some_and(|behind| behind.starts_with(is_name))
 }
 
-fn after_silent<'h>(text: &'h str, name: &str) -> &'h str {
+/// Where a tag ends that begins before a text. Only a template may hold another.
+fn end_of(text: &str, name: &str) -> usize {
     let mut open = 1;
     let end = memchr::memchr_iter(b'<', text.as_bytes()).find(|at| {
         if text.as_bytes().get(at + 1) == Some(&b'/') {
@@ -309,7 +333,7 @@ fn after_silent<'h>(text: &'h str, name: &str) -> &'h str {
         }
         open == 0
     });
-    end.and_then(|at| text.get(at..)).unwrap_or_default()
+    end.unwrap_or(text.len())
 }
 
 /// What an attribute of a tag says.
