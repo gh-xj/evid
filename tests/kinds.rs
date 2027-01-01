@@ -177,7 +177,7 @@ fn a_text_that_hangs_on_a_letter_is_read_whatever_its_kind_is_called() {
     for (name, file) in [
         ("a.pdf", b"\n%PDF-1.4 of no more than ASCII".as_slice()),
         ("a.rtf", b"\n{\\rtf1 of no more than ASCII}"),
-        ("a.bin", b"\n\x01\x02 two signs of control"),
+        ("a.bin", b"\n\0\0\0\x01\0\0\0\x02\0\0\0 zeros"),
         ("a.txt", b"\nthe caf\xe9 in another encoding"),
         ("encrypted.asc", locked),
     ] {
