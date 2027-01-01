@@ -80,6 +80,13 @@ pub fn open(path: &Path, expected: &Prefix) -> Result<Checked, NotRead> {
     Ok(Checked { again: Proving::new(file, expected), size, hash })
 }
 
+/// The same at a path that somebody else wrote: links are followed there, as they were by whoever
+/// read the file before.
+pub fn open_behind(path: &Path, expected: &Prefix) -> Result<Checked, NotRead> {
+    let real = fs::canonicalize(path).map_err(|cause| sorted(path, &cause))?;
+    open(&real, expected)
+}
+
 /// Opens a file of which the bytes are compared only while they are read: for whoever reads
 /// all of it once, and can drop what it was given.
 pub fn open_proving(path: &Path, expected: &Prefix) -> Result<Proving, NotRead> {

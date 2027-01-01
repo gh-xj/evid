@@ -436,3 +436,22 @@ fn a_folder_within_a_place_that_was_renamed_keeps_what_is_known_of_its_files() {
     from_chase(&world, "bank/2031", "s.csv", "bal beta\n");
     assert!(sh(&world, "evid search alpha --in bank/y2031").out().starts_with("yes"));
 }
+
+/// One of two copies was removed, and nobody may read the other: what cannot be read is named, and
+/// not the path where nothing lies.
+#[test]
+fn of_two_copies_the_one_that_nobody_can_read_is_named() {
+    let world = world();
+    let one = keep(&world, "A", "a.txt", "one\n");
+    let two = keep(&world, "B", "a.txt", "one\n");
+    done(&world, &format!("rm -f {two}"));
+    world.set_mode(&format!("work/{one}"), 0o000);
+    for line in ["evid check --in B", &format!("evid check {two}"), &format!("evid cat {two}")] {
+        let said = sh(&world, line);
+        let all = [said.out(), said.err()].concat();
+        assert_eq!(said.end, End::Exit(3), "{line}: {said:?}");
+        assert!(all.contains(&one) && all.contains("denied"), "{line}: {said:?}");
+    }
+    world.set_mode(&format!("work/{one}"), 0o400);
+    done(&world, "evid check --in B");
+}

@@ -389,3 +389,151 @@ fn a_list_is_read_as_the_program_wrote_it() {
     world.flip_bit("tapes/new\nline", 3);
     ends(&world, &format!("evid check {cite}"), 1);
 }
+
+/// Stores what `shasum -a 256` prints of files in `work`, and gives its citation.
+fn listed(world: &World, place: &str, files: &str) -> String {
+    let line = format!("evid add --in {place} --name hashes.txt -- shasum -a 256 {files}");
+    let said = ends(world, &line, 0);
+    said.out().trim().to_owned()
+}
+
+/// What a check says for programs of what is not as it was: the path and the word of each.
+fn harmed(world: &World, line: &str, end: i32) -> Vec<(String, String)> {
+    let said = ends(world, line, end).json();
+    let things = said["things"].as_array().unwrap().iter();
+    let bad = things.filter(|one| one["bytes"].is_string() && one["bytes"] != "moved");
+    let text = |one: &serde_json::Value| one.as_str().unwrap_or_default().to_owned();
+    bad.map(|one| (text(&one["file"]), text(&one["bytes"]))).collect()
+}
+
+/// Whoever made the list read what a link leads to, and so does evid: a path that somebody else
+/// wrote is no name in the store.
+#[test]
+fn what_a_list_names_may_lie_behind_a_link() {
+    let world = world();
+    for name in ["v1.txt", "v2.txt"] {
+        world.write(&format!("work/{name}"), format!("this is {name}\n").as_bytes());
+    }
+    ends(&world, "ln -s v1.txt latest.txt && mkdir real && ln -s real folder", 0);
+    ends(&world, "cp v1.txt real/c.txt", 0);
+    let cite = listed(&world, "T-1", "latest.txt folder/c.txt");
+    ends(&world, "evid check", 0);
+    ends(&world, &format!("evid check {cite}"), 0);
+    ends(&world, "ln -sf v2.txt latest.txt", 0);
+    let said = ends(&world, "evid check", 1);
+    assert!(said.out().contains("latest.txt") && !said.out().contains("c.txt"), "{said:?}");
+    // One that leads to nothing is gone, and one that leads to itself cannot be looked at.
+    ends(&world, "ln -sf v3.txt latest.txt", 0);
+    assert_eq!(harmed(&world, "evid check --json", 1), [("latest.txt".into(), "lost".into())]);
+    ends(&world, "rm latest.txt && ln -s latest.txt latest.txt", 0);
+    ends(&world, "evid check", 3);
+}
+
+/// A program reads which file is not what it was, and in which list it stands. The list itself is
+/// whole.
+#[test]
+fn a_program_is_told_which_listed_file_is_not_as_it_was() {
+    let world = world();
+    for name in ["a", "b", "c"] {
+        world.write(&format!("work/{name}.txt"), format!("this is {name}\n").as_bytes());
+    }
+    let cite = listed(&world, "T-1", "a.txt b.txt c.txt");
+    let said = ends(&world, "evid check", 0);
+    assert!(said.out().contains("1 original") && said.out().contains("3 files"), "{said:?}");
+    world.flip_bit("work/b.txt", 3);
+    world.take_away("work/c.txt");
+    let (b, c) = (("b.txt".into(), "damaged".into()), ("c.txt".into(), "lost".into()));
+    assert_eq!(harmed(&world, "evid check --json", 1), [b, c]);
+    let said = ends(&world, "evid check --json", 1).json();
+    let things = said["things"].as_array().unwrap();
+    assert!(things.iter().all(|one| one["list"] == *cite && one["why"].is_string()), "{said}");
+    assert!(things.iter().all(|one| one["cite"].is_null()), "{said}");
+}
+
+/// A list that lies somewhere else now, or got another name, is one all the same, and each of its
+/// files is told of once; a second copy of it is a second list.
+#[test]
+fn a_list_that_was_moved_speaks_once_of_each_file() {
+    let world = world();
+    world.write("work/a.txt", b"one\n");
+    let cite = listed(&world, "L", "a.txt");
+    world.flip_bit("work/a.txt", 3);
+    let bad = || ("a.txt".to_owned(), "damaged".to_owned());
+    for (line, count) in [
+        ("mv .evid/L .evid/K", 1),
+        ("mv .evid/K .evid/B", 1),
+        ("cd .evid/B && for f in hashes.*; do mv $f again.${f#hashes.}; done", 1),
+        ("cd .evid/B && for f in again.*; do cp $f copied.${f#again.}; done", 2),
+        ("cd .evid/B && rm -f copied.* && mv again.* list-of-hashes", 1),
+    ] {
+        ends(&world, line, 0);
+        assert_eq!(harmed(&world, "evid check --json", 1), vec![bad(); count], "{line}");
+        let said = ends(&world, "evid check", 1);
+        assert!(said.out().contains(&format!("{count} not as they came")), "{line}: {said:?}");
+        ends(&world, &format!("evid check {cite}"), 1);
+    }
+    // So is an original of which the bytes are not what they were.
+    let world = self::world();
+    stored(&world, "L", "b.txt", "two\n");
+    ends(
+        &world,
+        "mv .evid/L .evid/K && for f in .evid/K/b.*; do chmod 600 $f; echo x >> $f; done",
+        0,
+    );
+    let said = ends(&world, "evid check", 1);
+    assert!(said.out().contains("1 original, 1 not as they came"), "{said:?}");
+    assert_eq!(said.out().lines().count(), 2, "{said:?}");
+}
+
+/// Nothing that still counts says what the files of a list were, once it was called a mistake.
+#[test]
+fn a_list_that_was_a_mistake_promises_nothing() {
+    let world = world();
+    world.write("work/a.txt", b"one\n");
+    let cite = listed(&world, "T-1", "a.txt");
+    world.flip_bit("work/a.txt", 3);
+    ends(&world, "evid check", 1);
+    ends(&world, &format!("evid add {cite} --wrong 'the file was not done yet'"), 0);
+    ends(&world, "evid check", 0);
+    // The list itself has to be what it was.
+    ends(&world, &format!("chmod 600 {cite} && echo x >> {cite}"), 0);
+    ends(&world, "evid check", 1);
+}
+
+/// Why nobody could look is said as it is: a folder that is shut does not lack the file.
+#[test]
+fn a_listed_file_in_a_folder_that_is_shut_is_not_said_to_be_missing_there() {
+    let world = world();
+    world.write("work/shut/a.txt", b"one\n");
+    ends(&world, "shasum -a 256 shut/a.txt > SUMS && evid add SUMS --in T-1 --from me", 0);
+    world.set_mode("work/shut", 0o000);
+    let said = ends(&world, "evid check", 3);
+    world.set_mode("work/shut", 0o700);
+    assert!(said.err().contains("denied") && !said.err().contains("it is not in"), "{said:?}");
+    world.take_away("work/shut/a.txt");
+    assert!(ends(&world, "evid check", 3).err().contains("it is not in"));
+}
+
+/// The notes tell in which folder a list was made. Without them a whole path still leads to its
+/// file, and of any other it is said that nobody can look.
+#[test]
+fn a_list_of_which_no_note_tells_is_looked_at_as_far_as_it_goes() {
+    let world = world();
+    world.write("work/a.txt", b"one\n");
+    listed(&world, "T-1", "\"$PWD/a.txt\"");
+    ends(&world, "rm -r .evid/.notes .evid/T-1/notes.*", 0);
+    ends(&world, "evid check", 0);
+    world.flip_bit("work/a.txt", 3);
+    ends(&world, "evid check", 1);
+    world.flip_bit("work/a.txt", 3);
+    let cite = listed(&world, "T-2", "a.txt");
+    ends(&world, "evid check", 0);
+    ends(&world, "rm -r .evid/.notes .evid/T-2/notes.*", 0);
+    for line in ["evid check", "evid check --in T-2", &format!("evid check {cite}")] {
+        let said = ends(&world, line, 3);
+        assert!([said.out(), said.err()].concat().contains("a.txt"), "{line}: {said:?}");
+    }
+    // The store may have the bytes itself.
+    stored(&world, "T-3", "a.txt", "one\n");
+    ends(&world, "evid check --in T-2", 0);
+}

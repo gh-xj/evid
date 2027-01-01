@@ -40,7 +40,8 @@ what `format.md` says already is not said again.
   its meaning.
   - `bytes`: `good` `moved` `damaged` `lost` `taken out` `not here yet` `never stored` `a mistake` (a name
     under which nothing else came) `could not look`; and for what is no original `cut short` (a `.~evid-…`),
-    `not evid's`; of a line of the notes `damaged`, and of a view (its `file`) whose words were changed.
+    `not evid's`; of a line of the notes `damaged`, and of a view (its `file`) whose words were changed; of a
+    path in a list of hashes (its `file`, and the `list` that names it) `damaged` or `lost`.
   - `words`: `there` `nearly` `absent` `none given` `could not look`. A citation has one of each: that it
     opens and that its words stand in it are two questions.
 - `--dry-run` goes with whatever stores: it says what would happen, reads the files, runs no command, writes
@@ -257,13 +258,15 @@ what `format.md` says already is not said again.
 - Words that a reader does not see, but that an HTML page has in one of its scripts or in one value of a tag, are
   `there` with a doubt that says so: many a page has its text only there, for a script to show. One word alone
   proves nothing in them. Behind a `#` only what a reader sees in those lines counts.
-- An original that is what `shasum -a 256` prints speaks of bytes held elsewhere: each line of it is looked at
-  and said to be the same there, changed, gone (its folder is there, and it is not), or could not look. In a
-  list that came as a file, a path that begins with no `/` is looked for from the folder where that file lay; if
-  nothing is there, nobody can say whether that is the right folder (3). If the same list came from several
-  folders, it speaks of each that is still there, and the answer names them. Here too the digits decide and the
-  path only leads: if the store itself has those bytes, as of a folder that was stored with the list of its
-  hashes, they are there, whatever became of the path, and the answer says where.
+- An original that is what `shasum -a 256` prints speaks of bytes held elsewhere: each path in it is looked at,
+  through links as by whoever made it, and said to be the same there, changed, gone (its folder is there, and it
+  is not), or could not look. In a list that came as a file, a path that begins with no `/` is looked for from
+  the folder where that file lay; if nothing is there, nobody can say whether that is the right folder (3), nor
+  if no note tells of the list. If the same list came from several folders, it speaks of each that is still
+  there, and the answer names them. Here too the digits decide and the path only leads: if an original of the
+  store has those digits and those bytes, as of a folder that was stored with the list of its hashes, they are
+  there, whatever became of the path. A check of the list says where; one of the store counts the files listed
+  by hash, and names those that are not there. A list that was called a mistake promises nothing.
 
 ## 6. What is said, and never decided
 - Doubts, worked out each time: it is empty; words that it should have are absent; the words relied on stand

@@ -13,13 +13,14 @@ use crate::args::Asked;
 use crate::bytes::{self, is_placeholder};
 use crate::cite::{self, Cite, Found, Kind, Words, quoted};
 use crate::intake::Files;
+use crate::listed::{self, Listed};
 use crate::name::{Original, Place, is_digits};
 use crate::scope::{Scope, bare};
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, Store, up};
 use crate::story::{Story, Thing};
 use crate::surface::TEXT;
-use crate::tell::{Fact, Not, echo, elsewhere, facts, keys, only_data, opened};
+use crate::tell::{Fact, Not, echo, facts, keys, only_data, opened};
 use crate::text::{Rest, some_lines, unread, written};
 use crate::words::{Quote, quote};
 use crate::{Exit, each, view, what};
@@ -499,7 +500,7 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
         }
     }
     let mut exit = words.exit;
-    for (path, found) in elsewhere(story, thing) {
+    for Listed { path, found } in listed::files(story, thing) {
         let (ends, why) = found.map_or_else(|not| (not.exit, not.why), |said| (Exit::Yes, said));
         facts.push(Fact::new("", Value::Null, format!("it speaks of {path}: {why}")));
         exit = if exit == Exit::Yes || ends == Exit::No { ends } else { exit };

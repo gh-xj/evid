@@ -5,13 +5,12 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use std::path::Path;
 
 use serde_json::{Map, Value};
 
 use crate::Exit;
 use crate::answer::Row;
-use crate::bytes::{self, Checked, NotRead, Prefix, open_plain};
+use crate::bytes::{self, Checked, NotRead};
 use crate::day::{Moment, is_day};
 use crate::name::Original;
 use crate::note::Line;
@@ -87,16 +86,18 @@ pub fn opened(story: &Story, thing: &Thing) -> Result<Opened, Not> {
     if let Some(not) = lies(story, thing).filter(|not| not.exit != Exit::Yes) {
         return other().ok_or(not);
     }
-    open(story.lies_at(thing)).or_else(|why| {
-        let not = not(why);
+    open(story.lies_at(thing)).or_else(|why: NotRead| {
+        let not = Not::from(why);
         if let Some(other) = other().or_else(|| open(story.renamed(thing)?).ok()) {
             return Ok(Opened { instead: Some(not), ..other });
         }
+        let Some(moved) = lies(story, thing) else { return Err(not) };
+        if not.exit == Exit::CouldNot {
+            return Err(Not { why: format!("{}: {}", moved.why, not.why), ..not });
+        }
         let path = story.shelf.store.cite(story.lies_at(thing));
-        let nowhere = told(story, thing, &story.nowhere(thing));
-        let nowhere = nowhere.filter(|_| not.exit == Exit::No && thing.lies != Lies::Here);
-        let lost = |not: Not| Not { why: format!("{}; {path} is damaged", not.why), ..not };
-        Err(nowhere.map_or(not, lost))
+        let lost = told(story, thing, &story.nowhere(thing)).unwrap_or(not);
+        Err(Not { why: format!("{}; {path} is damaged", lost.why), ..lost })
     })
 }
 
@@ -117,106 +118,15 @@ pub fn harm(story: &Story, thing: &Thing) -> Option<Not> {
     Some(Not { why: format!("{why}; the same bytes are whole at {there}"), ..not })
 }
 
-fn not(why: NotRead) -> Not {
-    let (exit, word) = match why {
-        NotRead::Changed(_) => (Exit::No, "damaged"),
-        NotRead::Gone => (Exit::No, "lost"),
-        NotRead::Unseen(_) => (Exit::CouldNot, "could not look"),
-    };
-    Not { exit, word, why: why.to_string() }
-}
-
-/// What an original says of bytes that are held elsewhere, if it is what `shasum -a 256`
-/// prints: each of its paths, and the hash of the bytes there. Empty lines say nothing.
-pub fn hashes(story: &Story, thing: &Thing) -> Vec<(Prefix, String)> {
-    let (path, mut head) = (story.path(thing), Vec::new());
-    let is_short = thing.size() > 66 && thing.size() < 16 << 20;
-    let file = open_plain(&path).ok().filter(|_| is_short);
-    drop(file.map(|file| file.take(4096).read_to_end(&mut head)));
-    // Hardly anything is such a list. Its first word says so, before all of it is read.
-    let head = String::from_utf8_lossy(&head);
-    let first = head.trim_start().trim_start_matches('\\').split(' ').next();
-    let is_list = first.is_some_and(|first| first.len() == 64 && Prefix::parse(first).is_some());
-    let bytes = is_list.then(|| bytes::read(&path, &thing.at.file.prefix()).ok());
-    let text = bytes.flatten().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
-    let line = |line: &str| {
-        // Before a line with a backslash or a line end in its path stands one more.
-        let (line, is_plain) = line.strip_prefix('\\').map_or((line, true), |line| (line, false));
-        let (hash, path) = line.split_at_checked(64)?;
-        let path = path.strip_prefix("  ").or(path.strip_prefix(" *"))?;
-        let meant = || path.replace("\\\\", "\0").replace("\\n", "\n").replace("\\r", "\r");
-        let path = if is_plain { path.to_owned() } else { meant().replace('\0', "\\") };
-        Some((Prefix::parse(hash)?, path))
-    };
-    let lines = text.lines().filter(|line| !line.trim().is_empty());
-    lines.map(line).collect::<Option<_>>().unwrap_or_default()
-}
-
-/// The originals of the store that may have bytes with these hashes, by their names alone: under
-/// the digits of each.
-pub fn with_hashes<'h>(
-    story: &Story,
-    hashes: impl Iterator<Item = &'h Prefix>,
-) -> BTreeMap<String, Vec<Original>> {
-    let digits: BTreeSet<String> = hashes.map(|hash| hash.short().to_owned()).collect();
-    let all = if digits.is_empty() { Vec::new() } else { story.shelf.lying(&digits) };
-    let mut there = BTreeMap::<String, Vec<Original>>::new();
-    for one in all {
-        there.entry(one.file.digits.clone()).or_default().push(one);
+impl From<NotRead> for Not {
+    fn from(why: NotRead) -> Not {
+        let (exit, word) = match why {
+            NotRead::Changed(_) => (Exit::No, "damaged"),
+            NotRead::Gone => (Exit::No, "lost"),
+            NotRead::Unseen(_) => (Exit::CouldNot, "could not look"),
+        };
+        Not { exit, word, why: why.to_string() }
     }
-    there
-}
-
-/// Each of these paths, and what is to be said of the bytes that lay there: that they still do,
-/// or that the store has them itself; or why not.
-pub fn elsewhere(story: &Story, thing: &Thing) -> Vec<(String, Result<String, Not>)> {
-    let all = hashes(story, thing);
-    // The same list may have come from several folders: it speaks of each that is there.
-    let looks = thing.looks.iter().map(|look| look.line).chain(thing.last());
-    let known: BTreeSet<(&Path, bool)> = looks.map(starts_at).collect();
-    let there = known.iter().filter(|(folder, _)| folder.is_dir()).copied();
-    let mut folders: Vec<(&Path, bool)> = there.collect();
-    if folders.is_empty() {
-        folders.extend(thing.last().map(starts_at));
-    }
-    let mut seen = Vec::new();
-    for (hash, path) in &all {
-        let is_whole = Path::new(path).is_absolute();
-        for (folder, is_file) in folders.iter().take(if is_whole { 1 } else { usize::MAX }) {
-            let there = folder.join(path);
-            let is_apart = *is_file && !is_whole && !there.exists();
-            let found = if is_apart {
-                let why = format!("it is not in {}, and nothing says from where", folder.display());
-                Err(Not { exit: Exit::CouldNot, word: "could not look", why })
-            } else {
-                bytes::open(&there, hash).map(|_| "the same".to_owned()).map_err(not)
-            };
-            let named = if known.len() > 1 { there.as_path() } else { Path::new(path) };
-            let named = named.to_string_lossy().into_owned();
-            // A name with a line end in it may not pass for a second line.
-            let is_plain = !named.contains(char::is_control);
-            seen.push((hash, if is_plain { named } else { format!("{named:?}") }, found));
-        }
-    }
-    // The digits decide, and a path only leads.
-    let lacking = seen.iter().filter(|(.., found)| found.is_err()).map(|(hash, ..)| *hash);
-    let (own, store) = (with_hashes(story, lacking), &story.shelf.store);
-    let own = |hash: &Prefix| {
-        let mut own = own.get(hash.short()).into_iter().flatten();
-        let one = own.find(|one| bytes::open(&one.path(&store.root), hash).is_ok())?;
-        Some(format!("its digits lead to {}", store.cite(one)))
-    };
-    let seen = seen.into_iter();
-    seen.map(|(hash, path, found)| (path, found.or_else(|not| own(hash).ok_or(not)))).collect()
-}
-
-/// The folder at which the paths start that a thing speaks of: where the program ran that printed
-/// it. Of a list that came as a file, as is said beside it, nobody knows that folder, and mostly
-/// it is the one where the list lay.
-fn starts_at(line: &Line) -> (&Path, bool) {
-    let folder = Path::new(line.get("path"));
-    let is_file = !line.get("dated").is_empty();
-    (if is_file { folder.parent().unwrap_or(folder) } else { folder }, is_file)
 }
 
 /// The last look at some things, and when the last new one of them came; the first moment of

@@ -9,11 +9,12 @@ use serde_json::{Value, json};
 use crate::answer::{Answer, Missed, Row, many, once};
 use crate::args::Asked;
 use crate::day::{Due, Moment};
+use crate::listed::{self, Listed};
 use crate::name::Place;
 use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
 use crate::surface::{EVERY, IN, TEXT};
-use crate::tell::{Fact, elsewhere, facts, harm, last_look, row, size};
+use crate::tell::{Fact, facts, harm, last_look, row, size};
 use crate::what::{self, Meant, Reach, shell_path};
 use crate::{Exit, cited, each, view};
 
@@ -55,80 +56,126 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     answer.as_verdict()
 }
 
-/// Reads all originals again, and says what else in the store is worth a look.
-fn whole(story: &Story, place: &Place) -> Answer {
-    let things = story.things.iter().filter(|thing| thing.at.place.is_in(place));
-    let things: Vec<&Thing> = things.collect();
-    let seen = each(&things, |thing| {
-        let not = harm(story, thing);
-        let elsewhere = if not.is_none() { elsewhere(story, thing) } else { Vec::new() };
-        (not, elsewhere)
-    });
-    let (mut rows, mut missed, mut said) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut doubted, mut doubtful) = (Vec::new(), 0);
-    let (mut count, mut taken, mut bytes, mut files, mut away) = (0, 0, 0, BTreeSet::new(), 0);
-    for (thing, (not, elsewhere)) in things.iter().zip(seen) {
-        let (cite, is_there) = (story.cite(thing), not.is_none());
-        let is_out = not.as_ref().is_some_and(|not| not.word == "taken out");
-        taken += usize::from(is_out);
-        // A file counts once, however many paths lead to it.
-        if !is_out && (!is_there || files.insert(story.lies_at(thing))) {
-            (count, bytes) = (count + 1, bytes + if is_there { thing.size() } else { 0 });
-        }
-        let not = not.map(|not| (cite.clone(), not)).into_iter();
-        let elsewhere = elsewhere.into_iter();
-        let elsewhere =
-            elsewhere.filter_map(|(path, found)| Some((format!("{cite}: {path}"), found.err()?)));
-        for (what, not) in not.chain(elsewhere) {
-            if is_out {
-                continue;
-            } else if story.shelf.is_away(&thing.at.place) {
-                away += 1;
-            } else if not.exit == Exit::CouldNot {
-                missed.push(Missed::new(what, not.why));
-            } else {
-                let mut row = row(story, thing, thing.name());
-                row.text = format!("{what}  {}: {}", not.word, not.why);
-                row.keys.insert("bytes".to_owned(), not.word.into());
-                row.keys.insert("why".to_owned(), not.why.into());
-                rows.push(row);
+/// What a check of a place counts: its originals, how many bytes they have, the files that a list
+/// of hashes among them names, and what it did not find as it was.
+#[derive(Default)]
+struct Counts {
+    originals: usize,
+    bytes: u64,
+    listed: usize,
+    bad: usize,
+    unseen: usize,
+    taken_out: usize,
+}
+
+impl Counts {
+    /// The sentence that is the whole answer, and its verdict.
+    fn sum(&self, of: &str) -> (Exit, String) {
+        let taken = if self.taken_out > 0 {
+            format!("; taken out: {}", self.taken_out)
+        } else {
+            String::new()
+        };
+        let listed = if self.listed > 0 {
+            format!(" and {} listed by hash", many(self.listed, "file"))
+        } else {
+            String::new()
+        };
+        let all = many(self.originals, "original") + &listed;
+        match (self.originals, self.bad, self.unseen) {
+            (0, ..) => (Exit::CouldNot, format!("there is nothing in {of} to check{taken}")),
+            (_, 0, 0) => {
+                let bytes = size(self.bytes);
+                (Exit::Yes, format!("{of}: {all}, there and unchanged, {bytes}{taken}"))
             }
-        }
-        // What was called a mistake raises no doubts any more, but its bytes are looked at.
-        if is_there && !thing.is_mistake() {
-            let facts = facts(story, thing, story.name_as(thing, ""));
-            let facts: Vec<Fact> = facts.into_iter().filter(|fact| fact.key != "newer").collect();
-            if facts.iter().any(|fact| !fact.said.is_empty()) {
-                doubted.push(Value::from(row(story, thing, thing.name()).keys));
+            (_, bad, unseen) => {
+                let first = format!("{of}: {all}, {bad} not as they came, {unseen} not seen");
+                (if bad > 0 { Exit::No } else { Exit::Yes }, first + &taken)
             }
-            doubtful += usize::from(facts.iter().any(Fact::is_doubt));
-            said.extend(facts.into_iter().map(|fact| (fact.said, cite.clone())));
         }
     }
+}
+
+/// Reads all originals again, and says what else in the store is worth a look.
+fn whole(story: &Story, place: &Place) -> Answer {
+    let all = story.things.iter().filter(|thing| thing.at.place.is_in(place));
+    let here = all.clone().filter(|thing| thing.lies == Lies::Here);
+    let mut files: BTreeSet<String> = here.map(|thing| thing.at.to_string()).collect();
+    // A file is read and counted once, however many paths lead to it: what is to be said of its
+    // bytes is said where it lies.
+    let (moved, things): (Vec<&Thing>, Vec<&Thing>) = all
+        .partition(|thing| matches!(&thing.lies, Lies::Moved(path) if !files.insert(path.clone())));
+    let seen = each(&things, |thing| {
+        let not = harm(story, thing);
+        let listed = if not.is_none() { listed::files(story, thing) } else { Vec::new() };
+        (not, listed)
+    });
+    let (mut rows, mut missed, mut there) = (Vec::new(), Vec::new(), moved);
+    let mut counts = Counts::default();
+    for (thing, (not, listed)) in things.iter().zip(seen) {
+        if not.as_ref().is_some_and(|not| not.word == "taken out") {
+            counts.taken_out += 1;
+            continue;
+        }
+        counts.originals += 1;
+        counts.listed += listed.len();
+        let mut bad = Vec::new();
+        if let Some(not) = not {
+            bad.push((story.cite(thing), row(story, thing, thing.name()).keys, not));
+        } else {
+            counts.bytes += thing.size();
+            there.push(thing);
+        }
+        let list = story.shelf.store.cite(story.lies_at(thing));
+        for Listed { path, found } in listed {
+            let Err(not) = found else { continue };
+            let keys = Row::new("", json!({"file": path, "list": list})).keys;
+            bad.push((format!("{list}: {path}"), keys, not));
+        }
+        for (what, mut keys, not) in bad {
+            if story.shelf.is_away(&thing.at.place) {
+                counts.unseen += 1;
+            } else if not.exit == Exit::CouldNot {
+                counts.unseen += 1;
+                missed.push(Missed::new(what, not.why));
+            } else {
+                counts.bad += 1;
+                let text = format!("{what}  {}: {}", not.word, not.why);
+                keys.insert("bytes".to_owned(), not.word.into());
+                keys.insert("why".to_owned(), not.why.into());
+                rows.push(Row { text, keys });
+            }
+        }
+    }
+    let (exit, first) = counts.sum(&story.shelf.store.cite(place));
+    missed.extend(story.shelf.missed_in(place));
+    there.sort_by(|one, other| one.at.cmp(&other.at));
+    let (doubted, doubtful, mut said) = doubts(story, &there);
     let copies = changed_copies(story, &things);
     said.extend(copies.iter().map(|copy| (COPY.to_owned(), story.shelf.store.cite(copy))));
-    let of = story.shelf.store.cite(place);
-    let bad = rows.len();
-    let taken = if taken > 0 { format!("; taken out: {taken}") } else { String::new() };
-    let all = many(count, "original");
-    let (exit, first) = match (count, bad, missed.len() + away) {
-        (0, ..) => (Exit::CouldNot, format!("there is nothing in {of} to check{taken}")),
-        (_, 0, 0) => {
-            let bytes = size(bytes);
-            (Exit::Yes, format!("{of}: {all}, there and unchanged, {bytes}{taken}"))
-        }
-        (_, _, unseen) => {
-            let first = format!("{of}: {all}, {bad} not as they came, {unseen} not seen");
-            (if bad > 0 { Exit::No } else { Exit::Yes }, first + &taken)
-        }
-    };
     let aside = once(said).into_iter().chain(of_the_store(story, place)).collect();
-    missed.extend(story.shelf.missed_in(place));
-    let doubtful = Some(doubtful);
-    let mut answer = Answer { rows, doubtful, aside, ..Answer::new(exit, Some(first)) };
+    let mut answer =
+        Answer { rows, doubtful: Some(doubtful), aside, ..Answer::new(exit, Some(first)) };
     let copies = copies.iter().map(|copy| json!({"file": copy, "bytes": "damaged"}));
     answer.also(doubted.into_iter().chain(no_originals(story, place)).chain(copies));
     answer.missing(missed, Exit::Yes)
+}
+
+/// What is worth knowing of things whose bytes are there: a row for a program of each of which
+/// something is, how many are in doubt, and the sentences, each with the citation it is about.
+fn doubts(story: &Story, there: &[&Thing]) -> (Vec<Value>, usize, Vec<(String, String)>) {
+    let (mut rows, mut count, mut said) = (Vec::new(), 0, Vec::new());
+    // What was called a mistake raises no doubts any more, but its bytes are looked at.
+    for thing in there.iter().filter(|thing| !thing.is_mistake()) {
+        let facts = facts(story, thing, story.name_as(thing, ""));
+        let facts: Vec<Fact> = facts.into_iter().filter(|fact| fact.key != "newer").collect();
+        if facts.iter().any(|fact| !fact.said.is_empty()) {
+            rows.push(Value::from(row(story, thing, thing.name()).keys));
+        }
+        count += usize::from(facts.iter().any(Fact::is_doubt));
+        said.extend(facts.into_iter().map(|fact| (fact.said, story.cite(thing))));
+    }
+    (rows, count, said)
 }
 
 /// The copies of the words of these things that are not what they were made as, each by its
@@ -142,14 +189,24 @@ fn changed_copies(story: &Story, things: &[&Thing]) -> Vec<String> {
 /// What lies in a place and is no original, and the damaged lines of the notes, for a program.
 fn no_originals(story: &Story, place: &Place) -> Vec<Value> {
     let shelf = story.shelf;
-    let files = [(&shelf.cut, "cut short"), (&shelf.strays, "not evid's")];
-    let files = files.into_iter().flat_map(|(paths, what)| {
-        let paths = paths.iter().filter(|path| is_in(path, place));
-        paths.map(move |path| json!({"file": path, "bytes": what}))
-    });
+    let cut = shelf.cut.iter().filter(|path| is_in(path, place)).map(|path| (path, "cut short"));
+    let strays = strays(story, place).into_iter().map(|path| (path, "not evid's"));
+    let files = cut.chain(strays).map(|(path, what)| json!({"file": path, "bytes": what}));
     let lines = shelf.damaged.iter();
     let lines = lines.map(|(at, twin)| json!({"line": at, "bytes": "damaged", "twin": twin}));
     files.chain(lines).collect()
+}
+
+/// The files in a place that are not evid's. In one of them a thing may lie that lost its digits:
+/// that is said of the thing.
+fn strays<'s>(story: &Story<'s>, place: &Place) -> Vec<&'s String> {
+    let lost = story.things.iter().filter_map(|thing| match &thing.lies {
+        Lies::Moved(path) => Some(path),
+        Lies::Here | Lies::TakenOut | Lies::NotHereYet | Lies::Lost | Lies::Unseen => None,
+    });
+    let lost: BTreeSet<&String> = lost.collect();
+    let strays = story.shelf.strays.iter();
+    strays.filter(|path| is_in(path, place) && !lost.contains(path)).collect()
 }
 
 /// Whether the file at this path of the store lies in a place.
@@ -175,18 +232,12 @@ fn of_the_store(story: &Story, place: &Place) -> Vec<String> {
     lines.extend((cut.len() > CUT).then(|| format!("{} more were cut short", cut.len() - CUT)));
     let why = "an evid is at work and will name it, or it was cut short: check again later";
     said.extend(unnamed.into_iter().map(|path| (why.to_owned(), path.clone())));
-    // A thing that lost its digits lies in such a file, and that was said of the thing.
-    let lost = story.things.iter().filter_map(|thing| match &thing.lies {
-        Lies::Moved(path) => Some(path),
-        Lies::Here | Lies::TakenOut | Lies::NotHereYet | Lies::Lost | Lies::Unseen => None,
-    });
-    let lost: BTreeSet<&String> = lost.collect();
     let links = shelf.links.iter().filter(|(name, _)| Place::there(name).is_in(place));
     said.extend(links.map(|(name, real)| {
         let real = real.display();
         ("by a link, which rg and find follow only with -L".to_owned(), format!("{name} -> {real}"))
     }));
-    let strays = shelf.strays.iter().filter(|path| is_in(path, place) && !lost.contains(path));
+    let strays = strays(story, place).into_iter();
     said.extend(strays.map(|path| ("not evid's, and left alone".to_owned(), path.clone())));
     let old = view::old(&shelf.store).into_iter().filter(|_| place.as_str().is_empty());
     said.extend(old.map(|folder| (OLD.to_owned(), shelf.store.cite(format!("{folder}/")))));

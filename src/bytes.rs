@@ -74,7 +74,9 @@ pub(crate) use disk::{begin_work, date_output, in_turn, is_at_work, is_placehold
 pub use hash::{Hash, Prefix, hash_stream};
 pub use names::{is_reserved, is_temporary};
 pub(crate) use read::ELSEWHERE;
-pub use read::{Checked, NotRead, Proving, called, open, open_plain, open_proving, read};
+pub use read::{
+    Checked, NotRead, Proving, called, open, open_behind, open_plain, open_proving, read,
+};
 pub use write::{
     NotStaged, Placed, Staged, adopt, append_all, discarded, make_folder, place_all, stage,
     stage_made, stage_once,

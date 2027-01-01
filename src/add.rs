@@ -23,10 +23,10 @@ use crate::shelf::Shelf;
 use crate::store::{FOLDER, Made, Store};
 use crate::story::{Look, Story, Thing};
 use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
-use crate::tell::{facts, first_words, hashes, row, siblings, size, with_hashes};
+use crate::tell::{facts, first_words, row, siblings, size};
 use crate::text::Units;
 use crate::what::{self, alike, shell, shell_path};
-use crate::{Exit, store, view, wrong};
+use crate::{Exit, listed, store, view, wrong};
 
 /// Where things go when nobody says what they belong to.
 const INBOX: &str = "inbox";
@@ -493,8 +493,8 @@ fn news<'s>(
     let twins = story.twins(thing).into_iter();
     said.extend(twins.map(|twin| format!("the same bytes lie also at {}", story.cite(twin))));
     said.extend(siblings(story, thing, known));
-    let hashes = hashes(story, thing);
-    let own = with_hashes(story, hashes.iter().map(|(hash, _)| hash));
+    let hashes = listed::hashes(story, thing);
+    let own = listed::in_store(story, hashes.iter().map(|(hash, _)| hash));
     let hashes = hashes.iter().filter(|(hash, _)| !own.contains_key(hash.short()));
     let not = "it holds only the hash of this file, not the file; --name FILE.sha256 shows that";
     said.extend(hashes.map(|(_, path)| format!("{not}: {path}")));
