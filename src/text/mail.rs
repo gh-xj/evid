@@ -1,7 +1,5 @@
 //! The words of a letter: who, when, about what, its text, and the names of what hung on it.
 
-use std::mem;
-
 use super::{
     HEAD, UNREAD, as_it_seems, attached, calendar, decode, html, is_letter, is_mute, is_utf8,
     is_wide, numbered,
@@ -47,7 +45,8 @@ pub(super) fn begins(raw: &[u8]) -> bool {
 
 /// Adds the text of one letter: what its head tells, and its parts.
 fn letter(raw: &[u8], deep: usize, out: &mut String) {
-    for (name, value) in split(raw).0.iter().filter(|(name, _)| SHOWN.contains(&name.as_str())) {
+    let (head, ..) = split(raw);
+    for (name, value) in head.iter().filter(|(name, _)| SHOWN.contains(&name.as_str())) {
         out.push_str(&format!("{name}: {}\n", decoded_words(value)));
     }
     out.push('\n');
@@ -56,7 +55,8 @@ fn letter(raw: &[u8], deep: usize, out: &mut String) {
 
 /// Adds the text of one part of a letter. What is not read is named.
 fn part(raw: &[u8], deep: usize, out: &mut String) {
-    let (head, body) = split(raw);
+    let (head, stray, body) = split(raw);
+    out.push_str(&written("", stray));
     let kind = field(&head, "content-type").unwrap_or("text/plain").trim_start();
     let is = |start: &str| kind.to_ascii_lowercase().starts_with(start);
     let place = field(&head, "content-disposition").unwrap_or_default();
@@ -123,14 +123,17 @@ fn file(name: &str, way: &str, body: &[u8], deep: usize) -> Option<String> {
 
 /// The fields at the head, each with its name in small letters and its lines made one; and the
 /// text below it. An empty line parts them. Where that was lost, the text begins with the first
-/// line that is no field; and all is text, if no field is there that somebody looks for.
-fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
-    let (mut head, mut rest, mut odd) = (Vec::<(String, String)>::new(), raw, None);
-    while let Some(end) = memchr::memchr(b'\n', rest) {
-        let (line, behind) = rest.split_at(end + 1);
-        let line = decode(line, "latin1").unwrap_or_default();
+/// line that is no field; and all is text, if no field is there that somebody looks for. Between
+/// the two: what of the head may be notes above it, or the rest of a field. It goes from a line
+/// that is no field, or from the top, to the last field below it that somebody looks for.
+fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
+    let (mut head, mut stray, mut odd) = (Vec::<(String, String)>::new(), 0..0, None);
+    let (from, mut next, mut has_known) = (|at: usize| raw.get(at..).unwrap_or_default(), 0, false);
+    while let Some(end) = memchr::memchr(b'\n', from(next)) {
+        let at = next;
+        next += end + 1;
+        let line = decode(raw.get(at..next).unwrap_or_default(), "latin1").unwrap_or_default();
         let line = line.trim_end();
-        let begins = mem::replace(&mut rest, behind);
         if line.is_empty() {
             break;
         }
@@ -139,15 +142,21 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
         {
             value.push_str(line);
         } else if let Some((name, value)) = field_in(line) {
-            odd = odd.filter(|_| !is_known(&name));
+            if is_known(&name) {
+                has_known = true;
+                let first = odd.take().map(|odd| if stray.is_empty() { odd } else { stray.start });
+                stray = first.map_or(stray, |first| first..next);
+            }
             head.push((name, value.to_owned()));
         } else {
-            odd = odd.or(Some(begins));
+            odd = odd.or(Some(if has_known { at } else { 0 }));
         }
     }
-    let has_none = head.is_empty() && odd.is_none();
-    let is_head = has_none || head.iter().any(|(name, _)| is_known(name));
-    if is_head { (head, odd.unwrap_or(rest)) } else { (Vec::new(), raw) }
+    if has_known || head.is_empty() && odd.is_none() {
+        (head, raw.get(stray).unwrap_or_default(), from(odd.unwrap_or(next)))
+    } else {
+        (Vec::new(), &[], raw)
+    }
 }
 
 /// The name of a field in small letters, and what it says; `None`, if the line is none.

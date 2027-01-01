@@ -1,8 +1,9 @@
 //! The words of a page: its text without tags, scripts and styles, a line for each block.
 
-use super::{JOINT, json};
-use crate::words::has_several;
-use crate::words::is_money;
+use std::mem;
+
+use super::{CELL, JOINT, WRAP, json};
+use crate::words::{has_several, is_money};
 
 /// Tags that begin a new line, and those that end up beside each other in one.
 const BLOCKS: &str = " address article aside blockquote body br button caption center dd details \
@@ -41,12 +42,16 @@ const DEEP: usize = 3;
 enum Gap {
     Nothing,
     Blank,
+    /// A line of the source ended: a reader sees a blank.
+    Wrap,
     Line,
 }
 
 struct Page {
     text: String,
     gap: Gap,
+    /// A block or a cell ended or began since the last letter.
+    is_apart: bool,
     /// How many `pre` are open: in one, blanks and lines count.
     kept: usize,
     tags: Tags,
@@ -74,8 +79,8 @@ enum Tag {
 }
 
 pub(super) fn text(html: &str) -> String {
-    let text = String::new();
-    let mut page = Page { text, gap: Gap::Nothing, kept: 0, tags: Tags::Nothing };
+    let (text, gap, tags) = (String::new(), Gap::Nothing, Tags::Nothing);
+    let mut page = Page { text, gap, is_apart: false, kept: 0, tags };
     let mut rest = html;
     while let Some((before, behind)) = rest.split_once('<') {
         page.words(before);
@@ -180,6 +185,8 @@ impl Page {
             () if CELLS.contains(&name) => Gap::Blank,
             () => Gap::Nothing,
         };
+        // A second `<br>` leaves an empty line.
+        self.is_apart |= gap != Gap::Nothing && (name != " br " || self.gap == Gap::Line);
         self.gap = self.gap.max(gap);
         self.tags = match (self.tags, is_end) {
             _ if RAISED.contains(&name) => Tags::Raised,
@@ -217,12 +224,18 @@ impl Page {
         if self.kept > 0 && letter != '\r' && self.gap != Gap::Line {
             self.text.push(letter);
         } else if letter.is_whitespace() {
-            self.gap = self.gap.max(Gap::Blank);
+            let is_end = matches!(letter, '\n' | WRAP);
+            self.gap = self.gap.max(if is_end { Gap::Wrap } else { Gap::Blank });
         } else {
-            match self.gap {
-                Gap::Line if !self.text.is_empty() => self.text.push('\n'),
-                Gap::Blank if !self.text.is_empty() => self.text.push(' '),
-                Gap::Nothing | Gap::Blank | Gap::Line => {}
+            let gap = match self.gap {
+                Gap::Nothing => None,
+                Gap::Blank => Some(' '),
+                Gap::Wrap => Some(WRAP),
+                Gap::Line => Some('\n'),
+            };
+            let border = mem::take(&mut self.is_apart).then_some(CELL);
+            if !self.text.is_empty() {
+                self.text.extend(border.into_iter().chain(gap));
             }
             let mut last = self.text.chars().rev();
             let (last, before) = (last.next().unwrap_or(' '), last.next().unwrap_or(' '));

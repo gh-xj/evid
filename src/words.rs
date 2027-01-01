@@ -13,7 +13,7 @@ use memchr::memmem;
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 use crate::room::{self, Room};
-use crate::text::{CELL, JOINT, Text};
+use crate::text::{CELL, JOINT, Text, WRAP};
 
 /// So much of a text is read at a time. Lines that end so near to the end of a part come again
 /// in the next one, so that a phrase which goes over the border is found.
@@ -402,6 +402,13 @@ fn is_web(words: &str) -> bool {
     words.starts_with("http://") || words.starts_with("https://")
 }
 
+/// Whether words end within a web address, or with one.
+fn ends_in_web(words: &str) -> bool {
+    let from = ["http://", "https://"].iter().filter_map(|begin| words.rfind(begin)).max();
+    let address = from.and_then(|from| words.get(from..));
+    address.is_some_and(|all| !all.contains(|sign: char| sign.is_whitespace() || is_tight(sign)))
+}
+
 /// Whether a web address goes on there: `/terms-old` is another page than `/terms`, while
 /// `/terms/` and `/terms#fees` are not.
 fn is_other_page(behind: &str) -> bool {
@@ -422,7 +429,7 @@ fn is_whole(text: &str, borders: &[usize], at: usize, words: &str) -> bool {
     let is_apart = |at: usize| borders.binary_search(&at).is_ok() || is_in_list(text, at);
     let begins = || (begins_inside(before, words) || is_grouped(text, at)) && !is_apart(at);
     let ends = || (ends_inside(words, behind) || is_grouped(text, end)) && !is_apart(end);
-    !(is_web(words) && is_other_page(behind) || begins() || ends())
+    !(begins() || ends() || is_other_page(behind) && ends_in_web(words))
 }
 
 /// The digits around a place of a text, with the signs of this kind between them, if one of these
@@ -816,15 +823,16 @@ fn runs(text: &str) -> impl Iterator<Item = (&str, &str)> {
 
 /// Whether a reader may see between two signs what a quote has there. Parts of a page that touch
 /// have a blank between them or none. Where a line ends behind a dash, in the text or in the quote,
-/// there is no blank; and a hyphen that parts a word there may be only for that.
+/// there is no blank; and a hyphen that parts a word there may be only for that. But nobody reads on
+/// where a cell or a paragraph ends.
 fn may_be(gap: &str, said: &str, (before, next): (&str, &str)) -> bool {
     if gap.contains(JOINT) {
         return said.trim().is_empty();
     }
-    let Some(own) = dashed(gap) else { return false };
-    let is_over = gap.contains(char::is_whitespace) || said.contains('\n');
+    let Some(own) = dashed(gap).filter(|_| !gap.contains(CELL)) else { return false };
+    let is_over = [gap, said].into_iter().any(|gap| gap.contains(['\n', '\r', WRAP]));
     let is_word = before.ends_with(is_letter) && next.starts_with(is_letter);
-    let is_for_that = said.is_empty() && is_word && own.strip_prefix(is_hyphen) == Some("");
+    let is_for_that = said.is_empty() && is_word && matches!(own.as_str(), "-" | "\u{2010}");
     is_over && (is_for_that || dashed(said) == Some(own))
 }
 
@@ -857,19 +865,32 @@ struct Laid {
 }
 
 impl Laid {
+    /// Any run of blanks and line ends is one blank, and none beside a Chinese letter: where a line
+    /// ends there, nobody reads a blank.
     fn new(text: &str) -> Laid {
-        let marked = tight(text);
-        let (mut text, mut borders) = (String::with_capacity(marked.len()), Vec::new());
-        for part in marked.split_inclusive(CELL) {
-            text.push_str(part.trim_end_matches(CELL));
-            borders.extend(part.ends_with(CELL).then_some(text.len()));
+        let (mut out, mut borders) = (String::with_capacity(text.len()), Vec::new());
+        for word in text.split_whitespace() {
+            let own = word.trim_start_matches(CELL);
+            let is_edge = out.is_empty() || own.is_empty();
+            let is_one = is_edge || out.ends_with(is_tight) || own.starts_with(is_tight);
+            out.extend((!is_one).then_some(' '));
+            // No number goes on behind a blank: `版本 0.5.7：` above `1.` is none as `7：15` is.
+            let mark = out.chars().next_back().filter(|sign| is_one && !sign.is_ascii());
+            if let Some(mark) = mark.filter(|sign| is_joint(*sign) || *sign == '，') {
+                borders.extend([out.len() - mark.len_utf8(), out.len()]);
+            }
+            for (number, part) in word.split(CELL).enumerate() {
+                borders.extend((number > 0).then_some(out.len()));
+                out.push_str(part);
+            }
         }
-        Laid { text, borders }
+        borders.sort_unstable();
+        Laid { text: out, borders }
     }
 
     /// How words stand in it, letter by letter; `None`, if they do not.
     fn there(&self, words: &str) -> Option<Quote> {
-        let words = tight(words);
+        let words = Laid::new(words).text;
         let all = wholes(&self.text, &self.borders, &words);
         let all = all.filter(|at| !is_cut(&self.text, *at, &words));
         let (parted, whole): (Vec<_>, Vec<_>) = all.partition(|at| self.is_parted(*at, &words));
@@ -885,7 +906,12 @@ impl Laid {
     fn is_parted(&self, at: usize, words: &str) -> bool {
         let (before, rest) = self.text.split_at_checked(at).unwrap_or_default();
         let near = before.trim_end_matches(is_between);
-        let above = near.strip_suffix(is_hyphen).filter(|_| near.len() < before.len());
+        // An arrow, as in `NYC->LAX`, is no hyphen; and with a `*` an item of a list begins.
+        let gap = before.get(near.len()..).unwrap_or_default().trim_start_matches('*');
+        let border = self.borders.partition_point(|border| *border < near.len());
+        let is_apart = self.borders.get(border).is_some_and(|border| *border <= at);
+        let is_near = gap.starts_with(' ') && !gap.contains(" * ") && !is_apart;
+        let above = near.strip_suffix(is_hyphen).filter(|_| is_near);
         let is_word = |word: &str| word.trim_end_matches('*').ends_with(is_letter);
         let behind = rest.get(words.len()..).unwrap_or_default().trim_start_matches('*');
         let next = behind.strip_prefix(is_hyphen).map(|rest| rest.trim_start_matches('*'));
@@ -897,7 +923,7 @@ impl Laid {
 
     /// The passage that comes nearest to words which are not there.
     fn nearest(&self, words: &str) -> Quote {
-        let word = folded(&tight(words));
+        let word = folded(&Laid::new(words).text);
         let (small, places) = folded_with_places(&self.text);
         let nearly = wholes(&small, &[], &word).find(|at| !is_cut(&small, *at, &word));
         match nearly.and_then(|at| places.get(at)) {
@@ -909,20 +935,9 @@ impl Laid {
 
 /// Any run of blanks and line ends as one blank.
 pub fn squeezed(text: &str) -> String {
-    joined(text, |_, _| true)
-}
-
-/// The same, and none beside a Chinese letter: where a line ends there, nobody reads a blank.
-fn tight(text: &str) -> String {
-    joined(text, |before, behind| !before.ends_with(is_tight) && !behind.starts_with(is_tight))
-}
-
-fn joined(text: &str, has_blank: impl Fn(&str, &str) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     for word in text.split_whitespace() {
-        if !out.is_empty() && has_blank(&out, word) {
-            out.push(' ');
-        }
+        out.extend((!out.is_empty()).then_some(' '));
         out.push_str(word);
     }
     out

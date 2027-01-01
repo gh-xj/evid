@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use crate::room;
 
 use super::packed::{self, DEEP, SHOWN};
-use super::{CELL, LEFT_OUT, as_seen, parts_digits};
+use super::{CELL, LEFT_OUT, WRAP, as_seen, parts_digits};
 
 /// The same text with its escapes read, with `CELL` on both sides of each comma that parts two
 /// numbers of a list: it stands between two digits, and in no string. Behind each line stands
@@ -141,7 +141,8 @@ fn escape(behind: &str) -> (Option<char>, usize) {
             let (letter, taken) = letter(behind);
             (Some(letter), taken)
         }
-        Some('n' | 'r' | 't' | 'b' | 'f') => (Some(' '), 1),
+        Some('n') => (Some(WRAP), 1),
+        Some('r' | 't' | 'b' | 'f') => (Some(' '), 1),
         other => (other, other.map_or(0, char::len_utf8)),
     }
 }

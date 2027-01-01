@@ -248,31 +248,33 @@ what `format.md` says already is not said again.
   input.
 - **Words** are compared in full with what a reader sees, worked out from the original there and then, not
   from a view: a run of blanks and line ends counts as one blank, and beside a Chinese letter or mark as none
-  (a wrapped line, `第 3 条` and `第3条`); a word or a number does not match inside a longer one: `0` not in `10`,
-  `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not in `3万`, `$5` not in `-$5`, `Mu` not in
-  `Müller`, however that is written (but Thai, Lao, Burmese and Khmer set no blanks between words). Nor do
-  they hold where a hyphen, `_`, `+`, `#` or `'t` makes them a part of more, which a search does find:
+  (a wrapped line, `第 3 条` and `第3条`), though no number goes on over it; a word or a number does not match
+  inside a longer one: `0` not in `10`, `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not
+  in `3万`, `$5` not in `-$5`, `Mu` not in `Müller`, however that is written, nor an address at their end that
+  goes on, as `…/terms` does in `…/terms-old` (but Thai, Lao, Burmese and Khmer set no blanks between words).
+  Nor do they hold where a hyphen, `_`, `+`, `#` or `'t` makes them a part of more, which a search does find:
   `refundable` in `non-refundable`, `admin` in `not_admin`, `BBB` in `BBB+`, `can` in `can't`. Where a hyphen
   touches one word only, as in `BBB-`, in `pre- and post-sale`, or in `non-` with `refundable` below it,
   nobody can tell whether that word, or the one behind it, is whole: could not look; and they hold with what
   stands on the other side of the hyphen. The word that it parts holds as a whole, with the hyphen and
   without. A line that ends behind any dash or a slash (`1990–` above `1995`) has no blank there, in the
-  original or in the quote. Each such place is read as the quote has it; but a search does not put together
-  what a line end parts. All else must be equal. Of a thing without words they are `could not look`, never
-  `absent`; so are words not found in what was read by a guess, or in a letter or in JSON with a part that
-  nothing here reads (an attached PDF, a packed string that is not read; a picture is none). A letter in
-  several forms is read in each: which one a reader saw nobody knows, and one may say what the others leave
-  out. Where two parts of a page touch, such as two links, or a word and its price, nobody can tell whether a
-  reader sees a blank between them: each such place, too, is read as the quote has it. A number and the raised
-  one of its footnote are two. Of a PDF the lines stand twice, by its columns and as they lie on the page. In
-  words from YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter and `\n` a line end; a packed
-  string (§7) counts in full, and what it holds stands behind its line. Lines of a page are read after all
-  that stands before them, which may hide them. Found only without regard to capitals, width or the form of
-  quotation marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the thing does
-  not have is a `no`. Quotation marks that never close before an empty line, the end of the string they stand
-  in, or 10,000 bytes: could not look. So too where a letter touches the straight mark that seems to close the
-  words, and more follow before the next citation: in `"all "gold"cards"`, and often in Chinese, it may be one
-  of them. `“…”`, or `\"` for those in the words, says it clearly.
+  original or in the quote; but nobody reads on over the end of a cell, a row, an item or a paragraph. Each
+  such place is read as the quote has it; but a search does not put together what a line end parts. All else
+  must be equal. Of a thing without words they are `could not look`, never `absent`; so are words not found in
+  what was read by a guess, or in a letter or in JSON with a part that nothing here reads (an attached PDF, a
+  packed string that is not read; a picture is none). A letter in several forms is read in each: which one a
+  reader saw nobody knows, and one may say what the others leave out. Where two parts of a page touch, such as
+  two links, or a word and its price, nobody can tell whether a reader sees a blank between them: each such
+  place, too, is read as the quote has it. A number and the raised one of its footnote are two. Of a PDF the
+  lines stand twice, by its columns and as they lie on the page. In words from YAML `''` is `'` too, and in a
+  text of JSON `\u5e74` is the letter and `\n` a line end; a packed string (§7) counts in full, and what it
+  holds stands behind its line. Lines of a page are read after all that stands before them, which may hide
+  them. Found only without regard to capitals, width or the form of quotation marks: `nearly`, exit 1. Behind
+  a `#` they must stand in those lines; a line that the thing does not have is a `no`. Quotation marks that
+  never close before an empty line, the end of the string they stand in, or 10,000 bytes: could not look. So
+  too where a letter touches the straight mark that seems to close the words, and more follow before the next
+  citation: in `"all "gold"cards"`, and often in Chinese, it may be one of them. `“…”`, or `\"` for those in
+  the words, says it clearly.
 - Several quotes may stand behind a citation, as `"…", "…"` or `“…”“…”` ([format.md](format.md) says how);
   marks in them that open and close (`"the "red" lamp"`) are a part of the words, and what begins each line of
   a quotation, a table or a comment, also of one behind code, is not. Each is compared, and one that is not
@@ -324,7 +326,7 @@ what `format.md` says already is not said again.
   `.gitignore` and `.ignore` (then `git add -A` stops until the next `evid add` puts them back). What does
   take all of it is `git clean -ffdx`, and `git worktree remove` of a work tree that has a store of its own.
 - **A clone** has no store: a citation in it is answered with "could not look: no .evid above this text".
-- **A view of the words** (`.text-3`) is made by `add`, and by any command that wants one where it is missing,
+- **A view of the words** (`.text-4`) is made by `add`, and by any command that wants one where it is missing,
   for HTML, mail, calendars, JSON with escapes or packed strings, what is not UTF-8 and says what it is, and,
   through `pdftotext` or `textutil` if they are there, for PDF (its rows once more at the end), RTF and Word.
   What is no text shows in its first 8 KB: every fourth byte there is a zero, or some are and the rest is no
@@ -333,16 +335,16 @@ what `format.md` says already is not said again.
   first, and reads the original only if the words can stand in it: that one without them was damaged, `check`
   finds out. `check` of a store or a place works the words out once more and names a view that has others, but
   not one that `pdftotext` or `textutil` made: their next version may read the same page in another way. Views
-  that an older evid made (`.text-2`) are read no more, and `check` names their folder.
+  that an older evid made (`.text-3`) are read no more, and `check` names their folder.
 - **A calendar, or address cards** (the first line is `BEGIN:VCALENDAR` or `BEGIN:VCARD`): a line that was
   folded is whole, and `\,` is `,`. Each of several events or cards stands behind `[lines 12-30]`, as a letter
   does.
 - **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is
   text in UTF-8, in UTF-16 or in what it says itself: a table, a page, JSON, another letter. Where the empty
   line was lost between the head of a letter and its text, this begins with the first line that is no field;
-  and what is called a letter and has no head is all text. All else is named `[attached: NAME, not read]`: a
-  PDF, a text that is not UTF-8 and does not say so, one that is locked (PGP); a picture, a sound or a film
-  `no text`.
+  one that is none above a field, as notes above a letter are, is shown with the text; and what is called a
+  letter and has no head is all text. All else is named `[attached: NAME, not read]`: a PDF, a text that is
+  not UTF-8 and does not say so, one that is locked (PGP); a picture, a sound or a film `no text`.
 - **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB
   for each processor. What must be held whole (a long line, a letter, a page) waits until all processors
   together hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a

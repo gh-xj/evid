@@ -1,6 +1,6 @@
 [package]
 name = "evid"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 # The Rust that evid is built and tested with. It is true because CI installs exactly this
 # one. An older one may do as well: nobody has tried.

@@ -1,4 +1,4 @@
-//! The words of an original, for whoever asks: from a copy of its text under `.text-3`, which
+//! The words of an original, for whoever asks: from a copy of its text under `.text-4`, which
 //! is made when it is wanted first; or from the original itself, there and then.
 
 use std::fs::{self, File};

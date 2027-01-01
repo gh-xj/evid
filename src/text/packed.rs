@@ -3,10 +3,11 @@
 //! at its first sign that no packing has, for JSON can be gigabytes.
 
 use std::borrow::Cow;
+use std::mem;
 
 use crate::room;
 
-use super::{UNREAD, guess, html, is_json, is_letter, json, mail};
+use super::{CELL, UNREAD, WRAP, guess, html, is_json, is_letter, json, mail};
 
 /// Packed in packed: deeper than this, nobody reads.
 pub const DEEP: usize = 4;
@@ -440,10 +441,18 @@ fn said(holds: &Holds) -> String {
     }
 }
 
-/// Words in one line: line ends are blanks.
+/// Words in one line, with a mark for each line end, and for an empty line.
 fn one_line(words: &str) -> String {
-    let lines = words.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty());
-    lines.collect::<Vec<&str>>().join(" ")
+    let (mut out, mut is_apart) = (String::with_capacity(words.len()), false);
+    for line in words.lines().flat_map(|line| line.split('\r')).map(str::trim) {
+        if !out.is_empty() && !line.is_empty() {
+            out.extend(mem::take(&mut is_apart).then_some(CELL));
+            out.push(WRAP);
+        }
+        is_apart = line.is_empty();
+        out.push_str(line);
+    }
+    out
 }
 
 /// The text that bytes are, if they are one: UTF-8, or UTF-16 with its mark or with a zero in

@@ -26,8 +26,11 @@ pub const UNREAD: &str = ", not read]";
 /// Stands where two parts of a page touch, and nobody can tell whether a reader sees a blank
 /// between them.
 pub const JOINT: char = '\u{1f}';
-/// Stands on both sides of a comma that parts two cells, and not the digits of a number.
+/// Stands where a cell, a row, a block or a paragraph ends, or begins: nobody reads on there. Of a
+/// comma it says that it parts two cells, and not the digits of a number.
 pub const CELL: char = '\u{1e}';
+/// Stands for a line end where a reader sees a blank: in a string of JSON, and in a page.
+pub const WRAP: char = '\u{b}';
 /// Stands for what a view leaves out of a long packed string.
 const LEFT_OUT: &str = "[...]";
 /// A text with this in it says something only to who has the key.
@@ -63,13 +66,13 @@ pub struct Text {
 }
 
 impl Text {
-    /// Its words as they are compared: with `CELL` where cells of numbers touch, and without the
-    /// lines that evid itself put between them.
+    /// Its words as they are compared: with `CELL` where nobody reads on, and without the lines
+    /// that evid itself put between them.
     pub fn marked(&self) -> String {
         match self.units {
-            Units::Cells(b',') => cells(&self.words),
-            Units::Letters | Units::Paragraphs => without_own(&self.words),
-            Units::Lines | Units::Cells(_) | Units::Messages => self.words.clone(),
+            Units::Cells(sign) => with_ends(&cells(&self.words, sign)),
+            Units::Letters | Units::Paragraphs => with_ends(&without_own(&self.words)),
+            Units::Lines | Units::Messages => with_ends(&self.words),
         }
     }
 
@@ -248,7 +251,8 @@ pub fn data(page: &[u8]) -> Vec<Text> {
 fn rows(laid_out: &str) -> String {
     let lines = laid_out.lines().map(|line| line.trim_matches([' ', '\u{c}']));
     let rows: Vec<String> = lines.filter(|line| line.contains("  ")).map(squeezed).collect();
-    if rows.is_empty() { String::new() } else { format!("\n{ROWS}\n{}\n", rows.join("\n")) }
+    let rows = rows.join(&format!("{CELL}\n"));
+    if rows.is_empty() { rows } else { format!("\n{ROWS}\n{rows}\n") }
 }
 
 /// Lines, or those of a table, as its name says. Its cells are parted by the sign that more of its
@@ -306,13 +310,25 @@ impl Quoted {
     }
 }
 
-/// Marks each comma of a table that stands between two digits and parts two cells: it does so
-/// where it is not within quotation marks.
-pub fn cells(table: &str) -> String {
-    let (bytes, mut quoted) = (table.as_bytes(), Quoted::new([b','; 3]));
-    let places = memchr::memchr2_iter(b',', b'"', bytes);
-    let places = places.filter(|at| !quoted.goes_on(bytes, *at) && parts_digits(bytes, *at));
-    with_cells(table, places)
+/// Marks what parts the cells of a table, where it is not within quotation marks: the end of a
+/// row, a tab, and a comma between two digits.
+pub fn cells(table: &str, sign: u8) -> String {
+    let (bytes, mut quoted) = (table.as_bytes(), Quoted::new([sign; 3]));
+    let is_blank = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_whitespace);
+    let places = memchr::memchr3_iter(sign, b'\n', b'"', bytes);
+    let places = places.filter(|at| !quoted.goes_on(bytes, *at));
+    with_cells(table, places.filter(|at| is_blank(*at) || parts_digits(bytes, *at)))
+}
+
+/// Marks each empty line, also one of a quotation: there a paragraph ends.
+fn with_ends(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive(['\n', WRAP]) {
+        let own = line.trim_start_matches(|sign: char| sign.is_whitespace() || sign == '>');
+        out.extend(own.is_empty().then_some(CELL));
+        out.push_str(line);
+    }
+    out
 }
 
 /// Marks each comma between two digits, also one of a number or in a string: for a look that may
@@ -326,8 +342,11 @@ pub fn all_cells(text: &str) -> Cow<'_, str> {
 fn with_cells(text: &str, places: impl Iterator<Item = usize>) -> String {
     let (mut out, mut from) = (String::with_capacity(text.len()), 0);
     for at in places {
-        out.push_str(text.get(from..at).unwrap_or_default());
-        out.extend([CELL, ',', CELL]);
+        let (before, sign) = (text.get(from..at), text.get(at..at + 1));
+        out.push_str(before.unwrap_or_default());
+        out.push(CELL);
+        out.push_str(sign.unwrap_or_default());
+        out.push(CELL);
         from = at + 1;
     }
     out + text.get(from..).unwrap_or_default()
@@ -365,9 +384,10 @@ fn parts_digits(bytes: &[u8], at: usize) -> bool {
     matches!(near, Some([before, b',', behind]) if before.is_ascii_digit() && behind.is_ascii_digit())
 }
 
-/// A text as a reader sees it: a blank where two parts touch.
+/// A text as a reader sees it: a blank where two parts touch, and for a line end in a string.
 pub fn as_seen(text: String) -> String {
-    if text.contains(JOINT) { text.replace(JOINT, " ") } else { text }
+    let marks = [JOINT, WRAP];
+    if text.contains(marks) { text.replace(marks, " ") } else { text }
 }
 
 /// Where a line of words that evid worked out says that a part was not read: the part in
@@ -405,7 +425,8 @@ fn page(text: &str, lines: Option<(usize, usize)>) -> String {
     let both = before.trim_end().char_indices().zip(all.chars());
     let same = both.take_while(|((_, a), b)| a == b).last();
     let own = same.map_or(0, |((at, last), _)| at + last.len_utf8());
-    all.get(own..).unwrap_or_default().trim_start().to_owned()
+    let own = all.get(own..).unwrap_or_default();
+    own.trim_start_matches(|sign: char| sign.is_whitespace() || sign == CELL).to_owned()
 }
 
 /// What tells how to read a text that says nothing true of it: its lines that are not ASCII. They

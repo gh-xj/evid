@@ -218,6 +218,13 @@ fn a_letter_without_an_empty_line_below_its_head_or_without_a_head_is_read() {
     let cite = stored(&world, "e.eml", odd.as_bytes());
     found(&world, &cite, "the turaco fee");
     assert_eq!(checked(&world, &cite, "subject: The heron"), "there");
+    // Notes above a letter, and the rest of a field, are neither fields nor lost.
+    let notes = "Budget: the gannet fee\nask Ann\nSubject: The heron\nand the godwit fee\n\
+                 To: Ben\n\nthe dunlin fee\n";
+    let cite = stored(&world, "f.eml", notes.as_bytes());
+    for words in ["Budget: the gannet fee", "ask Ann", "and the godwit fee", "the dunlin fee"] {
+        found(&world, &cite, words);
+    }
 }
 
 /// Letters that hang on letters, and data with letters in it: there is an end to it, and what

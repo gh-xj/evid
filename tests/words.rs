@@ -907,7 +907,8 @@ fn words_beside_a_hyphen_that_touches_one_side_only_may_be_a_part_of_one() {
                 > It is tax-\n> deductible, and a big dis\u{ad}\ncount.\n\
                 It is un-**limited**, **re**-sold -\nnow. All pre- and post-sale help--\nalways.\n\
                 It is **un**-\nchanged. Blood type: O-\nDonors are welcome: bring form W-2.\n\
-                Rated BBB+ by C# users for 12+ months, 年费+利息, fare+tax.\n";
+                Rated BBB+ by C# users for 12+ months, 年费+利息, fare+tax.\n\
+                NYC->LAX, old-> new\n";
     let cite = stored(&world, "a.txt", text);
     for (words, expected) in [
         ("refundable", "could not look"),
@@ -943,6 +944,8 @@ fn words_beside_a_hyphen_that_touches_one_side_only_may_be_a_part_of_one() {
         ("for 12", "absent"),
         ("年费", "there"),
         ("fare", "there"),
+        ("LAX", "there"),
+        ("new", "there"),
     ] {
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
     }
@@ -995,6 +998,77 @@ fn each_place_that_can_be_read_in_two_ways_is_read_as_the_quote_has_it() {
         (&page, "HomeCards Gold Plus Fee$95", "there"),
         (&page, "Home-Cards", "absent"),
         (&page, "Fee $9", "absent"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
+    }
+}
+
+/// Nobody reads on from one cell, row, item or paragraph to the next, nor over the blank behind a
+/// hyphen within a line: what ends with one there is not parted, and what begins behind it is whole.
+#[test]
+fn a_hyphen_at_the_end_of_a_cell_or_a_paragraph_joins_nothing() {
+    let world = world();
+    let row = |cells: &str| format!("<tr><td>{}</td></tr>", cells.replace('|', "</td><td>"));
+    let table = format!("<table>{}{}</table>", row("Open|in-"), row("eligible|100-|200"));
+    for (number, (name, text, whole, joined)) in [
+        ("a.txt", "Open: in-\n\neligible\n", "eligible", "ineligible"),
+        ("a.txt", "Open: 100-\r\n \r\n200\r\n", "200", "100-200"),
+        ("a.txt", "Open 100-   200, 5- 7\n", "200", "100-200"),
+        ("a.txt", "All pre- and post-sale\n", "pre- and post-sale", "pre-and"),
+        ("a.csv", "name,grade\nAnn,B-\nBob,A\n", "Bob", "B-Bob"),
+        ("a.csv", "id,more\n1,5-\n10,7\n", "10", "5-10"),
+        ("a.tsv", "in-\teligible\nun-\nlimited\n", "eligible", "ineligible"),
+        ("a.tsv", "in-\teligible\nun-\nlimited\n", "limited", "unlimited"),
+        ("a.html", &table, "eligible", "ineligible"),
+        ("a.html", &table, "200", "100-200"),
+        ("a.html", "<ul><li>Seats: 1-</li><li>9 taken</li></ul>", "9 taken", "1-9 taken"),
+        ("a.html", "<h1>Plan un-</h1><p>limited</p>", "limited", "unlimited"),
+        ("a.html", "<pre>Plan un-\n\nlimited</pre>", "limited", "unlimited"),
+        ("a.html", "<p>Plan un-<br>\n<br>limited</p>", "limited", "unlimited"),
+        ("a.csv", "a,b\n1,\"Plan un-\n\nlimited\"\n", "limited", "unlimited"),
+        ("a.md", "* Ann: B-\n* Bob: A\n", "Bob: A", "B-Bob: A"),
+        ("a.json", "{\"a\": \"Plan un-\\n\\nlimited\"}\n", "limited", "unlimited"),
+        ("a.eml", "Subject: a\n\n> Plan un-\n>\n> limited\n", "limited", "unlimited"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cite = stored(&world, name, text);
+        let said = judged(&world, &format!("{cite} \"{whole}\"\n{cite} \"{joined}\"\n"));
+        assert_eq!(said, ["there", "absent"], "{number}: {text:?}");
+    }
+    // But a line within one of them may end so.
+    for (name, text) in [
+        ("b.csv", "id,more\n1,\"Plan un-\nlimited\"\n"),
+        ("b.html", "<table><tr><td>Plan un-<br>limited</td></tr></table>"),
+        ("b.html", "<pre>Plan un-\nlimited</pre>"),
+        ("b.json", "{\"a\": \"Plan un-\\r\\n  limited\"}\n"),
+        ("b.eml", "Subject: a\n\n> Plan un-\n> limited\n"),
+    ] {
+        let cite = stored(&world, name, text);
+        let said = judged(&world, &format!("{cite} \"unlimited\"\n{cite} \"limited\"\n"));
+        assert_eq!(said, ["there", "could not look"], "{text:?}");
+    }
+}
+
+/// Found with quotes cut at random from real texts: a number goes on behind a wide mark, as in
+/// `7：15`, but not where a line ends behind it; and only an address that ends the words goes on.
+#[test]
+fn neither_a_number_nor_an_address_goes_on_behind_a_blank() {
+    let world = world();
+    let text = "版本 0.5.7：\n1. 上轮两条都好了。\n开门 7：15，票价 1，200 元。\n\
+                见 https://example.org/a 说明 Ben\nTerms: https://example.org/terms-old\n";
+    let cite = stored(&world, "a.md", text);
+    for (words, expected) in [
+        ("版本 0.5.7", "there"),
+        ("1. 上轮两条都好了", "there"),
+        ("开门 7", "absent"),
+        ("15", "absent"),
+        ("票价 1", "absent"),
+        ("票价 1，200 元", "there"),
+        ("https://example.org/a 说明", "there"),
+        ("Terms: https://example.org/terms", "absent"),
+        ("Terms: https://example.org/terms-old", "there"),
     ] {
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
     }

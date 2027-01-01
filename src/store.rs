@@ -14,7 +14,7 @@ use crate::name::{FileName, Place, clean, folded, join_path};
 pub const FOLDER: &str = ".evid";
 pub const NOTES: &str = ".notes";
 /// The words of originals that hide theirs. A new way to work them out gets the next number.
-pub const TEXT: &str = ".text-3";
+pub const TEXT: &str = ".text-4";
 
 /// What keeps git out of a folder, even when it is forced: a repository that no git can read.
 const GUARD: [(&str, &str); 4] = [

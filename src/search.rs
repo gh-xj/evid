@@ -21,7 +21,8 @@ use crate::story::{Lies, Story, Thing};
 use crate::surface::{FROM, IN, JSON, WHEN};
 use crate::tell::{bare, lies, row};
 use crate::text::{
-    LETTER, NoWords, UNREAD, Units, all_cells, cells, json, rows_of, without_cells, without_own,
+    LETTER, NoWords, UNREAD, Units, all_cells, as_seen, cells, json, rows_of, without_cells,
+    without_own,
 };
 use crate::view;
 use crate::what::{self, Meant, Reach};
@@ -518,7 +519,7 @@ impl Asks {
             for one in view::data(&story.path(thing), &thing.at).unwrap_or_default() {
                 // A word alone is a name or a number there.
                 let some = one.words.lines().filter(|line| has_several(line));
-                let text = without_own(&some.collect::<Vec<_>>().join("\n"));
+                let text = as_seen(without_own(&some.collect::<Vec<_>>().join("\n")));
                 let (starts, names) = (lines(&text), Vec::new());
                 let whole = Part { first: 1, raw: &text, shown: &text, names };
                 self.part(&whole, [&starts, &starts], one.units, each);
@@ -557,7 +558,7 @@ impl Asks {
         let read = parts(&mut source, &mut |first, again, raw| {
             let shown = match units {
                 Units::Messages => Cow::Owned(json::seen(raw)),
-                Units::Cells(b',') => Cow::Owned(cells(raw)),
+                Units::Cells(b',') => Cow::Owned(cells(raw, b',')),
                 Units::Paragraphs => Cow::Owned(without_own(raw)),
                 Units::Lines | Units::Cells(_) | Units::Letters => Cow::Borrowed(raw),
             };
