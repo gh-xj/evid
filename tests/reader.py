@@ -290,15 +290,42 @@ def quoted(rest, own):
             out += '"' if sign == '\\"' else sign
     return None
 
+def leads(text, at):
+    """What stands before every line there, each as a pattern: of a quotation, of a comment."""
+    begin = text.rfind("\n", 0, at) + 1
+    line, above = text[begin:at].lstrip(" \t"), text[:begin].split("\n")[:-1]
+    while above and above[-1].lstrip().startswith("*"):
+        above.pop()
+    first = line if line.startswith("/*") else above[-1].lstrip() if above else ""
+    out = []
+    if first.startswith("/*") and re.match(r"/?\*", line):  # else a `*` begins an item of a list
+        line, out = re.sub(r"^/?\**", "", line), [r"\*"]
+    for mark, blank in re.findall(r"(>|#+|//+|;+|%+|--+|\+\++|[-+*/])([ \t]*)",
+                                  re.match(r"[ \t>#*+\-/;%]*", line).group()):
+        if mark == ">" or mark.startswith("//") or mark in "-+" and not blank:
+            out.append(re.escape(mark))
+        elif mark not in "-+*/":  # one that begins an item stands before no other line
+            out.append(re.escape(mark) + (r"(?!\S)" if blank else ""))
+    return out
+
 def said(text, begin, end):
     """The words in quotation marks behind the citation that stands there, each quote by itself."""
-    line = text[text.rfind("\n", 0, begin) + 1:begin]
-    lead = re.match(r"[ \t>#*+\-/;%|]*", line).group().strip()  # of a quotation, of a comment
-    own = lambda rest: re.sub(rf"^[ \t]*{re.escape(lead)}", "", rest) if lead else rest
+    marks = leads(text, begin)
+    def own(rest):
+        for mark in marks:
+            rest = re.sub(rf"^[ \t]*{mark}", "", rest)
+        return rest
+    def below(rest):  # nothing, if the next item of a list begins
+        line = own(rest[1:]) if rest.startswith("\n") else rest
+        if re.match(r'\\n(?!\s*")', rest):  # the end of a line in a string of JSON
+            line = rest[2:]
+        return "" if line != rest and re.match(r"[ \t]*\*[ \t]", line) else line
     closed = " \t\r`*_)]>）】》"
     rest = text[end:].lstrip(closed)
-    if rest.startswith("\n"):
-        rest = own(rest[1:]).lstrip(closed)
+    gap = text[end:len(text) - len(rest)]
+    if not gap[-1:].isspace() and re.match(r'\\?"(?:[\s,;:.!?)\]}>|，。、；：！？）】》」”]|$)', rest):
+        return []  # what touches the citation, and no word, closes what was opened before
+    rest = below(rest).lstrip(closed)
     mark = '\\"' if rest.startswith('\\"') else rest[:1]
     if mark != '\\"' and mark not in PAIRS:
         return []
@@ -313,9 +340,7 @@ def said(text, begin, end):
         after = one[1]
         rest = after.lstrip(" \t\r")
         if rest[:1] and rest[0] in BETWEEN:  # a line end only behind a sign
-            rest = rest[1:].lstrip(" \t\r")
-            if rest.startswith("\n"):
-                rest = own(rest[1:]).lstrip(" \t\r")
+            rest = below(rest[1:].lstrip(" \t\r")).lstrip(" \t\r")
         touching = rest == after
         if not rest.startswith(mark) or touching and mark not in ("“", "「"):
             return out

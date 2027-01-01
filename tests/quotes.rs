@@ -118,14 +118,16 @@ fn what_the_next_item_of_a_list_begins_with_is_not_of_the_citation_above_it() {
     let world = world();
     let cite = stored(&world, "two.txt", "first words\nsecond words\n");
     let words = |text: &str| checked(&world, text).1["words"].clone();
-    for mark in ["- ", "  - ", "+ ", "> - "] {
+    for mark in ["- ", "  - ", "+ ", "> - ", "* ", "  * ", "> * ", "/**\n * * "] {
         let text = format!("{mark}\"first words\" {cite}#1\n{mark}\"second words\" and more\n");
         assert_eq!(words(&text), "none given", "{text}");
         let text = format!("{mark}{cite}#1 \"first words\",\n{mark}\"second words\" too\n");
         assert_eq!(words(&text), "there", "{text}");
     }
+    assert_eq!(words(&format!("See {cite}#1\n* \"second words\" and more\n")), "none given");
     // Below it in the same item, in a comment, and in a diff they are.
-    for (mark, next) in [("- ", "  "), ("", ""), ("> ", "> "), ("-- ", "-- "), (" * ", " * ")] {
+    let marks = [("- ", "  "), ("", ""), ("> ", "> "), ("-- ", "-- "), ("/*\n * ", " * ")];
+    for (mark, next) in marks.into_iter().chain([("/** ", " * "), ("* ", "  ")]) {
         let text = format!("{mark}{cite}#1\n{next}\"second words\"\n");
         assert_eq!(words(&text), "absent", "{text}");
     }

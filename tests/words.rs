@@ -405,10 +405,68 @@ fn the_marks_that_begin_each_line_of_a_quotation_or_a_comment_are_no_words() {
     ] {
         assert_eq!(judged(&world, &text.replace('C', &cite)), ["there"], "{text}");
     }
+    // Some of these marks stand only before the first line: of an item, a heading, bold words.
+    for text in [
+        "> **Source**: C \"one two\n> three\"",
+        "> - C \"one two\n>   three\"",
+        "> ## C \"one two\n> three\"",
+        "> > C \"one two\n> three\"",
+        "- > C \"one two\n  > three\"",
+        "# - C \"one two\n#   three\"",
+        "+- C \"one two\n+  three\"",
+        "/**\n * - C \"one two\n *   three\"\n */",
+        "/** C \"one two\n * three\"\n */",
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), ["there"], "{text}");
+    }
     // An empty line ends the paragraph, also where it is marked, and where it ends in CRLF.
     for text in ["> C \"one two\n>\n> three\"", "C \"one two\r\n\r\nthree\"", "C \"one\n \nthree\""]
     {
         assert_eq!(judged(&world, &text.replace('C', &cite)), ["could not look"], "{text}");
+    }
+}
+
+/// A line that begins as an item does is none of the lines of that item, and a sign right before
+/// a number is its own.
+#[test]
+fn a_sign_before_a_number_and_the_item_of_an_original_are_words() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "It was 5 degrees.\n- rent\n- heating\n* a deposit\n");
+    for (text, expected) in [
+        ("- C \"It was\n-5 degrees\"", "absent"),
+        ("+ C \"It was\n+5 degrees\"", "absent"),
+        ("# C \"It was\n#5 degrees\"", "absent"),
+        ("- C \"rent\n- heating\"", "there"),
+        ("> C \"rent\n> - heating\"", "there"),
+        ("* C \"heating\n* a deposit\"", "there"),
+    ] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
+    }
+}
+
+/// A mark that touches the citation, and no word behind it, closes what was opened before: a
+/// string of JSON mostly, as the tracker of an agent writes its events.
+#[test]
+fn a_mark_that_closes_what_was_opened_before_a_citation_opens_no_words() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "one two\n");
+    for text in [
+        "{\"why\":\"see C\"}\n{\"why\":\"more\"}",
+        "{\"why\": \"see C\", \"state\": \"done\"}",
+        "[\"see C\",5]\n[\"more\",6]",
+        "{\"why\": \"in `C`\", \"state\": \"(C)\"}",
+        "{\"why\": \"{\\\"why\\\":\\\"see C\\\",\\\"state\\\":\\\"done\\\"}\"}",
+        "{\"why\": \"see C\\n\", \"state\": \"done\"}",
+        "why: \"see C\" # a note\nstate: \"done\"",
+        "It says \"see C\" and \"more\".",
+        "写着\"见 C\"，\"更多\"。",
+    ] {
+        let said = judged(&world, &text.replace('C', &cite));
+        assert!(said.iter().all(|words| words == "none given"), "{text}: {said:?}");
+    }
+    // But words may touch the citation.
+    for (text, expected) in [("C\"one two\"", "there"), ("`C`\"one three\"", "absent")] {
+        assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
     }
 }
 
@@ -438,6 +496,11 @@ fn words_in_a_string_of_json_are_read_as_the_string_says() {
         ("x: \"C \\\"is 40\", y: \"\\\"\"", "could not look"),
         ("x: \"C \\\"is 40", "could not look"),
         ("x: \"C \\\"\\\"\"", "none given"),
+        // There a line ends with `\n`.
+        ("x: \"C\\n\\\"is 45\\\"\"", "absent"),
+        ("x: \"C\\n「年费涨」\"", "absent"),
+        ("x: \"C \\\"is 40\\\",\\n\\\"is 45\\\"\"", "absent"),
+        ("x: \"* C\\n* \\\"is 45\\\" comes next\"", "none given"),
     ] {
         assert_eq!(judged(&world, &text.replace('C', &cite)), [expected], "{text}");
     }

@@ -66,12 +66,17 @@ const MARK: &str = "'\\''";
 /// One of these may stand between two quotes.
 const PARTS: [char; 7] = [',', ';', '/', '…', '、', '，', '；'];
 /// With these a line of a block quote, a comment, a list or a diff begins.
-const LEAD: [char; 11] = [' ', '\t', '>', '#', '*', '+', '-', '/', ';', '%', '|'];
+const LEAD: [char; 8] = ['>', '#', '*', '+', '-', '/', ';', '%'];
+const BLANKS: [char; 2] = [' ', '\t'];
+/// Where a blank, a line end or one of these stands right behind a mark, no word begins there.
+const CLOSING: &str = ",;:.!?)]}>|，。、；：！？）】》」”";
 
 /// All citations in a text, in their order; also paths without `.evid/` and single words that
 /// have the digits of an original, if anything has them.
 pub fn find(text: &str) -> Vec<Found> {
     let (mut found, mut from, mut line, mut counted) = (Vec::new(), 0, 1, 0);
+    // Whether the line is one of a comment in which each begins with `*`, as an item of a list may.
+    let mut is_starred = text.trim_start().starts_with("/*");
     let finder = memmem::Finder::new(STORE);
     let next = |from: usize| {
         let path = text.get(from..).and_then(|rest| finder.find(rest.as_bytes()));
@@ -105,11 +110,17 @@ pub fn find(text: &str) -> Vec<Found> {
             Some((_, close)) => rest.strip_prefix(*close).unwrap_or(rest),
             None => rest,
         };
-        line += before.get(counted..).unwrap_or_default().matches('\n').count();
+        for begun in before.get(counted..).unwrap_or_default().split('\n').skip(1) {
+            let begun = begun.trim_start();
+            line += 1;
+            is_starred = begun.starts_with("/*") || is_starred && begun.starts_with('*');
+        }
         counted = at;
-        let head = head.rsplit('\n').next().unwrap_or_default();
-        let lead = head.get(..head.len() - head.trim_start_matches(LEAD).len());
-        let words = words(rest, lead.unwrap_or_default().trim());
+        let head = head.rsplit('\n').next().unwrap_or_default().trim_start_matches(BLANKS);
+        let star = is_starred.then(|| head.trim_start_matches('/').trim_start_matches('*'));
+        let lead = marks(star.unwrap_or(head));
+        let lead: Vec<&str> = star.map(|_| "*").into_iter().chain(lead).collect();
+        let words = words(rest, &lead);
         found.extend(kind.map(|kind| Found { line, kind, words, odd: odd.to_owned() }));
         from = at + end;
     }
@@ -266,31 +277,70 @@ fn odd(rest: &str) -> &str {
     rest.get(..end).filter(|odd| odd.starts_with('#')).unwrap_or_default()
 }
 
-/// A line without what stands before all lines of a block quote or a comment.
-fn own<'t>(line: &'t str, lead: &str) -> &'t str {
-    let bare = line.trim_start_matches([' ', '\t']).strip_prefix(lead);
-    bare.filter(|_| !lead.is_empty()).unwrap_or(line)
+/// What stands before every line of a block quote, a comment or a diff, as it begins the line of a
+/// citation: mark by mark, each with the blank behind it. What begins only the first line, of an
+/// item or of bold words, is not among them: `- ` is such a one, and `-` alone is of a diff.
+fn marks(head: &str) -> Vec<&str> {
+    let (mut marks, mut rest) = (Vec::new(), head);
+    while let Some(sign) = rest.chars().next().filter(|sign| LEAD.contains(sign)) {
+        let run = if sign == '>' { 1 } else { rest.len() - rest.trim_start_matches(sign).len() };
+        let behind = rest.get(run..).unwrap_or_default();
+        let bare = behind.trim_start_matches(BLANKS);
+        let is_apart = bare.len() < behind.len();
+        let is_mark = match sign {
+            '*' => false,
+            '/' => run > 1,
+            '-' | '+' => run > 1 || !is_apart,
+            _ => true,
+        };
+        let blank = usize::from(is_apart && !matches!(sign, '>' | '/'));
+        marks.extend(rest.get(..run + blank).filter(|_| is_mark));
+        rest = bare;
+    }
+    marks
 }
 
-/// The line below, less what stands before all lines there. Nothing, if it is the next item of a
-/// list: what an item begins with is not said of the one before it.
-fn below<'t>(line: &'t str, lead: &str) -> &'t str {
-    let own = own(line, lead);
-    let is_list = lead.len() - lead.trim_end_matches(['-', '+']).len() == 1;
-    let is_item = is_list && own.len() < line.len() && own.starts_with([' ', '\t']);
-    if is_item { "" } else { own }
+/// A text less what stands before all lines where it begins. A mark that has a blank behind it
+/// has one on each line: `#5` and `-5` are words.
+fn own<'t>(text: &'t str, lead: &[&str]) -> &'t str {
+    lead.iter().fold(text, |text, mark| {
+        let sign = mark.trim_end_matches(BLANKS);
+        let is_apart = |own: &&str| sign == *mark || !own.starts_with(|c: char| !c.is_whitespace());
+        let own = text.trim_start_matches(BLANKS).strip_prefix(sign);
+        own.filter(is_apart).unwrap_or(text)
+    })
+}
+
+/// What stands below the line end with which a text begins, if it does, less what stands before
+/// all lines there. In a string of JSON that is `\n`, and a bare mark behind it ends the string.
+/// Nothing, if it is the next item of a list: that is not said of the one before it.
+fn below<'t>(text: &'t str, lead: &[&str]) -> &'t str {
+    let in_string = text.strip_prefix("\\n").filter(|line| !line.trim_start().starts_with('"'));
+    let line = text.strip_prefix('\n').map(|line| own(line, lead)).or(in_string);
+    let item = line.and_then(|line| line.trim_start_matches(BLANKS).strip_prefix('*'));
+    if item.is_some_and(|rest| rest.starts_with(BLANKS)) { "" } else { line.unwrap_or(text) }
+}
+
+/// Whether a text begins with a mark that closes something: no word stands right behind it.
+fn is_closing(text: &str) -> bool {
+    let behind = text.strip_prefix(WITHIN).or_else(|| text.strip_prefix('"'));
+    let is_end = |c: char| c.is_whitespace() || CLOSING.contains(c);
+    behind.is_some_and(|behind| behind.chars().next().is_none_or(is_end))
 }
 
 /// The words in quotation marks that begin right behind a citation, with only blanks, one
 /// line end, and the signs between that close code or a link. More in the same marks may
 /// follow, behind a blank or one of `PARTS`, but a path in such marks is the next citation.
-/// `lead`, with which the line of the citation begins, is none of the words where their lines
-/// begin with it too.
-fn words(text: &str, lead: &str) -> Words {
+/// `lead`, the marks before each line there, is none of the words.
+fn words(text: &str, lead: &[&str]) -> Words {
     let between = ['`', ')', ']', '*', '_', '>', '）', '】', '》', ' ', '\t', '\r'];
     let begin = text.trim_start_matches(between);
-    let begin = begin.strip_prefix('\n').map_or(begin, |line| below(line, lead));
-    let mut begin = begin.trim_start_matches(between);
+    let gap = text.get(..text.len() - begin.len()).unwrap_or_default();
+    // What touches the citation and closes something was opened before it, as a string of JSON.
+    if !gap.ends_with(char::is_whitespace) && is_closing(begin) {
+        return Words::None;
+    }
+    let mut begin = below(begin, lead).trim_start_matches(between);
     let (mark, mut all) = (begin.chars().next(), Vec::new());
     let is_next = |quote: &str| {
         let bare = quote.trim_start_matches(['\\', '"', '“', '「']);
@@ -312,13 +362,11 @@ fn words(text: &str, lead: &str) -> Words {
 }
 
 /// Where the next quote may begin behind one; nowhere, if something else follows.
-fn more<'t>(rest: &'t str, lead: &str) -> &'t str {
+fn more<'t>(rest: &'t str, lead: &[&str]) -> &'t str {
     let blanks = [' ', '\t', '\r'];
     let bare = rest.trim_start_matches(blanks);
     if let Some(behind) = bare.strip_prefix(PARTS) {
-        let behind = behind.trim_start_matches(blanks);
-        let behind = behind.strip_prefix('\n').map_or(behind, |line| below(line, lead));
-        return behind.trim_start_matches(blanks);
+        return below(behind.trim_start_matches(blanks), lead).trim_start_matches(blanks);
     }
     // Two of these marks that touch cannot be taken for the end of what stands around them.
     let is_apart = bare.len() < rest.len() || bare.starts_with(['“', '「']);
@@ -328,7 +376,7 @@ fn more<'t>(rest: &'t str, lead: &str) -> &'t str {
 /// One quote at the beginning of a text, and what follows it; or that there is none, or that it
 /// never closes. In it `\"` is such a mark, and others in pairs are a part of it. Between two
 /// `\"` each sign stands as JSON writes it.
-fn one_quote<'t>(text: &'t str, lead: &str) -> Result<(String, &'t str), Words> {
+fn one_quote<'t>(text: &'t str, lead: &[&str]) -> Result<(String, &'t str), Words> {
     if let Some(rest) = text.strip_prefix(WITHIN) {
         return within(rest);
     }
