@@ -708,6 +708,22 @@ fn a_name_that_only_a_failed_command_had_has_no_version_to_hand_out() {
     let cite = entries(&evid(&world, &["ls", "p/a.txt"]));
     let cite = cite.split_whitespace().find(|word| word.contains("EXIT1")).unwrap().to_owned();
     assert_eq!(evid(&world, &["cat", &cite]).out(), "502 Bad Gateway\n");
+    // A name of sixteen digits is one too, as of a moment or of a picture.
+    for name in ["2031050312000000.json", "3f9c2ab1deadbeef"] {
+        let fetch = |words: &str| {
+            let line = format!("evid add --in q --name {name} -- sh -c 'echo {words}'");
+            run(world.sh("work", &line)).out().trim().to_owned()
+        };
+        fetch("502 Bad Gateway; exit 1");
+        let said = evid(&world, &["cat", name]);
+        assert_eq!((said.end, said.out()), (End::Exit(1), ""), "{said:?}");
+        let good = fetch("40 USD");
+        fetch("503 Bad Gateway; exit 1");
+        assert_eq!(evid(&world, &["cat", name]).out(), "40 USD\n");
+        assert_eq!(evid(&world, &["add", &good, "--wrong", "no"]).end, End::Exit(0));
+        let said = evid(&world, &["cat", name]);
+        assert_eq!((said.end, said.out()), (End::Exit(1), ""), "{said:?}");
+    }
 }
 
 /// A path that says its store is looked for in the others by its file alone: to read all that

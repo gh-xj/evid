@@ -132,7 +132,7 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
             let paths = if out.is_empty() { vec![all.clone()] } else { each.collect() };
             (all, here, paths)
         }
-        Meant::Thing(thing) => {
+        Meant::Thing(thing, _) => {
             // Digits alone may be those of several; behind a path they are those of one.
             let same = story.with_digits(digits).map(|thing| story.cite(thing));
             let same: Vec<String> = same.collect();

@@ -1334,7 +1334,9 @@ fn the_sum_counts_what_was_not_stored_and_nothing_else() {
     let world = project();
     world.write("work/f/a.txt", b"one\n");
     world.write("work/f/b.txt", b"two\n");
-    let said = run(world.sh("work", "mkfifo f/p; ln -s . f/back; evid add f --in F"));
+    let trial = run(world.sh("work", "mkfifo f/p; ln -s . f/back; evid add f --in F --dry-run"));
+    assert!(trial.err().contains("f/p") && trial.err().contains("f/back"), "{trial:?}");
+    let said = run(world.sh("work", "evid add f --in F"));
     assert!(said.err().contains("2 new, 0 already here, 2 not stored"), "{said:?}");
     let said = run(world.sh("work", "evid add --in G -- sh -c 'echo out; echo err >&2; exit 2'"));
     assert!(said.err().contains("2 new, 0 already here, 0 not stored"), "{said:?}");

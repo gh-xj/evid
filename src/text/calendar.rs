@@ -7,8 +7,11 @@ pub(super) fn is_one(beginning: &str) -> bool {
     ["begin:vcalendar", "begin:vcard"].contains(&first.trim_end())
 }
 
-/// The bytes of one with each line whole. None, if they are something else.
+/// The bytes of one with each line whole, and a letter never in two bytes of the same length. None,
+/// if they are something else.
 pub(super) fn whole(bytes: &[u8]) -> Option<Vec<u8>> {
+    let text = super::is_wide(bytes).then(|| super::decode(bytes, "")).flatten();
+    let bytes = text.as_deref().map_or(bytes, str::as_bytes);
     is_one(&super::beginning(bytes)).then(|| unfolded(bytes))
 }
 

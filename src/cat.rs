@@ -13,7 +13,7 @@ use crate::story::{Story, Thing};
 use crate::surface::{JSON, TEXT};
 use crate::tell::{facts, opened, row, size};
 use crate::text::{NoWords, Rest, some_lines, units};
-use crate::what::{self, Meant, Reach, shell_path};
+use crate::what::{self, By, Meant, Reach, shell_path};
 use crate::{Exit, view};
 
 /// So much is written to a screen at most.
@@ -24,20 +24,21 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     let [what] = words.as_slice() else {
         return Answer::refused("one thing at a time: write evid cat WHAT");
     };
-    // Digits say which bytes are meant. Of a name, a newer version may lie where nobody could look.
-    let is_cite = matches!(what::cited(what), Ok(Some(_)));
-    let spoils = if is_cite { Exit::NotUnderstood } else { Exit::Yes };
     what::about(what, Reach::Own, |story, meant, lines| match meant {
         // What a failed command printed is no version of its name.
-        Meant::Thing(thing) if !is_cite && thing.failed() => {
+        Meant::Thing(thing, By::Name) if thing.failed() => {
             let cite = story.cite(thing);
             let end = thing.last().map(Line::end).unwrap_or_default();
             let why = format!("no version of {what:?} is there but {cite}: {end}");
             let answer = Answer::only(Exit::No, why);
             answer.missing(story.shelf.missed.clone(), Exit::No)
         }
-        Meant::Thing(thing) => {
-            let torn = if is_cite { Vec::new() } else { story.shelf.torn() };
+        Meant::Thing(thing, by) => {
+            // Of a name, a newer version may lie where nobody could look.
+            let (torn, spoils) = match by {
+                By::Digits => (Vec::new(), Exit::NotUnderstood),
+                By::Name => (story.shelf.torn(), Exit::Yes),
+            };
             let name = story.name_as(thing, what::name_in(what));
             let given = give(story, (thing, name), lines, asked).missing(torn, Exit::NotUnderstood);
             // Of a name alone, one in any other place may be meant.

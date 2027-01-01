@@ -45,6 +45,8 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
     let view = store.root.join(name(at));
     let mut kept = open_plain(&view).ok();
     let is_message = units == Units::Messages;
+    // Its beginning may be UTF-8, and a later line not.
+    let is_plain = is_plain && is_all(path, &mut |_| true);
     let is_ready = is_plain || kept.is_some() || is_message && !hides(path);
     if !is_ready && text::is_by_lines(units, &head) {
         kept = keep(&store.root, &view, &mut Unpacked::new(plain()?));
@@ -58,7 +60,12 @@ pub fn open(store: &Store, path: &Path, at: &Original) -> Result<Words, NoWords>
         if is_made {
             kept = keep(&store.root, &view, &mut plain.as_bytes());
         }
-        words = (!is_message).then_some(plain);
+        // Messages tell in their own lines who wrote them, and when.
+        words = match doubt {
+            "" => (!is_message).then_some(plain),
+            _ if is_message => Some(text::guessed(&proven(path, at)?)),
+            _ => Some(plain),
+        };
     }
     let (text, copy): (Box<dyn Read>, _) = match (words, kept) {
         (Some(words), _) => (Box::new(Cursor::new(words)), None),
@@ -193,15 +200,28 @@ fn is_same(mut one: impl Read, mut other: impl Read) -> io::Result<bool> {
 /// Whether reading a file of JSON changes its words: it has a backslash, a sign that is no text
 /// at all, or a packed string that is read out or cut.
 fn hides(path: &Path) -> bool {
-    let (mut part, mut scan) = (vec![0; HEAD * 32], Scan::default());
-    let Ok(mut file) = open_plain(path) else { return true };
-    while let Ok(read) = file.read(&mut part)
-        && read > 0
-    {
-        let some = part.get(..read).unwrap_or_default();
-        if memchr::memchr2(b'\\', 0, some).is_some() || scan.finds(some) {
-            return true;
+    let mut scan = Scan::default();
+    !is_all(path, &mut |some| memchr::memchr2(b'\\', 0, some).is_none() && !scan.finds(some))
+}
+
+/// Whether a file can be read, all of it is UTF-8, and each part of it is as it should be.
+fn is_all(path: &Path, is_so: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+    let (mut part, mut cut) = (vec![0; HEAD * 32], 0);
+    let Ok(mut file) = open_plain(path) else { return false };
+    while let Ok(read) = file.read(part.get_mut(cut..).unwrap_or_default()) {
+        let end = cut + read;
+        let some = part.get(..end).unwrap_or_default();
+        // The last letter may go on in the next part.
+        let whole = match str::from_utf8(some) {
+            Ok(_) => end,
+            Err(at) if at.error_len().is_none() && read > 0 => at.valid_up_to(),
+            Err(_) => return false,
+        };
+        if read == 0 || !is_so(some.get(..whole).unwrap_or_default()) {
+            return read == 0;
         }
+        part.copy_within(whole..end, 0);
+        cut = end - whole;
     }
     false
 }
@@ -243,11 +263,16 @@ pub fn fresh(
     lines: Option<(usize, usize)>,
     rest: Rest,
 ) -> Result<Text, NoWords> {
-    let bytes = bytes::read(path, &at.file.prefix());
-    let bytes = bytes.map_err(|why: NotRead| NoWords::Unread(why.to_string()))?;
+    let bytes = proven(path, at)?;
     let text = text::of(path, &at.file.ext, &bytes, lines, rest);
     room::spare(bytes);
     text
+}
+
+/// The bytes of an original, if they are what they were.
+fn proven(path: &Path, at: &Original) -> Result<Vec<u8>, NoWords> {
+    let bytes = bytes::read(path, &at.file.prefix());
+    bytes.map_err(|why: NotRead| NoWords::Unread(why.to_string()))
 }
 
 /// What a page carries besides what a reader sees, piece by piece, if it is a page.

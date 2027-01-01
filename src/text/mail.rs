@@ -1,10 +1,8 @@
 //! The words of a letter: who, when, about what, its text, and the names of what hung on it.
 
-use std::borrow::Cow;
-
 use super::{
-    HEAD, UNREAD, attached, calendar, decode, guess, html, is_letter, is_mute, is_utf8, is_wide,
-    numbered,
+    HEAD, UNREAD, as_it_seems, attached, calendar, decode, html, is_letter, is_mute, is_utf8,
+    is_wide, numbered,
 };
 
 /// The lines at the head of a letter that somebody may look for.
@@ -94,10 +92,10 @@ fn written(kind: &str, body: &[u8]) -> String {
     let charset = parameter(kind, "charset").unwrap_or_default().to_ascii_lowercase();
     let calendar = calendar::whole(body);
     let body = calendar.as_deref().unwrap_or(body);
-    let text = decode(body, &charset);
-    let guessed =
-        if text.is_none() { format!("[a part, read by a guess{UNREAD}\n") } else { String::new() };
-    let text = text.unwrap_or_else(|| guess(body).decode(body).0);
+    let (text, doubt) = as_it_seems(body, &charset, body);
+    let is_sure = doubt.is_empty();
+    let guessed = format!("[a part, read by a guess{UNREAD}\n");
+    let guessed = if is_sure { String::new() } else { guessed };
     // `text/html`, and its kin for a phone and a watch.
     let is_page = kind.split(';').next().unwrap_or_default().to_ascii_lowercase().contains("html");
     guessed
@@ -159,7 +157,9 @@ fn parameter(field: &str, name: &str) -> Option<String> {
             let (charset, value) = value.split_once('\'').unwrap_or(("", value));
             let value = value.split_once('\'').map_or(value, |(_, value)| value);
             let value = escaped(value.as_bytes(), b'%');
-            return decode(&value, &charset.to_ascii_lowercase()).map(Cow::into_owned);
+            let plain = || String::from_utf8_lossy(&value);
+            let value = decode(&value, &charset.to_ascii_lowercase()).unwrap_or_else(plain);
+            return Some(value.into_owned());
         }
     }
     None
@@ -193,7 +193,9 @@ fn decoded_words(value: &str) -> String {
         };
         // Blanks between two such words are not part of the text.
         out.push_str(if was_word { before.trim() } else { before });
-        out.push_str(&decode(&bytes, &charset.to_ascii_lowercase()).unwrap_or(text.into()));
+        // A letter may be cut between two such words: what is whole of it is read.
+        let plain = || String::from_utf8_lossy(&bytes);
+        out.push_str(&decode(&bytes, &charset.to_ascii_lowercase()).unwrap_or_else(plain));
         (rest, was_word) = (after, true);
     }
     out + rest

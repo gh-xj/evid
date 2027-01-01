@@ -111,7 +111,9 @@ enum Hides {
     For(&'static str, &'static [&'static str]),
 }
 
-const GUESSED: &str = "it is not UTF-8 and does not say what it is, so it was read by a guess";
+const GUESSED: &str =
+    "it is not UTF-8 and does not say rightly what it is, so it was read by a guess";
+const BROKEN: &str = "some of its signs are broken, so what stands there was read by a guess";
 
 const PDF: Hides = Hides::For("pdftotext", &["-q", "-enc", "UTF-8", "FILE", "-"]);
 const OFFICE: Hides = Hides::For("textutil", &["-convert", "txt", "-stdout", "FILE"]);
@@ -151,25 +153,26 @@ pub fn of(
             }
             return Ok(made(words, Units::Paragraphs));
         }
+        // Once it is UTF-8 it is read as such, but the lines are not those of the original.
+        _ if is_wide(bytes) => {
+            let words = attached(ext, bytes, 0).or_else(|| Some(decode(bytes, "")?.into_owned()));
+            return Ok(made(words.unwrap_or_default(), Units::Paragraphs));
+        }
         Some(Hides::Mail) => return Ok(made(mail::text(some, first, 0), Units::Letters)),
+        // What is a text at its beginning is one, whatever a log has further down.
+        _ if is_mute(bytes.get(..HEAD).unwrap_or(bytes)) => return Err(NoWords::Mute),
         Some(Hides::Html | Hides::Json | Hides::Calendar) | None => {}
     }
     let whole = (hides == Some(Hides::Calendar)).then(|| calendar::entries(some, first));
     let some = whole.as_deref().unwrap_or(some);
-    let (text, doubt) = match decode(some, "") {
-        Some(text) => (text, ""),
-        None if is_mute(some) => return Err(NoWords::Mute),
-        None => (guess(bytes).decode(some).0, GUESSED),
-    };
+    let (text, doubt) = as_it_seems(some, &html::charset(bytes), bytes);
     let text = match hides {
         Some(Hides::Html) => made(page(&text, lines), Units::Paragraphs),
         Some(Hides::Calendar) => made(calendar::text(&text), Units::Letters),
-        Some(Hides::Json) if is_wide(bytes) => made(json::text(&text), Units::Paragraphs),
         Some(Hides::Json) => {
             let (words, is_unpacked) = json::unpacked(&text, rest);
             Text { is_made: is_unpacked || text.contains('\\'), ..made(words, Units::Messages) }
         }
-        _ if is_wide(bytes) => made(text.into_owned(), Units::Paragraphs),
         // In another encoding the words are others than the bytes: `rg` needs them in this one.
         _ => Text {
             is_made: matches!(text, Cow::Owned(_)),
@@ -234,7 +237,7 @@ pub fn is_page(ext: &str, head: &[u8]) -> bool {
 /// What a page carries besides what a reader sees: the data of its scripts and of its tags, each by
 /// itself. Many a page has only there what a script shows later.
 pub fn data(page: &[u8]) -> Vec<Text> {
-    let text = decode(page, "").unwrap_or_else(|| guess(page).decode(page).0);
+    let (text, _) = as_it_seems(page, "", page);
     let one = |words| Text { words, units: Units::Paragraphs, is_made: false, doubt: "" };
     html::data(&text).into_iter().map(one).collect()
 }
@@ -440,10 +443,10 @@ fn is_letter(bytes: &[u8]) -> bool {
 /// whether they stand in its bytes as they are.
 pub fn units(ext: &str, head: &[u8]) -> Result<(Units, bool), NoWords> {
     match hides(ext, head) {
+        Some(Hides::Html | Hides::For(..)) => Ok((Units::Paragraphs, false)),
+        _ if is_wide(head) => Ok((Units::Paragraphs, false)),
         Some(Hides::Mail | Hides::Calendar) => Ok((Units::Letters, false)),
-        Some(Hides::Json) if !is_wide(head) => Ok((Units::Messages, false)),
-        Some(Hides::Json | Hides::Html | Hides::For(..)) => Ok((Units::Paragraphs, false)),
-        None if is_wide(head) => Ok((Units::Paragraphs, false)),
+        Some(Hides::Json) => Ok((Units::Messages, false)),
         None if is_mute(head) => Err(NoWords::Mute),
         None => Ok((plain(ext, head), is_utf8(head) && !is_told_another(head))),
     }
@@ -492,7 +495,7 @@ fn hides(ext: &str, bytes: &[u8]) -> Option<Hides> {
         _ if head.starts_with("%pdf-") => Some(PDF),
         _ if head.starts_with("{\\rtf") => Some(OFFICE),
         _ if is_letter(bytes) && mail::begins(bytes) => Some(Hides::Mail),
-        _ if calendar::is_one(head) && !is_wide(bytes) => Some(Hides::Calendar),
+        _ if calendar::is_one(head) => Some(Hides::Calendar),
         "doc" | "docx" | "odt" => Some(OFFICE),
         "eml" | "mbox" => Some(Hides::Mail),
         "html" | "htm" | "xhtml" => Some(Hides::Html),
@@ -532,7 +535,7 @@ fn has_values(head: &str) -> bool {
 }
 
 /// Turns bytes into text: by their mark at the beginning, as UTF-8, or by the name of their
-/// encoding, which a page or a letter tells. `None`: no text.
+/// encoding, which a page or a letter tells. `None`: no text, or nothing true tells how to read it.
 fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
     if let Some(encoding) = by_mark(bytes) {
         return Some(encoding.decode(bytes).0);
@@ -544,10 +547,29 @@ fn decode<'b>(bytes: &'b [u8], charset: &str) -> Option<Cow<'b, str>> {
     let encoding = encoding_rs::Encoding::for_label(told.as_bytes());
     // This one writes Japanese in the signs of ASCII: only its name tells.
     let is_hidden = encoding == Some(encoding_rs::ISO_2022_JP) && bytes.is_ascii();
+    // Of what is no UTF-8 that name is false; and so is one that asks for two bytes for a letter.
+    let encoding = encoding.filter(|told| told.output_encoding() != encoding_rs::UTF_8);
     match str::from_utf8(bytes) {
         Ok(text) if !is_hidden => Some(Cow::Borrowed(text)),
         Ok(_) | Err(_) => Some(encoding?.decode(bytes).0),
     }
+}
+
+/// The same, or else by a guess from all bytes of the file; and why what is not found in it may be
+/// there all the same.
+fn as_it_seems<'b>(some: &'b [u8], charset: &str, all: &[u8]) -> (Cow<'b, str>, &'static str) {
+    match decode(some, charset) {
+        Some(Cow::Owned(text)) if text.contains(char::REPLACEMENT_CHARACTER) => {
+            (text.into(), BROKEN)
+        }
+        Some(text) => (text, ""),
+        None => (guess(all).decode(some).0, GUESSED),
+    }
+}
+
+/// A file that has to be read by a guess, as it stands there.
+pub fn guessed(bytes: &[u8]) -> String {
+    as_it_seems(bytes, "", bytes).0.into_owned()
 }
 
 /// What somebody wrote, as far as it can be read: by the mark at its beginning, or as UTF-8;

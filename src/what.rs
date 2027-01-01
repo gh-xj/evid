@@ -22,8 +22,17 @@ const NEAR: usize = 5;
 /// What a WHAT leads to.
 pub enum Meant<'a, 's> {
     Place(Place),
-    Thing(&'a Thing<'s>),
+    Thing(&'a Thing<'s>, By),
     Nothing,
+}
+
+/// By what a thing is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// These say which bytes.
+    Digits,
+    /// Its newest version, of those that are known.
+    Name,
 }
 
 /// How far an answer looks in a store beyond what is meant.
@@ -144,7 +153,7 @@ fn is_found(story: &Story, text: &str) -> bool {
     match find(story, text) {
         Ok(Meant::Nothing) => false,
         Ok(Meant::Place(_)) => true,
-        Ok(Meant::Thing(_)) | Err(_) => {
+        Ok(Meant::Thing(..)) | Err(_) => {
             !folder.is_empty() || story.names().into_iter().any(|(_, name)| name == last)
         }
     }
@@ -246,7 +255,7 @@ pub fn find<'a, 's>(story: &'a Story<'s>, text: &str) -> Result<Meant<'a, 's>, V
     // A name may look like that of an original, too.
     let at = FileName::read(last).map(|file| Original { place: Place::there(folder), file });
     if let Some(thing) = at.and_then(|at| story.meant_by(&at)) {
-        return Ok(Meant::Thing(thing));
+        return Ok(Meant::Thing(thing, By::Digits));
     }
     let there = |text: &str| Place::read(text).map(|place| story.shelf.store.as_there(&place));
     match there(text) {
@@ -276,7 +285,7 @@ pub fn find<'a, 's>(story: &'a Story<'s>, text: &str) -> Result<Meant<'a, 's>, V
     }
     match found.as_slice() {
         [] => Ok(Meant::Nothing),
-        [thing] => Ok(Meant::Thing(thing)),
+        [thing] => Ok(Meant::Thing(thing, By::Name)),
         many => Err(many.iter().map(|thing| story.cite(thing)).collect()),
     }
 }

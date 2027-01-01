@@ -20,9 +20,9 @@ what `format.md` says already is not said again.
   at by its name and notes, counted, and spoils nothing. Nor does a part of a letter, or a packed string, that
   nothing here reads spoil a search, for almost every mailbox has one: its first sentence counts them. A check
   that does not find its words there could not look. One that should have words and gives none (a PDF under a
-  password) was missed. So was a text that is not UTF-8 and does not say what it is: it is read by a guess
-  (UTF-8 with what is broken in it, GB18030 or windows-1252), so that what is found in it is there, and what
-  is not found may be. A file, an original or notes, whose bytes are not on this computer (a sync service
+  password) was missed. So was a text that is not UTF-8 and does not say rightly what it is: it is read by a
+  guess (UTF-8 with what is broken in it, GB18030 or windows-1252), so that what is found in it is there, and
+  what is not found may be. A file, an original or notes, whose bytes are not on this computer (a sync service
   holds them) is never opened: missed.
 - `--json` prints the same answer as one object: `answer`, `exit`, `evid` (the build), `store`, `say` (the
   sentences), `missed` (`what`, `why`), and `things`, all of them where a sentence names only some; of a check
@@ -251,19 +251,23 @@ what `format.md` says already is not said again.
   `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not in `3万`, `$5` not in `-$5`, `Mu` not in
   `Müller`, however that is written (but Thai, Lao, Burmese and Khmer set no blanks between words). Nor do
   they hold where a hyphen, a `_` or `'t` makes them a part of more, which a search does find: `refundable` in
-  `non-refundable`, `admin` in `not_admin`, `can` in `can't`. All else must be equal. Of a thing without words
-  they are `could not look`, never `absent`; so are words not found in what was read by a guess, or in a
-  letter or in JSON with a part that nothing here reads (an attached PDF, a packed string that is not read; a
-  picture is none). A letter in several forms is read in each: which one a reader saw nobody knows, and one
-  may say what the others leave out. Where two parts of a page touch, such as two links, or a word and its
-  price, nobody can tell whether a reader sees a blank between them: words hold with it and without. A number
-  and the raised one of its footnote are two. Of a PDF the lines stand twice, by its columns and as they lie
-  on the page. In words from YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter and `\n` a
-  line end; a packed string (§7) counts in full, and what it holds stands behind its line. Lines of a page are
-  read after all that stands before them, which may hide them. Found only without regard to capitals, width or
-  the form of quotation marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the
-  thing does not have is a `no`. Quotation marks that never close before an empty line, the end of the string
-  they stand in, or 10,000 bytes: could not look.
+  `non-refundable`, `admin` in `not_admin`, `can` in `can't`. So it is where the line ends behind that hyphen;
+  the whole word holds there, with its hyphen and without (`non-refundable`, `refund` of `re-` and `fund`),
+  though a search does not put it together. All else must be equal. Of a thing without words they are `could
+  not look`, never `absent`; so are words not found in what was read by a guess, or in a letter or in JSON
+  with a part that nothing here reads (an attached PDF, a packed string that is not read; a picture is none).
+  A letter in several forms is read in each: which one a reader saw nobody knows, and one may say what the
+  others leave out. Where two parts of a page touch, such as two links, or a word and its price, nobody can
+  tell whether a reader sees a blank between them: words hold with it and without. A number and the raised one
+  of its footnote are two. Of a PDF the lines stand twice, by its columns and as they lie on the page. In
+  words from YAML `''` is `'` too, and in a text of JSON `\u5e74` is the letter and `\n` a line end; a packed
+  string (§7) counts in full, and what it holds stands behind its line. Lines of a page are read after all
+  that stands before them, which may hide them. Found only without regard to capitals, width or the form of
+  quotation marks: `nearly`, exit 1. Behind a `#` they must stand in those lines; a line that the thing does
+  not have is a `no`. Quotation marks that never close before an empty line, the end of the string they stand
+  in, or 10,000 bytes: could not look. So too where a letter touches the straight mark that seems to close the
+  words, and more follow before the next citation: in `"all "gold"cards"`, and often in Chinese, it may be one
+  of them. `“…”`, or `\"` for those in the words, says it clearly.
 - Several quotes may stand behind a citation, as `"…", "…"` or `“…”“…”` ([format.md](format.md) says how);
   marks in them that open and close (`"the "red" lamp"`) are a part of the words, and what begins each line of
   a quotation, a table or a comment, also of one behind code, is not. Each is compared, and one that is not
@@ -318,13 +322,13 @@ what `format.md` says already is not said again.
 - **A view of the words** (`.text-3`) is made by `add`, and by any command that wants one where it is missing,
   for HTML, mail, calendars, JSON with escapes or packed strings, what is not UTF-8 and says what it is, and,
   through `pdftotext` or `textutil` if they are there, for PDF (its rows once more at the end), RTF and Word.
-  A few zeros in a log do no harm; where every fourth byte is one, or the rest is no UTF-8, there is no text.
-  Before each letter of a mailbox stands `[lines 120-134]`, the lines of the original that it is. A view
-  serves `rg` and `search` only. In JSON a search looks into the view first, and reads the original only if
-  the words can stand in it: that one without them was damaged, `check` finds out. `check` of a store or a
-  place works the words out once more and names a view that has others, but not one that `pdftotext` or
-  `textutil` made: their next version may read the same page in another way. Views that an older evid made
-  (`.text-2`) are read no more, and `check` names their folder.
+  What is no text shows in its first 8 KB: every fourth byte there is a zero, or some are and the rest is no
+  UTF-8. A few zeros in a log do no harm. Before each letter of a mailbox stands `[lines 120-134]`, the lines
+  of the original that it is. A view serves `rg` and `search` only. In JSON a search looks into the view
+  first, and reads the original only if the words can stand in it: that one without them was damaged, `check`
+  finds out. `check` of a store or a place works the words out once more and names a view that has others, but
+  not one that `pdftotext` or `textutil` made: their next version may read the same page in another way. Views
+  that an older evid made (`.text-2`) are read no more, and `check` names their folder.
 - **A calendar, or address cards** (the first line is `BEGIN:VCALENDAR` or `BEGIN:VCARD`): a line that was
   folded is whole, and `\,` is `,`. Each of several events or cards stands behind `[lines 12-30]`, as a letter
   does.

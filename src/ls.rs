@@ -25,13 +25,13 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     what::about(what, Reach::Siblings, |story, meant, _| {
         let place = match &meant {
             Meant::Place(place) => place.clone(),
-            Meant::Thing(thing) => thing.at.place.clone(),
+            Meant::Thing(thing, _) => thing.at.place.clone(),
             Meant::Nothing => Place::default(),
         };
         let answer = match meant {
             Meant::Place(place) if place.as_str().is_empty() => places(story),
             Meant::Place(place) => of_place(story, &place),
-            Meant::Thing(thing) => {
+            Meant::Thing(thing, _) => {
                 of_thing(story, thing, story.name_as(thing, what::name_in(what)))
             }
             Meant::Nothing => return what::nothing(story, what),

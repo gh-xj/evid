@@ -89,9 +89,11 @@ const CLOSING: &str = ",;:.!?)]}>|，。、；：！？）】》」”";
 /// All citations in a text, in their order; also paths without `.evid/` and single words that
 /// have the digits of an original, if anything has them.
 pub fn find(text: &str) -> Vec<Found> {
-    let (mut found, mut from, mut line, mut counted) = (Vec::new(), 0, 1, 0);
+    let (mut found, mut from, mut counted) = (Vec::new(), 0, 0);
+    // The number of the line, and where it begins.
+    let (mut line, mut begins) = (1, 0);
     // Whether the line is one of a comment in which each begins with `*`, as an item of a list may.
-    let mut is_starred = text.trim_start().starts_with("/*");
+    let mut is_starred = has_open_comment(text.split('\n').next().unwrap_or_default());
     let finder = memmem::Finder::new(STORE);
     // Where the next one stands: it is not looked for again for all digits before it.
     let mut ahead = finder.find(text.as_bytes());
@@ -130,13 +132,15 @@ pub fn find(text: &str) -> Vec<Found> {
             Some((_, close)) => rest.strip_prefix(*close).unwrap_or(rest),
             None => rest,
         };
-        for begun in before.get(counted..).unwrap_or_default().split('\n').skip(1) {
-            let begun = begun.trim_start();
+        let passed = before.get(counted..).unwrap_or_default();
+        begins = passed.rfind('\n').map_or(begins, |end| counted + end + 1);
+        for begun in passed.split('\n').skip(1) {
             line += 1;
-            is_starred = begun.starts_with("/*") || is_starred && begun.starts_with('*');
+            let is_next = is_starred && begun.trim_start().starts_with('*');
+            is_starred = is_next || has_open_comment(begun);
         }
         counted = at;
-        let head = head.rsplit('\n').next().unwrap_or_default().trim_start_matches(BLANKS);
+        let head = head.get(begins..).unwrap_or_default().trim_start_matches(BLANKS);
         let star = is_starred.then(|| head.trim_start_matches('/').trim_start_matches('*'));
         let lead = star.map(|_| "*").into_iter().chain(marks(star.unwrap_or(head)));
         // In a string of JSON a line begins behind `\n`, or behind the mark of the string.
@@ -341,12 +345,26 @@ fn marks(head: &str) -> Vec<&str> {
     // A comment that begins behind code goes on below it with the same marks.
     let rest = head.get(begin.len() - rest.len()..).unwrap_or_default();
     for word in tail(rest).split_inclusive(BLANKS) {
+        let word = word.get(comment(word).unwrap_or_default()..).unwrap_or_default();
         let is_comment = COMMENT.iter().any(|mark| word.starts_with(mark));
         if is_comment && !word.contains(char::is_alphanumeric) {
             marks.extend(if word.starts_with("/*") { vec!["*"] } else { self::marks(word) });
         }
     }
     marks
+}
+
+/// Where a comment begins in a word, also right behind code: in `{/*` and `f();//`, and not in the
+/// path `src/*`.
+fn comment(word: &str) -> Option<usize> {
+    let begins = |at: &usize| !word.get(..*at).unwrap_or_default().ends_with(is_path_sign);
+    ["/*", "//"].iter().filter_map(|mark| word.find(mark)).filter(begins).min()
+}
+
+/// Whether a comment goes on behind a line that begins with `/*` in it.
+fn has_open_comment(line: &str) -> bool {
+    let last = line.rfind("/*").and_then(|at| line.split_at_checked(at));
+    last.is_some_and(|(code, own)| !code.ends_with(is_path_sign) && !own.contains("*/"))
 }
 
 /// A text less what stands before all lines where it begins. A mark that has a blank behind it
@@ -399,6 +417,7 @@ fn words(text: &str, lead: &[&str]) -> Words {
     };
     while begin.chars().next() == mark && !is_next(begin) {
         match one_quote(begin, lead) {
+            Ok((_, rest)) if is_unclear(begin, rest) => return Words::Open,
             Ok((words, rest)) => {
                 all.push(words);
                 begin = more(rest, lead);
@@ -408,6 +427,28 @@ fn words(text: &str, lead: &[&str]) -> Words {
         }
     }
     if all.is_empty() { Words::None } else { Words::Some(all) }
+}
+
+/// Whether nobody can tell where a quote ends. Marks that look the same either way part it from what
+/// follows; where a letter touches the one that seems to close it, and there are more before the next
+/// citation, it may be one in the words, as in `"all "gold"cards"`.
+fn is_unclear(quote: &str, rest: &str) -> bool {
+    let mark = [WITHIN, "\""].into_iter().find(|mark| quote.starts_with(mark));
+    let is_touching = |c: char| c.is_alphanumeric() || "$#@%￥¥€£《".contains(c);
+    let Some(mark) = mark.filter(|_| rest.starts_with(is_touching)) else { return false };
+    let near = rest.get(..rest.floor_char_boundary(LONG)).unwrap_or_default();
+    let lines = near.split_inclusive('\n').take_while(|line| !line.trim().is_empty());
+    let mut long = lines.map(str::len).sum::<usize>();
+    // A string ends at a mark without a backslash.
+    let bare = near.match_indices('"').find(|(at, _)| !near.get(..*at).is_some_and(ends_escaped));
+    long = long.min(bare.filter(|_| mark == WITHIN).map_or(long, |(at, _)| at));
+    long = long.min(near.find(STORE).unwrap_or(long));
+    long = long.min(digits(near, 0, long).unwrap_or(long));
+    near.get(..long).is_some_and(|near| near.contains(mark))
+}
+
+fn ends_escaped(text: &str) -> bool {
+    text.ends_with('\\')
 }
 
 /// Where the next quote may begin behind one; nowhere, if something else follows.

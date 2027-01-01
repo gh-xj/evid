@@ -569,7 +569,8 @@ fn relied(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &Wor
         (Words::None | Words::Open, Some(why)) => Relied::new(Exit::No, "absent", why),
         (Words::None, None) => Relied::new(Exit::Yes, "none given", ""),
         (Words::Open, None) => {
-            let why = "the quotation marks behind it never close";
+            let why = "where the words behind it end is not clear, as their marks never close or \
+                       touch a letter: write them between “ and ”";
             Relied::new(Exit::CouldNot, "could not look", why)
         }
     }

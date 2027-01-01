@@ -517,4 +517,9 @@ fn a_new_folder_for_views_is_no_sign_that_something_was_gone() {
     }
     let said = line("rm -r .evid/T-2/.git; evid add a.txt --in T-1");
     assert!(said.contains("is back"), "{said}");
+    // Who copies a store with `*` loses the notes too.
+    let said = line("rm -r .evid/.notes .evid/.gitignore; evid add a.txt --in T-1");
+    assert!(said.contains("is back"), "{said}");
+    let said = line("mkdir -p new/.evid/T-1; cd new; evid add ../a.txt --in T-1");
+    assert!(!said.contains("is back"), "{said}");
 }

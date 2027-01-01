@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::bytes::{self, Failed, Hash, NotStaged, Placed};
 use crate::cite::{is_path_sign, quoted_path};
-use crate::name::{Place, clean, folded, join_path};
+use crate::name::{FileName, Place, clean, folded, join_path};
 
 pub const FOLDER: &str = ".evid";
 pub const NOTES: &str = ".notes";
@@ -144,7 +144,7 @@ impl Store {
 
     /// Makes these places, and what a store needs beside them.
     pub fn make(&self, places: &[Place]) -> Result<Made, Failed> {
-        let was_used = self.root.join(NOTES).is_dir();
+        let was_used = self.root.join(NOTES).is_dir() || has_original(&self.root);
         for place in places {
             match self.lead(place.outermost()) {
                 // The store there is at work too.
@@ -200,6 +200,17 @@ impl Store {
         missing.retain(|(path, _)| fs::symlink_metadata(path).is_err_and(is_gone));
         missing
     }
+}
+
+/// Whether an original lies in a folder, or in one below it.
+fn has_original(folder: &Path) -> bool {
+    let mut entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.any(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let is_own = name.starts_with('.');
+        !is_own && (FileName::read(&name).is_some() || is_folder && has_original(&entry.path()))
+    })
 }
 
 /// Where a link leads that stands for a place.

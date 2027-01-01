@@ -220,6 +220,7 @@ impl<'a> Ask<'a> {
             let place = self.store.cite(&self.place);
             answer.aside.push(format!("what is read or printed now would go to {place}: not run"));
         }
+        answer.aside.extend(passed(&self.files));
         answer.aside.push("nothing was stored: this only says what would be".to_owned());
         self.missed.extend(self.files.missed);
         let spoils = answer.exit;
@@ -229,12 +230,8 @@ impl<'a> Ask<'a> {
     fn store(mut self) -> Answer {
         let files = mem::take(&mut self.files);
         self.meant = files.found.len() + files.missed.len() + files.passed.len();
+        self.said.extend(passed(&files));
         self.missed.extend(files.missed);
-        let passed = files
-            .passed
-            .iter()
-            .map(|(path, what)| (format!("not stored, it is {what}"), path.display().to_string()));
-        self.said.extend(once(passed));
         let places: BTreeSet<Place> = files.found.iter().map(|(_, place)| place.clone()).collect();
         let own = self.has_streams().then(|| self.place.clone());
         let places: Vec<Place> = places.into_iter().chain(own).collect();
@@ -584,6 +581,14 @@ fn again(story: &Story, (thing, name): (&Thing, &str), when: &str) -> String {
     let is_given = name == thing.at.file.given();
     let name = if is_given { String::new() } else { format!(" --name {}", shell(name)) };
     format!("evid add {file} --in {place}{name} --when {}", shell(when))
+}
+
+/// What is no plain file is named, and left where it is.
+fn passed(files: &Files) -> Vec<String> {
+    let said = |(path, what): &(PathBuf, &str)| {
+        (format!("not stored, it is {what}"), path.display().to_string())
+    };
+    once(files.passed.iter().map(said))
 }
 
 /// Of something that is made of lines, as a table is: how many are new.

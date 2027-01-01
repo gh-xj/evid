@@ -45,7 +45,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     let answer = what::about(place, Reach::Own, |story, meant, _| match (meant, due) {
         (Meant::Place(place), Some(due)) => in_time(story, &place, due),
         (Meant::Place(place), None) => whole(story, &place),
-        (Meant::Thing(thing), _) => {
+        (Meant::Thing(thing, _), _) => {
             let path = shell_path(&story.path(thing));
             Answer::refused(format!("this is a thing: write evid check {path}"))
         }

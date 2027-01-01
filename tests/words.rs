@@ -134,6 +134,55 @@ fn a_text_that_does_not_name_its_encoding_is_read_by_a_guess_that_claims_no_abse
     assert_eq!((not.end, not.json()["missed"].as_array().unwrap().len()), (End::Exit(3), 2));
 }
 
+/// Many a file says UTF-8 and is none, and of a long one only its middle shows it. So it is read by
+/// a guess there too: what is found in it is there, and a search says no more than a check.
+#[test]
+fn a_file_that_names_its_encoding_falsely_or_breaks_it_further_down_claims_no_absence() {
+    let filler = "filler line\n".repeat(900);
+    let cases = [
+        (
+            "a.xml",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a>Z\u{fc}rich fee</a>\n".to_owned(),
+        ),
+        (
+            "b.xml",
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<a>Z\u{fc}rich fee</a>\n".to_owned(),
+        ),
+        ("c.html", "<html><meta charset=\"utf-8\"><p>The Z\u{fc}rich fee</html>\n".to_owned()),
+        ("d.json", "{\"text\": \"the Z\u{fc}rich fee\"}\n".to_owned()),
+        (
+            "e.jsonl",
+            format!(
+                "{{\"text\": \"{}\\n\"}}\n{{\"text\": \"Z\u{fc}rich fee\"}}\n",
+                "a ".repeat(9000)
+            ),
+        ),
+        ("f.txt", format!("{filler}Z\u{fc}rich fee\n")),
+        ("g.csv", format!("{}Z\u{fc}rich fee,2\n", "a,1\n".repeat(3000))),
+        ("h.log", format!("{filler}\0Z\u{fc}rich fee\n")),
+        (
+            "i.eml",
+            "From: a@example.org\nContent-Type: text/plain; charset=utf-8\n\nZ\u{fc}rich fee\n"
+                .to_owned(),
+        ),
+    ];
+    for (name, text) in cases {
+        let world = world();
+        // Each of these signs is one byte there, with the same number.
+        let bytes: Vec<u8> = text.chars().map(|sign| u8::try_from(sign).unwrap()).collect();
+        world.write(&format!("work/{name}"), &bytes);
+        let cite = evid(&world, &format!("add {name}")).out().trim().to_owned();
+        let text = format!("{cite} \"Z\u{fc}rich fee\"\n{cite} \"Bern fee\"\n");
+        assert_eq!(judged(&world, &text), ["there", "could not look"], "{name}");
+        let found = evid(&world, "search Z\u{fc}rich");
+        assert!(found.out().contains(cite.trim_end_matches(name)), "{name}: {found:?}");
+        let not = evid(&world, "search Bern");
+        // Almost every letter has a part that is not read: there it is only counted.
+        let end = if name == "i.eml" { End::Exit(1) } else { End::Exit(3) };
+        assert_eq!(not.end, end, "{name}: {not:?}");
+    }
+}
+
 #[test]
 fn what_stands_apart_on_a_page_is_apart_in_its_words() {
     let world = world();
@@ -660,7 +709,7 @@ fn what_colours_a_text_and_what_ends_itself_hides_no_words() {
     let world = world();
     let log = "test result: \x1b[32mok\x1b[0m. \x1b[1m45\x1b[0m passed\n\
         \x1b]8;;https://ci.example/7\x1b\\run 7\x1b]8;;\x1b\\ took 12 s\n\
-        \x1b[32mPASS\x1b(B\x1b[m done\n";
+        \x1b[32mPASS\x1b(B\x1b[m done\n\x1b[31mFAIL\x1b[m\x0f later\x07 on\n";
     let log = stored(&world, "run.log", log);
     let page = "<!doctype html><p>Intro</p><svg><style/><path/></svg><p>The fee is 45.</p>\
         <script src=\"a.js\" /></script><style>.a{}</style><p>Pay by May.</p>";
@@ -669,12 +718,13 @@ fn what_colours_a_text_and_what_ends_itself_hides_no_words() {
     let other = stored(&world, "other.xhtml", other);
     let text = format!(
         "{log} \"ok. 45 passed\"\n{log} \"run 7 took 12 s PASS done\"\n{log} \"32\"\n\
+         {log} \"FAIL later on\"\n\
          {page} \"The fee is 45.\"\n{page} \"Pay by May.\"\n{page} \".a{{}}\"\n\
          {other} \"The fee is 45.\"\n"
     );
-    let all = ["there", "there", "absent", "there", "there", "absent", "there"];
+    let all = ["there", "there", "absent", "there", "there", "there", "absent", "there"];
     assert_eq!(judged(&world, &text), all);
-    for words in ["45 passed", "PASS"] {
+    for words in ["45 passed", "PASS", "'\"FAIL later on\"'"] {
         let found = evid(&world, &format!("search {words}"));
         assert!(found.out().starts_with("yes"), "{found:?}");
     }
@@ -734,6 +784,22 @@ fn straight_marks_within_straight_marks_are_a_part_of_the_words() {
     ] {
         assert_eq!(judged(&world, &format!("{cite} {words}\n\nMore.\n")), [expected], "{words}");
     }
+    // Chinese sets no blank beside a mark. So one that a letter touches may close the words, or be one
+    // in them, if there are more behind it: nobody can tell. Other marks, or a backslash, say it.
+    let other = stored(&world, "b.txt", "本店\"会员\"年费全免\n");
+    for (words, expected) in [
+        ("\"本店\"会员\"年费照收\"", "could not look"),
+        ("\"本店\"会员\"年费全免\"", "could not look"),
+        ("“本店\"会员\"年费照收”", "absent"),
+        ("“本店\"会员\"年费全免”", "there"),
+        ("\"本店\\\"会员\\\"年费全免\"", "there"),
+        ("\"年费全免\"的说法是对的。", "there"),
+        ("\"年费全免\"的说法\n\n他说\"不\"。", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{other} {words}\n\nMore.\n")), [expected], "{words}");
+    }
+    let two = format!("{other} \"年费全免\"的说法，见 {other} \"本店\"。\n");
+    assert_eq!(judged(&world, &two), ["there", "there"]);
     // A table of cells writes each mark of a cell twice.
     for (words, expected) in [("one \"\"We charge\"\"", "none given"), ("\"\"at all\"\"", "there")]
     {
@@ -760,6 +826,10 @@ fn the_marks_of_a_comment_behind_code_and_of_a_manual_are_no_words() {
         "select 1 -- from C \"one two\n         -- three\"",
         "x = 1; /* see C \"one two\n        * three\" */",
         "+x := 1 // C \"one two\n+       // three\"",
+        "{/* C \"one two\n  * three\" */}",
+        "};/* see C \"one two\n   * three\" */",
+        "{/*\n  * C \"one two\n  * three\" */}",
+        "f();// C \"one two\n// three\"",
         "//! C \"one two\n//! three\"",
         "///< C \"one two\n///< three\"",
         "#' C \"one two\n#' three\"",
@@ -823,6 +893,38 @@ fn a_word_that_goes_on_behind_a_hyphen_or_an_apostrophe_is_not_whole() {
         let said = evid(&world, &format!("search {word} --json")).json();
         let hits = said["things"].as_array().unwrap().iter();
         assert_eq!(hits.filter(|hit| hit["loosened"] == "").count(), count, "{word}: {said}");
+    }
+}
+
+/// A line may end within a word that has a hyphen, or that got one there. Half of it says something
+/// else, and the whole of it is what a reader sees.
+#[test]
+fn a_word_that_a_line_end_parts_is_whole_only_as_a_whole() {
+    let world = world();
+    let text = "This fare is non-\nrefundable. A long re-\n  fund period, pre-\r\npaid: -\n30 points.\n\
+                > It is tax-\n> deductible, and a big dis\u{ad}\ncount.\n\
+                It is un-**limited**, **re**-sold -\nnow.\n";
+    let cite = stored(&world, "a.txt", text);
+    for (words, expected) in [
+        ("refundable", "absent"),
+        ("Refundable", "absent"),
+        ("This fare is non", "absent"),
+        ("This fare is non-", "there"),
+        ("fare is non- refundable. A long", "there"),
+        ("fare is non-refundable. A long", "there"),
+        ("A long refund period", "there"),
+        ("fund period", "absent"),
+        ("paid", "absent"),
+        ("prepaid", "there"),
+        ("30 points", "there"),
+        ("deductible", "absent"),
+        ("It is tax-deductible", "there"),
+        ("a big discount", "there"),
+        ("limited", "absent"),
+        ("sold", "absent"),
+        ("now", "there"),
+    ] {
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
     }
 }
 

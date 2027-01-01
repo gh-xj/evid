@@ -175,7 +175,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     let answer = what::about(what, Reach::All, |story, meant, _| {
         let (place, only) = match meant {
             Meant::Place(place) => (place, None),
-            Meant::Thing(thing) => {
+            Meant::Thing(thing, _) => {
                 let name = story.name_as(thing, what::name_in(what)).to_owned();
                 (thing.at.place.clone(), Some((thing.at.clone(), name)))
             }

@@ -31,6 +31,12 @@ fn checked(world: &World, cite: &str, words: &str) -> String {
     said["things"][0]["words"].as_str().unwrap_or_default().to_owned()
 }
 
+/// A text with two bytes for each letter, and the mark that says so.
+fn wide(text: &str) -> Vec<u8> {
+    let signs = text.encode_utf16().flat_map(u16::to_le_bytes);
+    [0xff, 0xfe].into_iter().chain(signs).collect()
+}
+
 /// Looks for words that stand in that thing and in no other, in each of the three ways.
 fn found(world: &World, cite: &str, words: &str) {
     let searched = evid(world, &["search", words]);
@@ -286,6 +292,12 @@ fn a_calendar_and_a_card_are_read_without_their_folds() {
     }
     let card = b"BEGIN:VCARD\nVERSION:3.0\nORG:The Pelican Comp\n any\\; Fees\nEND:VCARD\n";
     found(&world, &stored(&world, "ann.vcf", card), "The Pelican Company; Fees");
+    // Some programs write two bytes for each letter.
+    let text = String::from_utf8_lossy(card).replace("Pelican", "Grebe");
+    found(&world, &stored(&world, "bob.vcf", &wide(&text)), "The Grebe Company; Fees");
+    let file = [b"\n".as_slice(), &wide(&text.replace("Grebe", "Stork"))].concat();
+    let cite = stored(&world, "card.eml", &letter("text/vcard", "card.vcf", &file));
+    found(&world, &cite, "The Stork Company; Fees");
     // What only tells of them is read as it stands.
     let text = b"BEGIN:VCALENDAR is how one begins.\nAs in C:\\notes\\new there.\n";
     found(&world, &stored(&world, "about.txt", text), "As in C:\\notes\\new there.");
@@ -344,14 +356,12 @@ fn one_of_several_events_cards_or_letters_is_named_by_its_lines() {
 #[test]
 fn a_file_is_read_by_the_encoding_that_its_beginning_tells() {
     let world = world();
-    let wide = |text: &str| -> Vec<u8> {
-        let signs = text.encode_utf16().flat_map(u16::to_le_bytes);
-        [0xff, 0xfe].into_iter().chain(signs).collect()
-    };
     let data = wide("{\"note\": \"the walrus caf\\u00e9 fee\"}\n");
     found(&world, &stored(&world, "out.txt", &data), "the walrus café fee");
     let page = wide("<!DOCTYPE html><p>the <b>otter</b> caf&eacute; fee");
     found(&world, &stored(&world, "page.txt", &page), "the otter café fee");
+    let mail = wide("From: a@example.org\nSubject: Fees\n\nThe =3D heron fee\n");
+    found(&world, &stored(&world, "out.eml", &mail), "The =3D heron fee");
     // "остаток" and "комиссия", as Windows writes them in Russia.
     let (rest, fee) = (b"\xee\xf1\xf2\xe0\xf2\xee\xea", b"\xea\xee\xec\xe8\xf1\xf1\xe8\xff");
     let head = b"<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n<a>".as_slice();

@@ -31,6 +31,9 @@ const SHOWN: usize = 300;
 const NUMBER: usize = 40;
 /// It begins a code by which a program colours what it prints.
 const ESC: char = '\u{1b}';
+/// Stands before a word that goes on from the line above, where a hyphen ends that one. It is a sign
+/// that Unicode leaves to programs for themselves: no text has it.
+const WRAP: char = '\u{fdd0}';
 
 thread_local! {
     /// The memory for a part of a text, and for its folded form, from one text to the next:
@@ -321,7 +324,8 @@ impl Folding {
                 out.letter(small, at);
             };
             match letter {
-                '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' => {}
+                '\u{200c}' | '\u{200d}' => {}
+                unseen if is_unseen(unseen) => {}
                 '‘' | '’' | '‚' | '′' => one('\''),
                 '“' | '”' | '„' | '″' | '«' | '»' => one('"'),
                 '−' | '\u{2010}' | '\u{2011}' => one('-'),
@@ -471,10 +475,36 @@ fn is_group(sign: char, behind: &str) -> bool {
     sign == '，' && digits == 3
 }
 
+/// A letter of a word that ends with a blank.
+fn is_letter(c: char) -> bool {
+    c.is_alphabetic() && is_joined(c, c)
+}
+
+fn is_hyphen(sign: char) -> bool {
+    matches!(sign, '-' | '\u{2010}' | '\u{2011}' | '\u{ad}')
+}
+
 /// Letters that make one word when they touch.
 fn is_joined(a: char, b: char) -> bool {
     let is_part = |c: char| c.is_alphanumeric() && !is_chinese(c) && !has_no_blanks(c);
     is_part(a) && is_part(b)
+}
+
+/// Signs that nobody sees: where a long word may be parted, which way it runs; and the bell and the
+/// change to other letters, which a terminal is told.
+fn is_unseen(sign: char) -> bool {
+    matches!(
+        sign,
+        '\u{7}'
+            | '\u{e}'
+            | '\u{f}'
+            | '\u{ad}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2060}'
+            | '\u{feff}'
+    )
 }
 
 /// Signs that nobody sees, inside a word.
@@ -530,9 +560,11 @@ fn ends_inside(words: &str, behind: &str) -> bool {
 fn is_cut(text: &str, at: usize, words: &str) -> bool {
     let (before, rest) = text.split_at_checked(at).unwrap_or_default();
     let ([first, ..], [last, ..]) = (three(words.chars()), three(words.chars().rev()));
-    let [near, far, _] = three(before.chars().rev());
-    let [next, then, more] = three(rest.get(words.len()..).unwrap_or_default().chars());
-    let is_letter = |c: char| c.is_alphabetic() && is_joined(c, c);
+    // `non-**refundable**` is one word too.
+    let is_own = |sign: &char| *sign != '*';
+    let [near, far, _] = three(before.chars().rev().filter(is_own));
+    let behind = rest.get(words.len()..).unwrap_or_default();
+    let [next, then, more] = three(behind.chars().filter(is_own));
     let joins = |sign: char, a: char, b: char| match sign {
         '-' | '\u{2010}' | '\u{2011}' => is_letter(a) && is_letter(b),
         '_' => is_joined(a, b),
@@ -715,43 +747,113 @@ pub enum Quote {
 
 pub fn quote(text: &Text, words: &str) -> Quote {
     let text = text.marked();
-    let apart = quote_in(&text.replace(JOINT, " "), &words.replace(JOINT, " "));
-    let is_there = |quote: &Quote| matches!(quote, Quote::There(_));
-    if is_there(&apart) {
-        return apart;
-    }
-    // What touches may be one word; `''` is how YAML writes `'`, and `\n` a string a line end.
-    let joined = text.contains(JOINT).then(|| quote_in(&text.replace(JOINT, ""), words));
-    let single = words.contains("''").then(|| words.replace("''", "'"));
-    let string = || format!("\"{}\"", squeezed(words).replace('"', "\\\""));
-    let plain = words.contains('\\').then(|| serde_json::from_str::<String>(&string()).ok());
-    let others = single.into_iter().chain(plain.flatten());
-    let others = others.map(|words| quote_in(&text.replace(JOINT, " "), &words));
-    joined.into_iter().chain(others).find(is_there).unwrap_or(apart)
-}
-
-/// A text without its marks of cells, and where these stood.
-fn unmarked(text: &str) -> (String, Vec<usize>) {
-    let (mut out, mut borders) = (String::with_capacity(text.len()), Vec::new());
-    for part in text.split_inclusive(CELL) {
-        out.push_str(part.trim_end_matches(CELL));
-        borders.extend(part.ends_with(CELL).then_some(out.len()));
-    }
-    (out, borders)
-}
-
-fn quote_in(text: &str, words: &str) -> Quote {
-    let ((text, borders), words) = (unmarked(&tight(&visible(text))), tight(&visible(words)));
-    let there = wholes(&text, &borders, &words).filter(|at| !is_cut(&text, *at, &words));
-    let there: Vec<String> = there.map(|at| sentence(&text, at)).collect();
+    let text = wrapped(&text);
+    let apart = Laid::new(&text.replace(JOINT, " "));
+    let blank = words.replace(JOINT, " ");
+    let there = apart.there(&blank);
     if !there.is_empty() {
         return Quote::There(there);
     }
-    let (word, (small, places)) = (folded(&words), folded_with_places(&text));
-    let nearly = wholes(&small, &[], &word).find(|at| !is_cut(&small, *at, &word));
-    match nearly.and_then(|at| places.get(at)) {
-        Some(at) => Quote::Nearly(sentence(&text, *at)),
-        None => Quote::Absent(nearest(&text, &word)),
+    // What touches may be one word; `''` is how YAML writes `'`, and `\n` a string a line end.
+    let joined = text.contains(JOINT).then(|| Laid::new(&text.replace(JOINT, "")).there(words));
+    let single = words.contains("''").then(|| words.replace("''", "'"));
+    let string = || format!("\"{}\"", squeezed(words).replace('"', "\\\""));
+    let plain = words.contains('\\').then(|| serde_json::from_str::<String>(&string()).ok());
+    let others = single.into_iter().chain(plain.flatten()).map(|words| apart.there(&words));
+    // A word that a line end parts is whole to a reader, with its hyphen or without.
+    let hyphens = ["-", ""].into_iter().filter(|_| text.contains(WRAP));
+    let whole = hyphens
+        .map(|hyphen| Laid::new(&unwrapped(&text, hyphen).replace(JOINT, " ")).there(&blank));
+    let there = joined.into_iter().chain(others).chain(whole).find(|there| !there.is_empty());
+    there.map_or_else(|| apart.nearest(&blank), Quote::There)
+}
+
+/// The text with `WRAP` where a word goes on from the line above: a hyphen ends that one, behind a
+/// letter, and a letter begins the next, perhaps behind the marks of a quotation.
+fn wrapped(text: &str) -> Cow<'_, str> {
+    let (mut out, mut from) = (String::new(), 0);
+    for end in memchr::memchr_iter(b'\n', text.as_bytes()) {
+        let above = text.get(from..end).unwrap_or_default().trim_end_matches([' ', '\t', '\r']);
+        if !above.strip_suffix(is_hyphen).is_some_and(|word| word.ends_with(is_letter)) {
+            continue;
+        }
+        let below = text.get(end..).unwrap_or_default();
+        let below = below.trim_start_matches(['\n', ' ', '\t', '>']);
+        if below.starts_with(is_letter) {
+            let at = text.len() - below.len();
+            out.push_str(text.get(from..at).unwrap_or_default());
+            out.push(WRAP);
+            from = at;
+        }
+    }
+    if from == 0 { text.into() } else { (out + text.get(from..).unwrap_or_default()).into() }
+}
+
+/// The same text with each such word whole, and this for the hyphen in it.
+fn unwrapped(text: &str, hyphen: &str) -> String {
+    let (mut out, mut parts) = (String::with_capacity(text.len()), text.split(WRAP).peekable());
+    while let Some(part) = parts.next() {
+        let is_last = parts.peek().is_none();
+        let is_between = |sign: char| sign.is_whitespace() || sign == '>' || is_hyphen(sign);
+        out.push_str(if is_last { part } else { part.trim_end_matches(is_between) });
+        out.push_str(if is_last { "" } else { hyphen });
+    }
+    out
+}
+
+/// A text as a quote is compared with it: without what nobody sees, and with one blank for many.
+struct Laid {
+    text: String,
+    /// Where a cell begins or ends, in their order.
+    borders: Vec<usize>,
+    /// Where a word goes on from the line above.
+    wraps: Vec<usize>,
+}
+
+impl Laid {
+    fn new(text: &str) -> Laid {
+        let marked = tight(&visible(text));
+        let (mut text, mut from) = (String::with_capacity(marked.len()), 0);
+        let (mut borders, mut wraps) = (Vec::new(), Vec::new());
+        for (at, sign) in marked.match_indices([CELL, WRAP]) {
+            text.push_str(marked.get(from..at).unwrap_or_default());
+            if sign.starts_with(CELL) { &mut borders } else { &mut wraps }.push(text.len());
+            from = at + sign.len();
+        }
+        text.push_str(marked.get(from..).unwrap_or_default());
+        Laid { text, borders, wraps }
+    }
+
+    /// Whether the words from here to there are a part of one that a line end parts, as
+    /// `refundable` below `non-` is, and `non` above it.
+    fn is_parted(&self, from: usize, to: usize) -> bool {
+        let next = self.wraps.get(self.wraps.partition_point(|wrap| *wrap < to));
+        let gap = next.and_then(|next| self.text.get(to..*next)).filter(|gap| !gap.is_empty());
+        let goes_on = gap.is_some_and(|gap| gap.chars().all(|sign| sign == ' ' || is_hyphen(sign)));
+        let is_word = self.text.get(..to).is_some_and(|text| text.ends_with(is_letter));
+        self.wraps.binary_search(&from).is_ok() || is_word && goes_on
+    }
+
+    /// The sentences in which words stand, letter by letter.
+    fn there(&self, words: &str) -> Vec<String> {
+        let words = tight(&visible(words));
+        let there = wholes(&self.text, &self.borders, &words);
+        let there = there.filter(|at| !is_cut(&self.text, *at, &words));
+        let there = there.filter(|at| !self.is_parted(*at, at + words.len()));
+        there.map(|at| sentence(&self.text, at)).collect()
+    }
+
+    /// The passage that comes nearest to words which are not there.
+    fn nearest(&self, words: &str) -> Quote {
+        let word = folded(&tight(&visible(words)));
+        let (small, places) = folded_with_places(&self.text);
+        let place = |at: usize| places.get(at).copied().unwrap_or(self.text.len());
+        let nearly = wholes(&small, &[], &word).filter(|at| !is_cut(&small, *at, &word));
+        let mut nearly = nearly.filter(|at| !self.is_parted(place(*at), place(at + word.len())));
+        match nearly.next() {
+            Some(at) => Quote::Nearly(sentence(&self.text, place(at))),
+            None => Quote::Absent(nearest(&self.text, &word)),
+        }
     }
 }
 
@@ -778,13 +880,11 @@ fn joined(text: &str, has_blank: impl Fn(&str, &str) -> bool) -> String {
 
 /// Without what nobody sees: where a long word may be parted, which way it runs, its colour.
 fn visible(text: &str) -> String {
-    let is_seen = |c: &char| {
-        !matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}' | '\u{feff}')
-    };
-    if text.is_ascii() && !text.contains(ESC) {
+    let codes = || (0..=ESC as u8).filter(|code| *code == ESC as u8 || is_unseen((*code).into()));
+    if text.is_ascii() && !codes().any(|code| memchr::memchr(code, text.as_bytes()).is_some()) {
         return text.to_owned();
     }
-    seen(text).filter(is_seen).collect()
+    seen(text).filter(|sign| !is_unseen(*sign)).collect()
 }
 
 /// The sentence that stands at a place of a text without line ends. No more is looked at than
