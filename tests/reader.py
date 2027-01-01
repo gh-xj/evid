@@ -300,9 +300,9 @@ def leads(text, at):
     out = []
     if first.startswith("/*") and re.match(r"/?\*", line):  # else a `*` begins an item of a list
         line, out = re.sub(r"^/?\**", "", line), [r"\*"]
-    for mark, blank in re.findall(r"(>|#+|//+|;+|%+|--+|\+\++|[-+*/])([ \t]*)",
-                                  re.match(r"[ \t>#*+\-/;%]*", line).group()):
-        if mark == ">" or mark.startswith("//") or mark in "-+" and not blank:
+    for mark, blank in re.findall(r"(>|\||#+|//+|;+|%+|--+|\+\++|[-+*/])([ \t]*)",
+                                  re.match(r"[ \t>|#*+\-/;%]*", line).group()):
+        if mark in ">|" or mark.startswith("//") or mark in "-+" and not blank:
             out.append(re.escape(mark))
         elif mark not in "-+*/":  # one that begins an item stands before no other line
             out.append(re.escape(mark) + (r"(?!\S)" if blank else ""))

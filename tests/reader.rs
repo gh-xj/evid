@@ -273,6 +273,7 @@ impl Writer<'_> {
                 " \" \"",
                 " “two and\n“three””",
                 "\r\n> \"two and\r\n> three\"",
+                " \"two and\n| three\"",
                 " \"two and\r\n\r\nthree\"",
                 r#" \"two and three\""#,
                 r#" \"two \\\"and\\\" three\""#,
@@ -295,7 +296,7 @@ impl Writer<'_> {
             ];
             let words = *self.chance.one(&words);
             let mark = *self.chance.one(&["", "", "\"", "_"]);
-            let lead = *self.chance.one(&["", "", "", "> ", "+"]);
+            let lead = *self.chance.one(&["", "", "", "> ", "+", "| "]);
             let given = [&file, digits, &file.replace("x.", "z."), &format!("c/{digits}")];
             let given = self.chance.one(&given);
             cites.push_str(&format!("{lead}{mark}.evid/{given}{mark}{words}\n"));
