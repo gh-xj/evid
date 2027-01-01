@@ -261,7 +261,9 @@ what `format.md` says already is not said again.
   and said to be the same there, changed, gone (its folder is there, and it is not), or could not look. In a
   list that came as a file, a path that begins with no `/` is looked for from the folder where that file lay; if
   nothing is there, nobody can say whether that is the right folder (3). If the same list came from several
-  folders, it speaks of each that is still there, and the answer names them.
+  folders, it speaks of each that is still there, and the answer names them. Here too the digits decide and the
+  path only leads: if the store itself has those bytes, as of a folder that was stored with the list of its
+  hashes, they are there, whatever became of the path, and the answer says where.
 
 ## 6. What is said, and never decided
 - Doubts, worked out each time: it is empty; words that it should have are absent; the words relied on stand

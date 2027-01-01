@@ -77,7 +77,8 @@ fn whole(story: &Story, place: &Place) -> Answer {
         }
         let not = not.map(|not| (cite.clone(), not)).into_iter();
         let elsewhere = elsewhere.into_iter();
-        let elsewhere = elsewhere.filter_map(|(path, not)| Some((format!("{cite}: {path}"), not?)));
+        let elsewhere =
+            elsewhere.filter_map(|(path, found)| Some((format!("{cite}: {path}"), found.err()?)));
         for (what, not) in not.chain(elsewhere) {
             if is_out {
                 continue;

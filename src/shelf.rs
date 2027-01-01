@@ -24,6 +24,8 @@ pub type Lacking = Vec<(PathBuf, String)>;
 #[derive(Debug)]
 pub struct Shelf {
     pub store: Store,
+    /// What was asked.
+    scope: Scope,
     /// All places, each with how many originals lie right in it.
     pub places: BTreeMap<Place, usize>,
     /// The places that lie in another store, behind a link, and where.
@@ -67,6 +69,7 @@ impl Shelf {
     fn empty(store: &Store) -> Shelf {
         Shelf {
             store: store.clone(),
+            scope: Scope::default(),
             places: BTreeMap::new(),
             links: BTreeMap::new(),
             away: BTreeSet::new(),
@@ -93,6 +96,15 @@ impl Shelf {
             names.map(|file| Original { place: place.clone(), file })
         });
         there.collect()
+    }
+
+    /// The originals of this store with these digits, by their names alone: also those that
+    /// cannot matter to what was asked, and are not held.
+    pub fn lying(&self, digits: &BTreeSet<String>) -> Vec<Original> {
+        if !self.scope.is_all() {
+            return Shelf::with_digits(&self.store, digits);
+        }
+        self.files.iter().filter(|one| digits.contains(&one.file.digits)).cloned().collect()
     }
 
     /// Whether notes were written since they were read.
@@ -125,7 +137,8 @@ impl Shelf {
         shelf.hold(&mut notes, &files, scope);
         shelf.missed.append(&mut notes.missed);
         let Notes { folders, sizes, damaged, web, .. } = notes;
-        (Shelf { folders, sizes, damaged, web, ..shelf }, is_whole)
+        let scope = scope.clone();
+        (Shelf { scope, folders, sizes, damaged, web, ..shelf }, is_whole)
     }
 
     /// Holds what matters to a question.

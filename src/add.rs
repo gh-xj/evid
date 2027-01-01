@@ -23,7 +23,7 @@ use crate::shelf::Shelf;
 use crate::store::{FOLDER, Made, Store};
 use crate::story::{Look, Story, Thing};
 use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
-use crate::tell::{facts, first_words, hashes, row, siblings, size};
+use crate::tell::{facts, first_words, hashes, row, siblings, size, with_hashes};
 use crate::text::Units;
 use crate::what::{self, alike, shell, shell_path};
 use crate::{Exit, store, view, wrong};
@@ -493,7 +493,9 @@ fn news<'s>(
     let twins = story.twins(thing).into_iter();
     said.extend(twins.map(|twin| format!("the same bytes lie also at {}", story.cite(twin))));
     said.extend(siblings(story, thing, known));
-    let hashes = hashes(story, thing).into_iter();
+    let hashes = hashes(story, thing);
+    let own = with_hashes(story, hashes.iter().map(|(hash, _)| hash));
+    let hashes = hashes.iter().filter(|(hash, _)| !own.contains_key(hash.short()));
     let not = "it holds only the hash of this file, not the file; --name FILE.sha256 shows that";
     said.extend(hashes.map(|(_, path)| format!("{not}: {path}")));
     said

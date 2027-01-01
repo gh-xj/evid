@@ -152,8 +152,24 @@ pub fn hashes(story: &Story, thing: &Thing) -> Vec<(Prefix, String)> {
     lines.map(line).collect::<Option<_>>().unwrap_or_default()
 }
 
-/// Each of these paths, and why the bytes there are not those, if they are not.
-pub fn elsewhere(story: &Story, thing: &Thing) -> Vec<(String, Option<Not>)> {
+/// The originals of the store that may have bytes with these hashes, by their names alone: under
+/// the digits of each.
+pub fn with_hashes<'h>(
+    story: &Story,
+    hashes: impl Iterator<Item = &'h Prefix>,
+) -> BTreeMap<String, Vec<Original>> {
+    let digits: BTreeSet<String> = hashes.map(|hash| hash.short().to_owned()).collect();
+    let all = if digits.is_empty() { Vec::new() } else { story.shelf.lying(&digits) };
+    let mut there = BTreeMap::<String, Vec<Original>>::new();
+    for one in all {
+        there.entry(one.file.digits.clone()).or_default().push(one);
+    }
+    there
+}
+
+/// Each of these paths, and what is to be said of the bytes that lay there: that they still do,
+/// or that the store has them itself; or why not.
+pub fn elsewhere(story: &Story, thing: &Thing) -> Vec<(String, Result<String, Not>)> {
     let all = hashes(story, thing);
     // The same list may have come from several folders: it speaks of each that is there.
     let looks = thing.looks.iter().map(|look| look.line).chain(thing.last());
@@ -169,20 +185,29 @@ pub fn elsewhere(story: &Story, thing: &Thing) -> Vec<(String, Option<Not>)> {
         for (folder, is_file) in folders.iter().take(if is_whole { 1 } else { usize::MAX }) {
             let there = folder.join(path);
             let is_apart = *is_file && !is_whole && !there.exists();
-            let not = if is_apart {
+            let found = if is_apart {
                 let why = format!("it is not in {}, and nothing says from where", folder.display());
-                Some(Not { exit: Exit::CouldNot, word: "could not look", why })
+                Err(Not { exit: Exit::CouldNot, word: "could not look", why })
             } else {
-                bytes::open(&there, hash).err().map(not)
+                bytes::open(&there, hash).map(|_| "the same".to_owned()).map_err(not)
             };
             let named = if known.len() > 1 { there.as_path() } else { Path::new(path) };
             let named = named.to_string_lossy().into_owned();
             // A name with a line end in it may not pass for a second line.
             let is_plain = !named.contains(char::is_control);
-            seen.push((if is_plain { named } else { format!("{named:?}") }, not));
+            seen.push((hash, if is_plain { named } else { format!("{named:?}") }, found));
         }
     }
-    seen
+    // The digits decide, and a path only leads.
+    let lacking = seen.iter().filter(|(.., found)| found.is_err()).map(|(hash, ..)| *hash);
+    let (own, store) = (with_hashes(story, lacking), &story.shelf.store);
+    let own = |hash: &Prefix| {
+        let mut own = own.get(hash.short()).into_iter().flatten();
+        let one = own.find(|one| bytes::open(&one.path(&store.root), hash).is_ok())?;
+        Some(format!("its digits lead to {}", store.cite(one)))
+    };
+    let seen = seen.into_iter();
+    seen.map(|(hash, path, found)| (path, found.or_else(|not| own(hash).ok_or(not)))).collect()
 }
 
 /// The folder at which the paths start that a thing speaks of: where the program ran that printed

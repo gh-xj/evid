@@ -67,6 +67,11 @@ impl Prefix {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The first of them, as many as stand in the name of an original.
+    pub fn short(&self) -> &str {
+        self.0.get(..SHORT).unwrap_or(&self.0)
+    }
 }
 
 impl fmt::Display for Prefix {

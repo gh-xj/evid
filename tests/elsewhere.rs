@@ -316,6 +316,64 @@ fn a_list_that_came_from_two_folders_is_looked_at_in_each_that_is_there() {
     assert!(!missed.trim_end().ends_with(':'), "it says why: {said:?}");
 }
 
+/// A folder came with a list of its hashes, was stored, and went. What the list names is in the
+/// store, and the digits decide, not the path: nothing is missed.
+#[test]
+fn what_a_list_names_and_the_store_has_is_looked_for_in_the_store() {
+    let world = world();
+    for name in ["a.bin", "b.bin"] {
+        world.write(&format!("tmp/fetched/{name}"), format!("this is {name}\n").as_bytes());
+    }
+    ends(&world, "cd ../tmp/fetched && shasum -a 256 a.bin b.bin > SUMS", 0);
+    let whole = "evid add --in T-1 --name whole -- shasum -a 256 \"$HOME/../tmp/fetched/a.bin\"";
+    let said = ends(&world, whole, 0);
+    let whole = said.out().trim().to_owned();
+    let said = ends(&world, "evid add ../tmp/fetched --in T-1 --from https://example.org/it", 0);
+    let cite = |name: &str| {
+        let cite = said.out().lines().find(|cite| cite.contains(&format!("/{name}.")));
+        cite.unwrap().to_owned()
+    };
+    let (list, a) = (cite("SUMS"), cite("a"));
+    let is_only_hash = |line: &str| line.ends_with(": a.bin") || line.ends_with(": b.bin");
+    assert!(!said.err().lines().any(is_only_hash), "it has the files too: {said:?}");
+
+    ends(&world, "evid add ../tmp/fetched/SUMS --in lists --from https://example.org/it", 0);
+
+    world.take_away("tmp/fetched");
+    ends(&world, "evid check", 0);
+    ends(&world, "evid check --in lists", 0);
+    for list in [&list, &whole] {
+        let said = ends(&world, &format!("evid check {list}"), 0);
+        assert!(said.err().contains(&a), "it says where the bytes are: {said:?}");
+    }
+    // The next thing that came by that name is no harm to this one.
+    world.write("tmp/fetched/a.bin", b"another release\n");
+    ends(&world, "evid check", 0);
+    ends(&world, &format!("evid check {list} {whole}"), 0);
+
+    // But bytes that are whole nowhere are not there.
+    world.flip_bit(&format!("work/{a}"), 3);
+    ends(&world, &format!("evid check {whole}"), 1);
+    let said = ends(&world, "evid check", 1);
+    assert!(!said.err().contains("b.bin"), "{said:?}");
+}
+
+/// The store has one of the two files that a list names: only the other could not be looked at.
+#[test]
+fn of_what_a_list_names_only_what_the_store_lacks_is_missed() {
+    let world = world();
+    for name in ["a.bin", "b.bin"] {
+        world.write(&format!("tmp/fetched/{name}"), format!("this is {name}\n").as_bytes());
+    }
+    ends(&world, "cd ../tmp/fetched && shasum -a 256 a.bin b.bin > SUMS", 0);
+    ends(&world, "evid add ../tmp/fetched/SUMS ../tmp/fetched/a.bin --in T-1 --from me", 0);
+    world.take_away("tmp/fetched");
+    let said = ends(&world, "evid check --json", 3).json();
+    let missed = said["missed"].as_array().unwrap();
+    assert_eq!(missed.len(), 1, "{said}");
+    assert!(missed[0].to_string().contains("b.bin"), "{said}");
+}
+
 /// `shasum` writes a line end in a name as `\n` and a backslash as `\\`, with one more in front.
 #[test]
 fn a_list_is_read_as_the_program_wrote_it() {

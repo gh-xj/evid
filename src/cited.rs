@@ -499,8 +499,8 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
         }
     }
     let mut exit = words.exit;
-    for (path, not) in elsewhere(story, thing) {
-        let (ends, why) = not.map_or((Exit::Yes, "the same".to_owned()), |not| (not.exit, not.why));
+    for (path, found) in elsewhere(story, thing) {
+        let (ends, why) = found.map_or_else(|not| (not.exit, not.why), |said| (Exit::Yes, said));
         facts.push(Fact::new("", Value::Null, format!("it speaks of {path}: {why}")));
         exit = if exit == Exit::Yes || ends == Exit::No { ends } else { exit };
     }
