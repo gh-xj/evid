@@ -363,7 +363,19 @@ impl Compared<'_> {
             damaged.map(|(path, _)| path).collect::<Vec<_>>(),
             lying("damaged", "file"),
         );
-        self.same("others", self.reader["others"].clone(), lying("not evid's", "file"));
+        // A file in which an original lies that lost its digits is named with that and is no
+        // stranger: of several with the same bytes, one of them. So it is while its place is away.
+        let gone = self.reader["gone"].as_object().unwrap().values();
+        let moved = gone.filter_map(|is| is.as_str()?.strip_prefix("moved to ").map(Value::from));
+        let moved = moved.chain(self.reader["away"].as_array().unwrap().iter().cloned());
+        let moved: BTreeSet<String> = moved.map(|path| self.digits(&path)).collect();
+        let others = self.reader["others"].as_array().unwrap().iter();
+        let others: Vec<String> = others.map(|path| path.as_str().unwrap().to_owned()).collect();
+        let [others, strangers] = [others, lying("not evid's", "file")].map(|mut paths| {
+            paths.retain(|path| !moved.contains(&self.digits(&json!(path))));
+            paths
+        });
+        self.same("others", others, strangers);
         self.same("lines", self.reader["damaged_lines"].clone(), lying("damaged", "line"));
         for path in self.reader["away"].as_array().unwrap().clone() {
             let path = path.as_str().unwrap();

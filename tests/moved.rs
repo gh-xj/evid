@@ -140,8 +140,10 @@ fn a_file_that_got_a_name_of_its_own_is_named_by_every_answer_and_is_no_stranger
         let json = sh(&world, &format!("evid {line} --json")).out().to_owned();
         assert!(line == "check" || json.contains(renamed), "{line} {json}");
     }
-    let said = sh(&world, "evid check");
-    assert!(!said.err().contains("not evid's"), "{said:?}");
+    for line in ["evid check", "evid check --json"] {
+        let said = sh(&world, line);
+        assert!(!format!("{}{}", said.out(), said.err()).contains("not evid's"), "{said:?}");
+    }
 }
 
 #[test]
