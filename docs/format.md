@@ -8,7 +8,7 @@ A store is a folder named `.evid`. Nothing else marks one, and nothing lists the
         notes.ana@laptop-3f2a.jsonl              what one computer saw of all that is in T-12
         .git/                                    a repository that no git can read: see the end
       .notes/notes.ana@laptop-3f2a.jsonl         the same lines once more, of all places together
-      .text-2/T-12/fee-table.6aaa0d79836759d5.html.txt    a view: the words of that page
+      .text-3/T-12/fee-table.6aaa0d79836759d5.html.txt    a view: the words of that page
       .gitignore (`*`)  .ignore (`!*`, `.git`, `/.notes/`, `.~evid-*`, one a line)   for git, for rg
 - **For good:** originals, written once, and notes, which only grow. The owner may move or delete.
 - **Made again at any time:** views, all that evid works out itself, in folders that begin with a

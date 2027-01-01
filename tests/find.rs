@@ -449,10 +449,10 @@ fn e079_an_encoded_letter_a_page_and_escaped_data_are_read_the_same_four_ways() 
         assert!(!bytes.contains(SENTENCE), "{name} hides the words");
         let cite = keep(&world, "page", name, bytes.as_bytes());
         four_agree(&world, name, &cite);
-        fs::remove_dir_all(world.path("work/.evid/.text-2")).unwrap();
+        fs::remove_dir_all(world.path("work/.evid/.text-3")).unwrap();
         four_agree(&world, name, &cite);
         // and an agent without the program finds the same sentence by a plain text search
-        let line = format!("grep -rl '{SENTENCE}' .evid/.text-2 </dev/null");
+        let line = format!("grep -rl '{SENTENCE}' .evid/.text-3 </dev/null");
         let plain = run(world.sh("work", &line));
         assert!(plain.out().contains(cite.trim_start_matches(".evid/")), "{plain:?}");
     }
@@ -517,7 +517,7 @@ fn e079_a_worked_out_text_that_was_changed_is_named_and_made_again() {
     for (name, bytes) in [("page.html", page), ("data.jsonl", data)] {
         let world = world();
         let cite = keep(&world, "page", name, bytes.as_bytes());
-        let copy = format!(".text-2/{}.txt", cite.trim_start_matches(".evid/"));
+        let copy = format!(".text-3/{}.txt", cite.trim_start_matches(".evid/"));
         let path = format!("work/.evid/{copy}");
         let named = |said: &Said| {
             let things = list(said, "things").into_iter();
@@ -549,7 +549,7 @@ fn e079_a_page_with_a_non_breaking_space_is_reached_by_a_plain_text_search() {
     keep(&world, "page", "page.html", page);
     assert_eq!(hits(&search(&world, SENTENCE)), ["page.html"]);
 
-    let line = format!("grep -r '{SENTENCE}' .evid/.text-2 </dev/null");
+    let line = format!("grep -r '{SENTENCE}' .evid/.text-3 </dev/null");
     let plain = run(world.sh("work", &line));
 
     assert_eq!(plain.end, End::Exit(0), "{plain:?}");
