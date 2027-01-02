@@ -1,7 +1,5 @@
 //! The words of a letter: who, when, about what, its text, and the names of what hung on it.
 
-use std::iter;
-
 use super::{
     HEAD, UNREAD, as_it_seems, attached, calendar, decode, html, is_letter, is_mute, is_utf8,
     is_wide, numbered,
@@ -99,12 +97,13 @@ fn written(kind: &str, body: &[u8]) -> String {
     let calendar = calendar::whole(body);
     let body = calendar.as_deref().unwrap_or(body);
     let (text, doubt) = as_it_seems(body, &charset, body);
-    let is_sure = doubt.is_empty();
-    let guessed = format!("[a part, read by a guess{UNREAD}\n");
-    let guessed = if is_sure { String::new() } else { guessed };
+    let mut doubts = String::new();
+    for (is_so, what) in [(!doubt.is_empty(), "read by a guess"), (has_packed(&text), "packed")] {
+        doubts.extend(is_so.then(|| format!("[a part, {what}{UNREAD}\n")));
+    }
     // `text/html`, and its kin for a phone and a watch.
     let is_page = kind.split(';').next().unwrap_or_default().to_ascii_lowercase().contains("html");
-    guessed
+    doubts
         + &match calendar {
             Some(_) => calendar::text(&text),
             None if is_page => html::text(&text),
@@ -129,8 +128,7 @@ fn file(name: &str, way: &str, body: &[u8], deep: usize) -> Option<String> {
 /// text below it. An empty line parts them. Where that was lost, the text begins with the first
 /// line that is no field; and all is text, if no field is there that somebody looks for. Between
 /// the two: what of the head may be notes above it, or the rest of a field. It goes from a line
-/// that is no field, or from the top, to the last field below it that somebody looks for. Below
-/// notes there may be an empty line too, if the head then tells how the text is packed.
+/// that is no field, or from the top, to the last field below it that somebody looks for.
 fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
     let (mut head, mut stray, mut odd) = (Vec::<(String, String)>::new(), 0..0, None);
     let (from, mut next, mut has_known) = (|at: usize| raw.get(at..).unwrap_or_default(), 0, false);
@@ -139,7 +137,7 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
         next += end + 1;
         let line = decode(raw.get(at..next).unwrap_or_default(), "latin1").unwrap_or_default();
         let line = line.trim_end();
-        if line.is_empty() && (has_known || odd.is_none() || !is_packed(from(next))) {
+        if line.is_empty() {
             break;
         }
         if line.starts_with([' ', '\t'])
@@ -164,15 +162,14 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
     }
 }
 
-/// Whether a head of a letter stands at the beginning, or below empty lines, that tells how the
-/// text below it is packed: only in a letter as it was sent there is such a one.
-fn is_packed(raw: &[u8]) -> bool {
-    let lines = raw.get(..HEAD).unwrap_or(raw).split(|byte| *byte == b'\n');
-    let lines = lines.map(|line| String::from_utf8_lossy(line.trim_ascii_end()));
-    let head = lines.skip_while(|line| line.is_empty()).take_while(|line| !line.is_empty());
-    let mut names = head.map(|line| field_in(&line).map(|(name, _)| name));
-    names.next().flatten().is_some_and(|first| {
-        iter::once(first).chain(names.flatten()).any(|name| name.starts_with("content-"))
+/// Whether a text speaks of a packed one as the head of a letter does: of a letter below notes, or
+/// of one that was pasted whole. Nobody unpacks it there.
+fn has_packed(text: &str) -> bool {
+    let mut lines = text.lines().filter(|line| line.starts_with(['C', 'c']));
+    lines.any(|line| {
+        let line = line.to_ascii_lowercase();
+        let way = line.strip_prefix("content-transfer-encoding:").unwrap_or_default();
+        ["base64", "quoted-printable"].contains(&way.trim())
     })
 }
 

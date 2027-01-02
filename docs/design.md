@@ -342,10 +342,10 @@ what `format.md` says already is not said again.
 - **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is
   text in UTF-8, in UTF-16 or in what it says itself: a table, a page, JSON, another letter. Where the empty
   line was lost between the head of a letter and its text, this begins with the first line that is no field;
-  one that is none above a field, as notes above a letter are, is shown with the text, also with an empty line
-  below such notes, if the head then tells how the text is packed; and what is called a letter and has no head
-  is all text. All else is named `[attached: NAME, not read]`: a PDF, a text that is not UTF-8 and does not
-  say so, one that is locked (PGP); a picture, a sound or a film `no text`.
+  one that is none above a field, as notes above a letter are, is shown with the text; and what is called a
+  letter and has no head is all text, as is a letter below notes and an empty line, with a word that what is
+  packed in it is not read. All else is named `[attached: NAME, not read]`: a PDF, a text that is not UTF-8
+  and does not say so, one that is locked (PGP); a picture, a sound or a film `no text`.
 - **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB
   for each processor. What must be held whole (a long line, a letter, a page) waits until all processors
   together hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a

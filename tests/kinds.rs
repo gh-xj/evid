@@ -225,12 +225,20 @@ fn a_letter_without_an_empty_line_below_its_head_or_without_a_head_is_read() {
     for words in ["Budget: the gannet fee", "ask Ann", "and the godwit fee", "the dunlin fee"] {
         found(&world, &cite, words);
     }
-    // Below notes and an empty line a letter is one only if its head tells how it is packed.
-    let notes = "Saved by Ann\n\nSubject: The swift\nTo: Ben\nContent-Type: text/plain\n\
-                 Content-Transfer-Encoding: base64\n\ndGhlIGF2b2NldCBmZWU=\n";
-    let cite = stored(&world, "g.eml", notes.as_bytes());
-    found(&world, &cite, "Saved by Ann");
-    found(&world, &cite, "the avocet fee");
+    // Below notes and an empty line all is text, a head too. What is packed there is not read, and
+    // that is said.
+    let packed = "Subject: The swift\nTo: Ben\nContent-Type: text/plain\n\
+                  Content-Transfer-Encoding: base64\n\ndGhlIGF2b2NldCBmZWU=\n";
+    for notes in ["Saved by Ann", "Source: Ann", "Saved by Ann\n\nin May"] {
+        let cite = stored(&world, "g.eml", format!("{notes}\n\n{packed}").as_bytes());
+        assert_eq!(checked(&world, &cite, &notes.replace('\n', " ")), "there", "{notes}");
+        assert_eq!(checked(&world, &cite, "Subject: The swift To: Ben"), "there", "{notes}");
+        assert_eq!(checked(&world, &cite, "the avocet fee"), "could not look", "{notes}");
+    }
+    let about = "Set it so.\n\nContent-Type: text/html\n\nWrite <b> for the crane, not <i>.\n";
+    let cite = stored(&world, "j.eml", about.as_bytes());
+    assert_eq!(checked(&world, &cite, "Write <b> for the crane, not <i>."), "there");
+    assert_eq!(checked(&world, &cite, "the avocet fee"), "absent");
     let draft = "Hi Ben,\n\nFrom: Ann\nSubject: The ruff fee\n\nThat is all.\n";
     let cite = stored(&world, "h.eml", draft.as_bytes());
     assert_eq!(checked(&world, &cite, "Hi Ben, From: Ann Subject: The ruff fee"), "there");

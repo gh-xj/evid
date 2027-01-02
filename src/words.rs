@@ -413,13 +413,12 @@ fn ends_in_web(words: &str) -> bool {
 }
 
 /// Whether a web address goes on there: `/terms-old` is another page than `/terms`, while
-/// `/terms/` and `/terms#fees` are not.
+/// `/terms/` and `/terms#fees` are not; nor is one that a sentence or a mark ends, as in
+/// `/terms? Yes` and `__/terms__`.
 fn is_other_page(behind: &str) -> bool {
-    let mut behind = behind.strip_prefix('/').unwrap_or(behind).chars();
-    let is_sign = |c: char| c.is_ascii_alphanumeric() || "-_/?&=%~+@".contains(c);
-    let next = behind.next();
-    let is_joint = next.is_some_and(|c| ".,:;".contains(c));
-    next.is_some_and(is_sign) || is_joint && behind.next().is_some_and(is_sign)
+    let rest = behind.strip_prefix('/').unwrap_or(behind);
+    let next = rest.trim_start_matches(|c| "-_/?&=%~+@.,:;(".contains(c));
+    !rest.starts_with('(') && next.starts_with(|c: char| c.is_ascii_alphanumeric())
 }
 
 /// Whether the words at a place of a text are whole there: neither the first nor the last of
@@ -892,11 +891,13 @@ impl Laid {
             }
             is_end = word.ends_with(CELL);
             out.extend((!is_one).then_some(' '));
-            // No number goes on behind a blank: `版本 0.5.7：` above `1.` is none as `7：15` is.
-            let mark = out.chars().next_back().filter(|sign| is_one && !sign.is_ascii());
-            if let Some(mark) = mark.filter(|sign| is_joint(*sign) || *sign == '，') {
+            // No number goes on over a blank: `版本 0.5.7：` above `1.` is none as `7：15` is, nor is
+            // `100` above `－200`.
+            let is_wide = |sign: &char| !sign.is_ascii() && (is_joint(*sign) || *sign == '，');
+            if let Some(mark) = out.chars().next_back().filter(|sign| is_one && is_wide(sign)) {
                 borders.extend([out.len() - mark.len_utf8(), out.len()]);
             }
+            borders.extend((is_one && own.starts_with(|c| is_wide(&c))).then_some(out.len()));
             for (number, part) in word.split(CELL).enumerate() {
                 borders.extend((number > 0).then_some(out.len()));
                 out.push_str(part);

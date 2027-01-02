@@ -1092,14 +1092,15 @@ fn a_dash_that_stands_alone_is_quoted_as_it_is() {
     }
 }
 
-/// The address of a cell ends with it, and one in brackets with them.
+/// The address of a cell ends with it, one in brackets with them, and one in a sentence with that.
 #[test]
 fn an_address_ends_where_its_cell_or_its_bracket_does() {
     let world = world();
     let table = "name,link,fee\nAnn,https://example.org/a,200\nBen,(https://example.org/b),then\n\
                  Cid,https://example.org/c;d,5\n\"Dan\",\"https://example.org/e,f\",6\n";
     let text = "![logo](https://example.org/a)Welcome to `https://example.org/b`,then \
-                https://example.org/c,d and https://example.org/e_(f)_g.\n";
+                https://example.org/c,d and https://example.org/e_(f)_g. Did you read \
+                https://example.org/h? Or _https://example.org/i_ or ~~https://example.org/j~~?\n";
     for (name, text, words, expected) in [
         ("a.csv", table, "https://example.org/a", "there"),
         ("a.csv", table, "Ann,https://example.org/a", "there"),
@@ -1111,6 +1112,9 @@ fn an_address_ends_where_its_cell_or_its_bracket_does() {
         ("a.md", text, "Welcome to `https://example.org/b`", "there"),
         ("a.md", text, "then https://example.org/c", "absent"),
         ("a.md", text, "and https://example.org/e_(f)", "absent"),
+        ("a.md", text, "Did you read https://example.org/h", "there"),
+        ("a.md", text, "Or _https://example.org/i", "there"),
+        ("a.md", text, "or ~~https://example.org/j", "there"),
     ] {
         let cite = stored(&world, name, text);
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
@@ -1118,12 +1122,13 @@ fn an_address_ends_where_its_cell_or_its_bracket_does() {
 }
 
 /// Found with quotes cut at random from real texts: a number goes on behind a wide mark, as in
-/// `7：15`, but not where a line ends behind it; and only an address that ends the words goes on.
+/// `7：15`, but not where a line ends beside it; and only an address that ends the words goes on.
 #[test]
 fn neither_a_number_nor_an_address_goes_on_behind_a_blank() {
     let world = world();
     let text = "版本 0.5.7：\n1. 上轮两条都好了。\n开门 7：15，票价 1，200 元。\n\
-                见 https://example.org/a 说明 Ben\nTerms: https://example.org/terms-old\n";
+                见 https://example.org/a 说明 Ben\nTerms: https://example.org/terms-old\n\
+                房租 300\n－20 手续费\n";
     let cite = stored(&world, "a.md", text);
     for (words, expected) in [
         ("版本 0.5.7", "there"),
@@ -1135,6 +1140,8 @@ fn neither_a_number_nor_an_address_goes_on_behind_a_blank() {
         ("https://example.org/a 说明", "there"),
         ("Terms: https://example.org/terms", "absent"),
         ("Terms: https://example.org/terms-old", "there"),
+        ("房租 300", "there"),
+        ("－20 手续费", "there"),
     ] {
         assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
     }
