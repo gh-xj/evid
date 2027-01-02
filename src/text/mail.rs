@@ -181,6 +181,11 @@ fn field_in(line: &str) -> Option<(String, &str)> {
     is_name.then(|| (name.to_ascii_lowercase(), value.trim()))
 }
 
+/// Whether a line is a field of a head that somebody may look for.
+pub(super) fn is_field(line: &str) -> bool {
+    field_in(line).is_some_and(|(name, _)| is_known(&name))
+}
+
 /// Whether a letter, or a part of one, has a field of this name.
 fn is_known(name: &str) -> bool {
     SHOWN.contains(&name) || name.starts_with("content-")

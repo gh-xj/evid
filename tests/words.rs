@@ -1029,6 +1029,9 @@ fn a_hyphen_at_the_end_of_a_cell_or_a_paragraph_joins_nothing() {
         ("a.md", "* Ann: B-\n* Bob: A\n", "Bob: A", "B-Bob: A"),
         ("a.json", "{\"a\": \"Plan un-\\n\\nlimited\"}\n", "limited", "unlimited"),
         ("a.eml", "Subject: a\n\n> Plan un-\n>\n> limited\n", "limited", "unlimited"),
+        ("a.md", "## Plan un-\nlimited seats\n", "limited", "unlimited"),
+        ("a.eml", "Subject: Plan un-\nTo: limited\n\nHi\n", "to: limited", "un-to: limited"),
+        ("a.txt", "Hi\n\nSubject: Plan un-\nTo: Ann\n", "To: Ann", "un-To: Ann"),
     ]
     .into_iter()
     .enumerate()

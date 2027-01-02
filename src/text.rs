@@ -325,13 +325,15 @@ pub fn cells(table: &str, sign: u8) -> String {
     with_cells(table, places)
 }
 
-/// Marks each empty line, also one of a quotation: there a paragraph ends.
+/// Marks where nobody reads on from the line above: each empty line, also one of a quotation, for
+/// there a paragraph ends; the line below a heading of Markdown; and a field of a letter's head.
 fn with_ends(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let (mut out, mut is_below) = (String::with_capacity(text.len()), false);
     for line in text.split_inclusive(['\n', WRAP]) {
         let own = line.trim_start_matches(|sign: char| sign.is_whitespace() || sign == '>');
-        out.extend(own.is_empty().then_some(CELL));
+        out.extend((own.is_empty() || is_below || mail::is_field(own)).then_some(CELL));
         out.push_str(line);
+        is_below = own.starts_with('#') && own.trim_start_matches('#').starts_with(' ');
     }
     out
 }
