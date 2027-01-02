@@ -154,11 +154,11 @@ fn whole(story: &Story, place: &Place) -> Answer {
     let copies = changed_copies(story, &things);
     said.extend(copies.iter().map(|copy| (COPY.to_owned(), story.shelf.store.cite(copy))));
     let aside = once(said).into_iter().chain(of_the_store(story, place)).collect();
-    let mut answer =
-        Answer { rows, doubtful: Some(doubtful), aside, ..Answer::new(exit, Some(first)) };
     let copies = copies.iter().map(|copy| json!({"file": copy, "bytes": "damaged"}));
-    answer.also(doubted.into_iter().chain(no_originals(story, place)).chain(copies));
-    answer.missing(missed, Exit::Yes)
+    let more = doubted.into_iter().chain(no_originals(story, place)).chain(copies);
+    rows.extend(more.map(Row::unsaid));
+    let answer = Answer { doubtful: Some(doubtful), aside, ..Answer::new(exit, Some(first)) };
+    answer.with(rows).missing(missed, Exit::Yes)
 }
 
 /// What is worth knowing of things whose bytes are there: a row for a program of each of which
@@ -302,8 +302,8 @@ fn in_time(story: &Story, place: &Place, due: Due) -> Answer {
         let time = |time: &Moment| (*time != Moment::FIRST).then(|| time.text());
         Row::new(text, json!({"place": below.as_str(), "look": time(look), "new": time(new)}))
     };
-    let rows = below.iter().map(row).collect();
-    let answer = Answer { rows, aside: said, ..Answer::new(exit, Some(first)) };
+    let rows: Vec<Row> = below.iter().map(row).collect();
+    let answer = Answer { aside: said, ..Answer::new(exit, Some(first)) }.with(rows);
     let answer = answer.missing(story.shelf.torn(), Exit::NotUnderstood);
     // A later look, or a try that failed, may stand where nobody could read.
     answer.missing(story.shelf.missed_in(place), exit)

@@ -333,8 +333,8 @@ pub fn nothing(story: &Story, text: &str) -> Answer {
     let others: Vec<String> = others.map(|store| store.cite(rest)).collect();
     let near = if others.is_empty() { near } else { format!("{near}; but {}", others.join(", ")) };
     let first = format!("nothing is stored as {text:?} in {}{near}", story.shelf.store.shown);
-    let row = Row::new("", json!({"what": text, "bytes": bytes}));
-    let answer = Answer { rows: vec![row], ..Answer::only(Exit::No, first) };
+    let row = Row::unsaid(json!({"what": text, "bytes": bytes}));
+    let answer = Answer::only(Exit::No, first).with([row]);
     answer.missing(story.shelf.missed_in(&Place::there(folder)), Exit::No)
 }
 

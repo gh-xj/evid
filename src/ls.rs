@@ -79,7 +79,7 @@ fn places(story: &Story) -> Answer {
     let count = places.values().flatten().filter(|thing| !thing.is_mistake()).count();
     let (places, things) = (many(rows.len(), "place"), many(count, "thing"));
     let first = format!("{}: {places}, {things}", story.shelf.store.shown);
-    Answer { rows, ..Answer::yes(first) }
+    Answer::yes(first).with(rows)
 }
 
 fn of_place(story: &Story, place: &Place) -> Answer {
@@ -133,7 +133,7 @@ fn of_place(story: &Story, place: &Place) -> Answer {
     };
     let others = counted(story.shelf, story.shelf.places.keys().filter(is_same_end));
     let aside = (!others.is_empty()).then(|| format!("there is also {others}"));
-    Answer { rows, aside: aside.into_iter().collect(), ..Answer::yes(first) }
+    Answer { aside: aside.into_iter().collect(), ..Answer::yes(first) }.with(rows)
 }
 
 /// A thing, with all that has its name: the versions, the newest first, what failed
@@ -151,16 +151,17 @@ fn of_thing(story: &Story, thing: &Thing, name: &str) -> Answer {
     let which = version(thing);
     let which = which.map(|at| format!(", version {} of {} of {name:?}", at + 1, versions.len()));
     let mut answer = Answer::yes(format!("{}{}", story.cite(thing), which.unwrap_or_default()));
+    let mut rows = Vec::new();
     let digits = kin.iter().map(|thing| thing.at.file.digits.clone()).collect();
     let elsewhere = what::elsewhere(&story.shelf.store, &digits);
     for version in kin.iter().map(|thing| (version(thing), thing)) {
         let (number, version) = version;
         let mut row = row(story, version, name);
         row.keys.extend(number.map(|number| ("version".to_owned(), (number + 1).into())));
-        answer.rows.push(row);
-        answer.rows.extend(version.looks.iter().map(|one| look(one.line, one.time)));
+        rows.push(row);
+        rows.extend(version.looks.iter().map(|one| look(one.line, one.time)));
         for (line, wrong) in &version.wrong {
-            answer.rows.extend([look(line, line.at), look(wrong, wrong.at)]);
+            rows.extend([look(line, line.at), look(wrong, wrong.at)]);
         }
         let twins = story.twins(version).into_iter().map(|twin| story.cite(twin));
         let others = elsewhere.iter().filter(|(file, _)| file.digits == version.at.file.digits);
@@ -168,7 +169,7 @@ fn of_thing(story: &Story, thing: &Thing, name: &str) -> Answer {
         answer.aside.extend(twins.map(|twin| format!("the same bytes lie also at {twin}")));
         answer.aside.extend(siblings(story, version, &BTreeSet::new()));
     }
-    answer
+    answer.with(rows)
 }
 
 /// One line of the notes: when it was written and by whom, and all that was seen and said.

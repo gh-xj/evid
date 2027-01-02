@@ -3,7 +3,7 @@
 //! `println!` and its kin are forbidden everywhere, because they panic when the reader has
 //! gone. tests/ceilings.rs sees to it that this is the only file that names the two streams.
 
-use std::io::{self, ErrorKind, IsTerminal, Write};
+use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 
 use crate::Exit;
 use crate::answer::Answer;
@@ -29,7 +29,8 @@ pub(crate) fn words(text: &str) -> Exit {
 pub(crate) fn answer(mut answer: Answer, form: Form) -> Exit {
     let exit = answer.exit;
     if form == Form::Json {
-        return written(io::stdout().lock().write_all(answer.json().as_bytes()), exit);
+        let mut out = BufWriter::new(io::stdout().lock());
+        return written(answer.json(&mut out).and_then(|()| out.flush()), exit);
     }
     let (out, err) = answer.text();
     let mut stdout = io::stdout().lock();

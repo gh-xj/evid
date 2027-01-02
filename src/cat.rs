@@ -80,7 +80,7 @@ fn give<'s>(
         Err(not) => {
             answer.aside.push(format!("nothing was given out, {}: {}", not.word, not.why));
             row.keys.insert("bytes".to_owned(), not.word.into());
-            return Answer { exit: not.exit, rows: vec![row], ..answer };
+            return Answer { exit: not.exit, ..answer }.with([row]);
         }
     };
     let is_there = path == thing.at.to_string();
@@ -120,7 +120,7 @@ fn give<'s>(
         Ok(None) => Box::new(checked),
     };
     if asked.has(&JSON) {
-        return Answer { rows: vec![row], ..answer };
+        return answer.with([row]);
     }
     if is_screen() {
         let mut head = Vec::new();

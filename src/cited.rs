@@ -226,8 +226,8 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         web.iter().map(|(web, _)| ("nothing stored came from it".to_owned(), web.to_string()));
     answer.aside.extend(once(none));
     let web = web.into_iter().map(|(web, at)| json!({"at": at, "cite": null, "from": web}));
-    answer.also(rows.into_iter().chain(web));
-    answer.missing(missed, Exit::Yes)
+    let rows: Vec<Row> = rows.into_iter().chain(web).map(Row::unsaid).collect();
+    answer.with(rows).missing(missed, Exit::Yes)
 }
 
 /// Counts what came of all citations, for the first sentence and for a gate.
@@ -328,7 +328,7 @@ fn verdict(
         }
         rows.push(row);
     }
-    Answer { rows, aside: once(said), ..answer }.missing(missed, Exit::Yes)
+    Answer { aside: once(said), ..answer }.with(rows).missing(missed, Exit::Yes)
 }
 
 /// Finds out what the words of the command line mean: files, a text from standard input, or

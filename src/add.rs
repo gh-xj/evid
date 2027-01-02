@@ -8,7 +8,7 @@ use std::{env, mem, slice};
 
 use serde_json::{Value, json};
 
-use crate::answer::{Answer, Missed, many, once};
+use crate::answer::{Answer, Missed, Row, many, once};
 use crate::args::Asked;
 use crate::bytes::{self, hash_stream};
 use crate::cite::{quoted, quoted_path};
@@ -186,7 +186,7 @@ impl<'a> Ask<'a> {
     }
 
     fn dry_run(mut self) -> Answer {
-        let mut answer = Answer::new(Exit::Yes, None);
+        let (mut answer, mut rows) = (Answer::new(Exit::Yes, None), Vec::new());
         let hash = |(mut file, _)| hash_stream(&mut file).map_err(|why| why.to_string());
         let hash = |(path, _): &(PathBuf, Place)| intake::opened(path).and_then(hash);
         let hashes: Vec<_> = self.files.found.iter().map(hash).collect();
@@ -211,7 +211,7 @@ impl<'a> Ask<'a> {
                     let here = if same.is_empty() { "" } else { "; its bytes lie here already: " };
                     let (cite, here) = (self.store.cite(at), format!("{here}{}", same.join("  ")));
                     answer.aside.push(format!("{} would be {cite}{here}", path.display()));
-                    answer.also([json!({"path": path, "cite": cite, "same": same})]);
+                    rows.push(Row::unsaid(json!({"path": path, "cite": cite, "same": same})));
                 }
                 Err(why) => self.missed.push(Missed::new(path.display(), why)),
             }
@@ -224,7 +224,7 @@ impl<'a> Ask<'a> {
         answer.aside.push("nothing was stored: this only says what would be".to_owned());
         self.missed.extend(self.files.missed);
         let spoils = answer.exit;
-        answer.missing(self.missed, spoils)
+        answer.with(rows).missing(self.missed, spoils)
     }
 
     fn store(mut self) -> Answer {
@@ -404,7 +404,7 @@ impl<'a> Ask<'a> {
     }
 
     fn answer(mut self, new: &[Place]) -> Answer {
-        let mut answer = Answer::new(Exit::Yes, None);
+        let (mut answer, mut rows) = (Answer::new(Exit::Yes, None), Vec::new());
         answer.store.clone_from(&self.store.shown);
         answer.aside = mem::take(&mut self.said);
         if self.store.shown != FOLDER && !self.asked.value(&IN).contains(FOLDER) {
@@ -448,7 +448,7 @@ impl<'a> Ask<'a> {
             }
             row.keys.insert("cite".to_owned(), cite.into());
             row.keys.entry("bytes").or_insert("good".into());
-            answer.rows.push(row);
+            rows.push(row);
         }
         if let [_] = self.stored.as_slice() {
             answer.aside.extend(said.into_iter().map(|(line, _)| line));
@@ -470,7 +470,7 @@ impl<'a> Ask<'a> {
         // What cannot be looked into may have the same bytes, or a newer version: it is said,
         // and the thing is stored all the same.
         let more = shelf.missed.iter().filter(|one| !self.missed.contains(one)).cloned().collect();
-        answer.missing(self.missed, spoils).missing(more, Exit::NotUnderstood)
+        answer.with(rows).missing(self.missed, spoils).missing(more, Exit::NotUnderstood)
     }
 }
 

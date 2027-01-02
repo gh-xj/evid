@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::io::Read;
+use std::io::{self, Read, Write};
+use std::iter::empty;
 
 use serde_json::{Map, Value, json};
 
@@ -21,6 +22,11 @@ impl Row {
     pub fn new(text: impl Into<String>, keys: Value) -> Row {
         let keys = if let Value::Object(keys) = keys { keys } else { Map::new() };
         Row { text: text.into(), keys }
+    }
+
+    /// What only a program gets a row for: a person reads of it in a sentence.
+    pub fn unsaid(keys: Value) -> Row {
+        Row::new("", keys)
     }
 }
 
@@ -43,7 +49,8 @@ pub struct Answer {
     pub first: Option<String>,
     /// Whether that sentence begins with the word of the verdict.
     pub is_verdict: bool,
-    pub rows: Vec<Row>,
+    /// Each is made when it is written: a common word stands in millions of lines.
+    pub rows: Box<dyn Iterator<Item = Row>>,
     /// What else is worth knowing.
     pub aside: Vec<String>,
     pub missed: Vec<Missed>,
@@ -58,7 +65,7 @@ pub struct Answer {
 
 impl Answer {
     pub fn new(exit: Exit, first: Option<String>) -> Answer {
-        let (rows, aside, missed) = (Vec::new(), Vec::new(), Vec::new());
+        let (rows, aside, missed) = (Box::new(empty()), Vec::new(), Vec::new());
         let (store, doubtful, body, dated) = (String::new(), None, None, None);
         Answer { exit, first, is_verdict: false, rows, aside, missed, doubtful, store, body, dated }
     }
@@ -93,6 +100,11 @@ impl Answer {
         self
     }
 
+    /// Adds things behind those that it has.
+    pub fn with<Rows: IntoIterator<Item = Row, IntoIter: 'static>>(self, rows: Rows) -> Answer {
+        Answer { rows: Box::new(self.rows.chain(rows)), ..self }
+    }
+
     /// Of a command that answers yes or no: its first sentence says which, whatever it is.
     pub fn as_verdict(mut self) -> Answer {
         if self.first.is_none() && !self.aside.is_empty() && self.exit != Exit::NotUnderstood {
@@ -102,23 +114,18 @@ impl Answer {
     }
 
     /// Standard output and standard error, for a person.
-    pub fn text(&self) -> (String, String) {
+    pub fn text(&mut self) -> (String, String) {
         let word = if self.is_verdict { format!("{}: ", self.exit.word()) } else { String::new() };
         let first = self.first.iter().map(|first| format!("{word}{first}\n"));
-        let rows = self.rows.iter().filter(|row| !row.text.is_empty());
+        let rows = self.rows.by_ref().filter(|row| !row.text.is_empty());
         let out = first.chain(rows.map(|row| format!("{}\n", row.text))).collect();
         let missed = self.missed.iter().map(|missed| (missed.why.clone(), missed.what.clone()));
         let missed = once(missed).into_iter().map(|line| format!("missed: {line}\n"));
         (out, self.aside.iter().map(|line| format!("{line}\n")).chain(missed).collect())
     }
 
-    /// Adds things that only a program gets a row for: a person reads of them in a sentence.
-    pub fn also(&mut self, rows: impl IntoIterator<Item = Value>) {
-        self.rows.extend(rows.into_iter().map(|keys| Row::new("", keys)));
-    }
-
-    /// The same for a program.
-    pub fn json(self) -> String {
+    /// Writes the same for a program.
+    pub fn json(self, out: &mut dyn Write) -> io::Result<()> {
         let missed = self.missed.iter().map(|one| json!({"what": one.what, "why": one.why}));
         let mut whole = json!({
             "answer": self.exit.word(),
@@ -127,12 +134,16 @@ impl Answer {
             "store": self.store,
             "say": self.first.iter().chain(&self.aside).collect::<Vec<_>>(),
             "missed": missed.collect::<Vec<_>>(),
-            "things": self.rows.into_iter().map(|row| row.keys).collect::<Vec<_>>(),
         });
         if let (Some(doubtful), Value::Object(keys)) = (self.doubtful, &mut whole) {
             keys.insert("doubtful".to_owned(), doubtful.into());
         }
-        format!("{whole}\n")
+        let whole = whole.to_string();
+        write!(out, "{},\"things\":[", whole.strip_suffix('}').unwrap_or(&whole))?;
+        for (number, row) in self.rows.enumerate() {
+            write!(out, "{}{}", if number > 0 { "," } else { "" }, Value::Object(row.keys))?;
+        }
+        out.write_all(b"]}\n")
     }
 }
 

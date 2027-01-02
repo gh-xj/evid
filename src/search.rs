@@ -7,6 +7,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read, Seek};
+use std::mem;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -200,11 +201,11 @@ impl Asks {
             Loose::Whom => !self.from.is_empty(),
             Loose::Place => !self.place.as_str().is_empty(),
         };
-        has_it.then(|| Asks { loose, ..self.clone() })
+        has_it.then(|| Asks { loose, most: NEAR, ..self.clone() })
     }
 
     fn answer(&self, story: &Story) -> Answer {
-        let found = self.pass(story);
+        let mut found = self.pass(story);
         let times: Vec<Moment> = found.things.iter().map(|thing| thing.time()).collect();
         let (first, last) = (times.iter().min(), times.iter().max());
         let store = &story.shelf.store;
@@ -238,10 +239,10 @@ impl Asks {
         if count > 0 {
             let (lines, of) = (many(count, "line"), many(of, "thing"));
             let have = if count == 1 { "has" } else { "have" };
-            let rows = self.rows(story, &found, self.most);
-            let some = format!("; shown: {}, of each folder in turn the newest", rows.len());
-            let shown = if rows.len() < count { some } else { String::new() };
+            let most = format!("; shown: {}, of each folder in turn the newest", self.most);
+            let shown = if count > self.most { most } else { String::new() };
             let first = format!("{lines} in {of} {have} {asked}{shown}; {read}");
+            let rows = self.rows(story, &mut found);
             return Answer { rows, missed: found.missed, ..Answer::yes(first) };
         }
         let whom = Asks { words: Vec::new(), when: None, ..self.clone() };
@@ -261,9 +262,9 @@ impl Asks {
             let why = if is_seen { "nothing with words is there" } else { "nobody could read it" };
             (Exit::CouldNot, why.to_owned())
         };
-        let mut answer = Answer::new(exit, Some(format!("no line has {asked}; {read}; {why}")));
-        answer.rows = self.nearly(story, &found, outside);
-        answer.missing(found.missed, Exit::No)
+        let answer = Answer::new(exit, Some(format!("no line has {asked}; {read}; {why}")));
+        let rows = self.nearly(story, &found, outside);
+        answer.with(rows).missing(found.missed, Exit::No)
     }
 
     /// What looser questions find where no line fits: the best of each. Each of them reads all
@@ -286,14 +287,15 @@ impl Asks {
                 | Loose::Whom
                 | Loose::Words => Some(asks.pass(story)),
             };
-            rows.extend(more.map(|more| asks.rows(story, &more, NEAR)).unwrap_or_default());
+            rows.extend(more.into_iter().flat_map(|mut more| asks.rows(story, &mut more)));
         }
         let words = self.words.iter().flat_map(|word| pieces(word)).take(WORDS);
         let asks = self.loosened(Loose::Words).filter(|_| rows.is_empty());
         let asks = asks.map(|asks| Asks { words: words.collect(), ..asks });
         // One word is no looser than itself.
         let asks = asks.filter(|asks| self.words.len() > 1 || asks.words != self.words);
-        asks.map_or(rows, |asks| asks.rows(story, &asks.pass(story), NEAR))
+        rows.extend(asks.iter().flat_map(|asks| asks.rows(story, &mut asks.pass(story))));
+        rows
     }
 
     /// The question, as it was understood.
@@ -392,22 +394,24 @@ impl Asks {
         when.map(|when| when.misses_by(time)).unwrap_or_default()
     }
 
-    /// The best hits, in their order. If there are more than are shown, those that are equally
-    /// good take turns: of each folder of the store the first, then of each the second, and so
-    /// within a folder, down to the thing. What comes in every hour does not hide what came once.
-    fn chosen<'f>(&self, found: &'f Found, most: usize) -> Vec<&'f (usize, Hit)> {
-        if found.hits.len() <= most {
-            return found.hits.iter().collect();
+    /// Leaves only the best hits. If there are more than are shown, those that are equally good
+    /// take turns: of each folder of the store the first, then of each the second, and so within a
+    /// folder, down to the thing. What comes in every hour does not hide what came once.
+    fn choose(&self, found: &mut Found) {
+        if found.hits.len() <= self.most {
+            return;
         }
         let paths: Vec<String> = found.things.iter().map(|thing| thing.at.to_string()).collect();
         let path = |number: &usize| paths.get(*number).map(String::as_str).unwrap_or_default();
         let depths = found.hits.iter().map(|(number, _)| path(number).matches('/').count());
-        let mut all: Vec<(usize, &(usize, Hit))> = found.hits.iter().map(|hit| (0, hit)).collect();
+        // Its turn, its place among all, and the hit.
+        let all = found.hits.iter().enumerate().map(|(at, hit)| (0, at, hit));
+        let mut all: Vec<(usize, usize, &(usize, Hit))> = all.collect();
         // From the things up to the folders of the store, each hit gets its turn among those
         // that lie beside it.
         for depth in (0..=depths.max().unwrap_or_default()).rev() {
             let mut turns = BTreeMap::new();
-            for (turn, (number, hit)) in &mut all {
+            for (turn, _, (number, hit)) in &mut all {
                 let (words, far, ..) = self.order(hit);
                 let path = path(number);
                 let end = path.match_indices('/').nth(depth).map_or(path.len(), |(at, _)| at);
@@ -415,19 +419,19 @@ impl Asks {
                 *turn = *next;
                 *next += 1;
             }
-            all.retain(|(turn, _)| *turn < most);
-            all.sort_by_key(|(turn, (number, hit))| {
-                let (words, far, time, lines) = self.order(hit);
-                (words, far, *turn, time, lines, *number)
+            all.retain(|(turn, ..)| *turn < self.most);
+            all.sort_by_key(|(turn, at, (_, hit))| {
+                let (words, far, ..) = self.order(hit);
+                (words, far, *turn, *at)
             });
         }
-        let mut best: Vec<&(usize, Hit)> = all.into_iter().take(most).map(|(_, hit)| hit).collect();
-        best.sort_by_key(|(number, hit)| (self.order(hit), *number));
-        best
+        let best: BTreeSet<usize> = all.iter().take(self.most).map(|(_, at, _)| *at).collect();
+        let mut places = 0..;
+        found.hits.retain(|_| places.next().is_some_and(|at| best.contains(&at)));
     }
 
     /// The best hits, each with what was loosened for it.
-    fn rows(&self, story: &Story, found: &Found, most: usize) -> Vec<Row> {
+    fn rows(&self, story: &Story, found: &mut Found) -> Box<dyn Iterator<Item = Row>> {
         let how = match self.loose {
             Loose::Nothing => "",
             Loose::Version => "in an older version",
@@ -438,7 +442,8 @@ impl Asks {
             Loose::Place => "in another place",
             Loose::Words => "only some of the words",
         };
-        let hits = self.chosen(found, most);
+        self.choose(found);
+        let hits = mem::take(&mut found.hits);
         let numbers: BTreeSet<usize> = hits.iter().map(|(number, _)| *number).collect();
         let of_things = numbers.into_iter().filter_map(|number| {
             let thing = found.things.get(number)?;
@@ -446,8 +451,8 @@ impl Asks {
             Some((number, (row(story, thing, name), story.cite(thing))))
         });
         let of_things: BTreeMap<usize, (Row, String)> = of_things.collect();
-        let row = |(number, hit): &(usize, Hit)| {
-            let (mut row, whole) = of_things.get(number)?.clone();
+        let row = move |(number, hit): (usize, Hit)| {
+            let (mut row, whole) = of_things.get(&number)?.clone();
             let Own { whom, written, time } = &hit.own;
             let time = if time.is_some() { written.clone() } else { hit.time.text() };
             let cite = match hit.lines {
@@ -476,7 +481,7 @@ impl Asks {
             }
             Some(row)
         };
-        hits.into_iter().filter_map(row).collect()
+        Box::new(hits.into_iter().filter_map(row))
     }
 
     /// Reads one thing: how many of its lines fit, the best of them, how near the others come,
