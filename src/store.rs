@@ -229,6 +229,11 @@ pub fn away(to: &Path) -> Failed {
     Failed { doing, path: to.to_owned(), cause }
 }
 
+/// The store in which a path lies, by the names in it; none, if it lies in none.
+pub fn root_of(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|folder| folder.ends_with(FOLDER))
+}
+
 /// This folder and those above it, the nearest first, short of the home folder.
 pub fn up(folder: &Path) -> Vec<PathBuf> {
     let Ok(folder) = fs::canonicalize(folder) else { return Vec::new() };

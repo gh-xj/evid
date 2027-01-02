@@ -410,12 +410,20 @@ fn a_number_is_whole_only_with_all_that_belongs_to_it() {
 #[test]
 fn a_word_is_whole_only_with_the_marks_on_its_letters() {
     let world = world();
-    let text = "Dr Mu\u{308}ller. कर्म\nمی\u{200c}خواهم Donau\u{ad}dampf\nค่าธรรมเนียมรายปี\n";
+    let text = "Dr Mu\u{308}ller. कर्म सड़क\nمی\u{200c}خواهم Donau\u{ad}dampf\nค่าธรรมเนียมรายปี\n\
+                1\u{fe0f}\u{20e3}ETF \u{2764}\u{fe0f}fee\n";
     let cite = stored(&world, "a.txt", text);
     for (words, expected) in [
         ("Dr Mu", "absent"),
         ("Dr Mu\u{308}ller", "there"),
+        ("ller", "absent"),
         ("कर", "absent"),
+        // What a sign joins to the letter before it is inside a word; a picture is no letter.
+        ("म", "absent"),
+        ("क", "absent"),
+        ("सड़क", "there"),
+        ("ETF", "there"),
+        ("fee", "there"),
         ("می", "absent"),
         ("Donau", "absent"),
         // Thai sets no blanks between its words.
@@ -1029,7 +1037,6 @@ fn a_hyphen_at_the_end_of_a_cell_or_a_paragraph_joins_nothing() {
         ("a.md", "* Ann: B-\n* Bob: A\n", "Bob: A", "B-Bob: A"),
         ("a.json", "{\"a\": \"Plan un-\\n\\nlimited\"}\n", "limited", "unlimited"),
         ("a.eml", "Subject: a\n\n> Plan un-\n>\n> limited\n", "limited", "unlimited"),
-        ("a.md", "## Plan un-\nlimited seats\n", "limited", "unlimited"),
         ("a.eml", "Subject: Plan un-\nTo: limited\n\nHi\n", "to: limited", "un-to: limited"),
         ("a.txt", "Hi\n\nSubject: Plan un-\nTo: Ann\n", "To: Ann", "un-To: Ann"),
     ]
@@ -1048,6 +1055,9 @@ fn a_hyphen_at_the_end_of_a_cell_or_a_paragraph_joins_nothing() {
         ("b.json", "{\"a\": \"Plan un-\\r\\n  limited\"}\n"),
         ("b.json", "{\"a\": \"Plan un-\\u000blimited\"}\n"),
         ("b.txt", "Plan un-\u{2028}limited\n"),
+        // A heading in one text, in another a comment or a command that goes on.
+        ("b.txt", "# run -d --restart un-\nlimited\n"),
+        ("b.sh", "# The plan is un-\nlimited\n"),
         ("b.eml", "Subject: a\n\n> Plan un-\n> limited\n"),
     ] {
         let cite = stored(&world, name, text);

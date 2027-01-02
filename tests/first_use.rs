@@ -280,6 +280,21 @@ fn e205_the_line_that_stores_a_cut_piece_keeps_its_bytes_and_every_original() {
     assert_eq!(world.listing("work/other"), "");
 }
 
+/// Outside a store evid cuts nothing short: a file that is called like a piece of its own is
+/// somebody's, and stays.
+#[test]
+fn a_file_of_ones_own_that_is_called_like_a_cut_piece_stays() {
+    let world = world();
+    world.write("work/.~evid-mine", b"mine\n");
+    world.write("work/box/.~evid-0123456789abcdef", b"also mine\n");
+    for given in [".~evid-mine", "box"] {
+        let said = run(world.evid("work", ["add", given, "--in", "T-1"]));
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+    }
+    assert_eq!(fs::read(world.path("work/.~evid-mine")).unwrap(), b"mine\n");
+    assert_eq!(fs::read(world.path("work/box/.~evid-0123456789abcdef")).unwrap(), b"also mine\n");
+}
+
 // A value given twice, an unknown or empty option, or bytes that are not valid text on the
 // command line make the run refuse or say so
 #[test]

@@ -20,7 +20,7 @@ use crate::name::{FileName, Original, Place, with};
 use crate::note::Line;
 use crate::scope::Scope;
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, Made, Store};
+use crate::store::{FOLDER, Made, Store, root_of};
 use crate::story::{Look, Story, Thing};
 use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
 use crate::tell::{facts, first_words, row, siblings, size};
@@ -82,7 +82,7 @@ impl Failure {
         let mut stores: BTreeMap<PathBuf, Vec<(&Path, Original)>> = BTreeMap::new();
         for (path, _) in files {
             let real = fs::canonicalize(path).unwrap_or_default();
-            let root = real.ancestors().find(|folder| folder.ends_with(FOLDER));
+            let root = root_of(&real);
             let at = root.and_then(|root| real.strip_prefix(root).ok()?.to_str());
             if let Some((root, at)) = root.zip(at.and_then(Original::read)) {
                 stores.entry(root.to_owned()).or_default().push((path, at));
@@ -158,8 +158,7 @@ impl<'a> Ask<'a> {
         let link = places.chain([&spot.place]).find_map(|place| spot.store.link(place));
         if let Some((link, to)) = link {
             let why = format!("{link} is a link, and only one right in .evid is followed");
-            let is_stored = Path::new(&to).ancestors().any(|folder| folder.ends_with(FOLDER));
-            return refused(&if is_stored {
+            return refused(&if root_of(Path::new(&to)).is_some() {
                 format!("{why}, to a place right in another .evid: write --in {}", quoted_path(&to))
             } else {
                 format!("{why}, to a place right in another .evid, and {to} is none")

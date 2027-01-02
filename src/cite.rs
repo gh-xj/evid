@@ -61,14 +61,17 @@ const QUOTES: [(char, char); 3] = [('"', '"'), ('“', '”'), ('「', '」')];
 const OPENING: [char; 3] = ['"', '“', '「'];
 /// The mark for words in a text that stands in such marks itself, as in JSON and YAML.
 const WITHIN: &str = "\\\"";
+/// What a view has behind the name of its original.
+const VIEW: &str = ".txt";
 /// So many digits in a row are some of an original's.
 const CUT: usize = 8;
 /// So much of a line before `.evid/` may belong to its path.
 const PATH: usize = 1024;
 /// How `'` is written in a path that stands in `'...'`, as a shell has it.
 const MARK: &str = "'\\''";
-/// One of these may stand between two quotes.
-const PARTS: [char; 9] = [',', ';', ':', '/', '…', '、', '，', '；', '：'];
+/// These may stand between two quotes, and the dots for what was left out.
+const PARTS: &str = ",;:/…、，；：";
+const DOTS: &str = "...";
 /// What says that the words of a citation follow; but not behind one that stands in marks itself:
 /// there it is a name in a record, and its value follows.
 const COLON: &str = ":：";
@@ -97,8 +100,8 @@ const CLOSING: &str = ",;:.!?)]}>|，。、；：！？）】》」”";
 /// have the digits of an original, if anything has them.
 pub fn find(text: &str) -> Vec<Found> {
     let (mut found, mut from, mut counted) = (Vec::new(), 0, 0);
-    // The number of the line, and where it begins.
-    let (mut line, mut begins) = (1, 0);
+    // The number of the line, where it begins, and how many marks stand in it so far.
+    let (mut line, mut begins, mut open) = (1, 0, Marks::default());
     // Whether the line is one of a comment in which each begins with `*`, as an item of a list may.
     let mut is_starred = has_open_comment(text.split('\n').next().unwrap_or_default());
     let finder = memmem::Finder::new(STORE);
@@ -134,12 +137,18 @@ pub fn find(text: &str) -> Vec<Found> {
         // Quotation marks around the path open no words behind it.
         let head = before.get(..start).unwrap_or_default();
         let around = QUOTES.iter().find(|(open, _)| head.ends_with(*open));
-        let rest = match around {
-            Some(_) if head.ends_with(WITHIN) => rest.strip_prefix(WITHIN).unwrap_or(rest),
-            Some((_, close)) => rest.strip_prefix(*close).unwrap_or(rest),
-            None => rest,
-        };
+        let closed = around.and_then(|(_, close)| {
+            if head.ends_with(WITHIN) {
+                rest.strip_prefix(WITHIN)
+            } else {
+                rest.strip_prefix(*close)
+            }
+        });
+        let is_in_marks =
+            head.ends_with('\'') && behind.get(end..).unwrap_or_default().starts_with('\'');
+        let colon = if closed.is_some() || is_in_marks { "" } else { COLON };
         let passed = before.get(counted..).unwrap_or_default();
+        open.pass(passed);
         begins = passed.rfind('\n').map_or(begins, |end| counted + end + 1);
         for begun in passed.split('\n').skip(1) {
             line += 1;
@@ -155,11 +164,36 @@ pub fn find(text: &str) -> Vec<Found> {
         let string = near.rsplit("\\n").next().and_then(|line| line.rsplit('"').next());
         let string = string.filter(|line| line.len() < near.len()).unwrap_or_default();
         let lead: Vec<&str> = lead.chain(marks(string.trim_start_matches(BLANKS))).collect();
-        let words = words(rest, &lead, if around.is_none() { COLON } else { "" });
+        let words = words(closed.unwrap_or(rest), &lead, colon, open);
         found.extend(kind.map(|kind| Found { line, kind, words, odd: odd.to_owned() }));
         from = at + end;
     }
     found
+}
+
+/// How many quotation marks stand in a line so far, with a backslash before them and without.
+#[derive(Debug, Clone, Copy, Default)]
+struct Marks {
+    within: usize,
+    bare: usize,
+}
+
+impl Marks {
+    /// Goes on over a text: only its last line counts.
+    fn pass(&mut self, text: &str) {
+        let line = text.rsplit_once('\n').map(|(_, line)| line);
+        *self = if line.is_some() { Marks::default() } else { *self };
+        let line = line.unwrap_or(text);
+        let within = line.matches(WITHIN).count();
+        self.within += within;
+        self.bare += line.matches('"').count() - within;
+    }
+
+    /// Whether the mark with which a text begins closes one of them.
+    fn is_open(self, text: &str) -> bool {
+        let count = if text.starts_with(WITHIN) { self.within } else { self.bare };
+        count % 2 == 1
+    }
 }
 
 /// The end of a text, as far as it is near.
@@ -274,28 +308,41 @@ fn one<'t>(store: Option<&str>, text: &'t str, end: usize) -> (Option<Kind>, &'t
     };
     // Letters right behind the name are the text going on, as Chinese does without a blank.
     let after = text.get(end - left.len()..).unwrap_or_default();
+    // The view of an original has one more ending, and lines of its own.
+    let is_view = place.starts_with('.');
+    let after = after.strip_prefix(VIEW).filter(|_| is_view).unwrap_or(after);
     let after = after.strip_prefix('\'').unwrap_or(after);
-    let (lines, after) = line_numbers(after);
+    let (lines, after) = if is_view { (None, after) } else { line_numbers(after) };
     let store = store.map(|store| format!("{store}{}", STORE.trim_end_matches('/')));
     let store = store.unwrap_or_default();
     (Some(Kind::Cite(Cite { store, place: place.to_owned(), file: name, lines })), after)
 }
 
 /// Whether the last name in a path has some digits like those of an original: too few or too many,
-/// or some between which something else came. A day has no letter among them.
+/// or some between which something else came. A day has no letter among them; and of notes they
+/// are the name of a computer.
 pub fn has_cut_digits(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     let mut runs = name.split(|c: char| !c.is_ascii_hexdigit()).filter(|run| run.len() >= CUT);
-    runs.any(|run| run.contains(char::is_numeric) && run.contains(char::is_alphabetic))
+    let is_mixed = |run: &str| run.contains(char::is_numeric) && run.contains(char::is_alphabetic);
+    !is_notes(name) && runs.any(is_mixed)
 }
 
-/// Whether the last name in a path ends as that of a file does, and is none of evid's own files.
+/// Whether the last name in a path ends as that of a file does.
 pub fn has_ending(path: &str) -> bool {
+    let ending = path.rsplit('/').next().and_then(|name| Some(name.rsplit_once('.')?.1));
+    ending.is_some_and(|ending| {
+        is_ext(ending) && ending.starts_with(|c: char| c.is_ascii_alphabetic())
+    })
+}
+
+/// Whether a path in a store is that of a file of evid's own: notes, or what lies in a folder that
+/// begins with a dot.
+pub fn is_own(path: &str) -> bool {
     let below = path.split_once(STORE).map_or(path, |(_, below)| below);
-    let name = below.rsplit('/').next().unwrap_or_default();
-    let is_own = is_notes(name) || below.starts_with('.') || below.contains("/.");
-    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    !is_own && is_ext(ending) && ending.starts_with(|c: char| c.is_ascii_alphabetic())
+    is_notes(below.rsplit('/').next().unwrap_or_default())
+        || below.starts_with('.')
+        || below.contains("/.")
 }
 
 /// The longest name of an original at the beginning of a text, and what follows it.
@@ -426,27 +473,32 @@ fn below<'t>(text: &'t str, lead: &[&str]) -> &'t str {
     if item.is_some_and(|rest| rest.starts_with(BLANKS)) { "" } else { line.unwrap_or(text) }
 }
 
-/// Whether a text begins with a mark that closes something: no word stands right behind it.
+/// Whether a text begins with a mark that closes something, if something is open: no word stands
+/// right behind it, nor the dots for what was left out before one.
 fn is_closing(text: &str) -> bool {
     let is_end = |c: char| c.is_whitespace() || CLOSING.contains(c);
-    let ends = |behind: &str| behind.chars().next().is_none_or(is_end);
+    let ends = |behind: &str| {
+        behind.chars().next().is_none_or(is_end) && !behind.starts_with(DOTS)
+            || behind.starts_with("\\n")
+    };
     match text.strip_prefix(WITHIN) {
         // A mark without a backslash ends the string.
         Some(behind) => behind.starts_with('"') || ends(behind),
-        None => text.strip_prefix('"').is_some_and(ends),
+        None => text.starts_with('"') && ends(text.trim_start_matches('"')),
     }
 }
 
 /// The words in quotation marks that begin right behind a citation, with only blanks, one
 /// line end, a colon if it may stand there, and the signs between that close code or a link.
-/// More in the same marks may follow, behind a blank or one of `PARTS`, but a path in such marks
-/// is the next citation. `lead`, the marks before each line there, is none of the words.
-fn words(text: &str, lead: &[&str], colon: &str) -> Words {
+/// More in the same marks may follow, behind a blank or some of `PARTS`, but a path in such marks
+/// is the next citation. `lead`, the marks before each line there, is none of the words; `open`
+/// are the quotation marks before the citation.
+fn words(text: &str, lead: &[&str], colon: &str, open: Marks) -> Words {
     let between = |c: char| is_blank(c) || BETWEEN.contains(c) || colon.contains(c);
     let begin = text.trim_start_matches(between);
     let gap = text.get(..text.len() - begin.len()).unwrap_or_default();
     // What touches the citation and closes something was opened before it, as a string of JSON.
-    if !gap.ends_with(char::is_whitespace) && is_closing(begin) {
+    if is_closing(begin) && (!gap.ends_with(char::is_whitespace) || open.is_open(begin)) {
         return Words::None;
     }
     let mut begin = below(begin, lead).trim_start_matches(between);
@@ -461,7 +513,7 @@ fn words(text: &str, lead: &[&str], colon: &str) -> Words {
         match one_quote(begin, lead) {
             Ok((_, rest)) if is_unclear(begin, rest) => return Words::Open,
             Ok((words, rest)) => {
-                all.push(words);
+                all.extend((!words.trim().is_empty()).then_some(words));
                 begin = more(rest, lead);
             }
             Err(Words::Open) => return Words::Open,
@@ -496,8 +548,13 @@ fn ends_escaped(text: &str) -> bool {
 /// Where the next quote may begin behind one; nowhere, if something else follows.
 fn more<'t>(rest: &'t str, lead: &[&str]) -> &'t str {
     let bare = rest.trim_start_matches(is_blank);
-    if let Some(behind) = bare.strip_prefix(PARTS) {
-        return below(behind.trim_start_matches(is_blank), lead).trim_start_matches(is_blank);
+    let parts = |text: &'t str| text.trim_start_matches(|c| is_blank(c) || PARTS.contains(c));
+    let mut behind = parts(bare);
+    while let Some(next) = behind.strip_prefix(DOTS) {
+        behind = parts(next);
+    }
+    if behind.len() < bare.len() {
+        return below(behind, lead).trim_start_matches(is_blank);
     }
     // Two of these marks that touch cannot be taken for the end of what stands around them, nor can
     // one that a word touches behind it.
@@ -584,7 +641,6 @@ fn up_to<'t>(
                 inner -= 1;
                 words.push(sign);
             }
-            _ if sign == close && words.trim().is_empty() => return Err(Words::None),
             _ if sign == close => return Ok((words, rest)),
             _ => words.push(sign),
         }

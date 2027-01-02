@@ -186,8 +186,8 @@ pub fn about(
     let cite = match cited(text) {
         Ok(cite) => cite,
         Err(odd) => {
-            let how = "write #88 or #120-134, or nothing for the whole of it";
-            return Answer::refused(format!("{odd} names no line: {how}"));
+            let how = "write #88 or #120-134 behind its path, or nothing for the whole of it";
+            return Answer::refused(format!("{odd} names no line of an original: {how}"));
         }
     };
     let (path, rest) = match &cite {

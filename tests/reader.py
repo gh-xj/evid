@@ -13,7 +13,8 @@ BARE = r"""[^\s'"`()<>\[\]“”「」]*"""
 QUOTED = r"(?:[^'\n]|'\\'')*"  # as in a shell
 CITE = re.compile(rf"'(?P<q>{QUOTED}\.evid/[^'\n]*?{END})'|(?P<b>{BARE}?\.evid/{BARE}{END})")
 PAIRS = {'"': '"', "“": "”", "「": "」"}
-BETWEEN = ",;:/…、，；："  # may part one quote from the next
+# what may part one quote from the next
+BETWEEN = re.compile(r"(?=[ \t\r]*(?:[,;:/…、，；：]|\.{3}))(?:[ \t\r,;:/…、，；：]|\.{3})+")
 
 def read(*parts):
     return Path(*parts).read_bytes()
@@ -308,7 +309,7 @@ def leads(text, at):
             out.append(re.escape(mark) + (r"(?!\S)" if blank else ""))
     return out
 
-def said(text, begin, end):
+def said(text, begin, end, is_alone):
     """The words in quotation marks behind the citation that stands there, each quote by itself."""
     marks = leads(text, begin)
     def own(rest):
@@ -320,12 +321,17 @@ def said(text, begin, end):
         if re.match(r'\\n(?!\s*")', rest):  # the end of a line in a string of JSON
             line = rest[2:]
         return "" if line != rest and re.match(r"[ \t]*\*[ \t]", line) else line
-    is_marked = text[:begin].endswith(tuple(PAIRS))  # as a name in a record: its value follows
-    closed = " \t\r`*_)]>）】》" + ":：" * (not is_marked)
+    closed = " \t\r`*_)]>）】》" + ":：" * (not is_alone)
     rest = text[end:].lstrip(closed)
     gap = text[end:len(text) - len(rest)]
-    if not gap[-1:].isspace() and re.match(r'\\""|\\?"(?:[\s,;:.!?)\]}>|，。、；：！？）】》」”]|$)', rest):
-        return []  # what touches the citation, and no word, closes what was opened before
+    line = text[text.rfind("\n", 0, begin) + 1:begin]
+    escaped, kind = line.count('\\"'), '\\"' if rest.startswith('\\"') else '"'
+    is_open = (escaped if len(kind) > 1 else line.count('"') - escaped) % 2
+    bare = rest[2:] if len(kind) > 1 else rest.lstrip('"')
+    no_word = r'[\s,;:.!?)\]}>|，。、；：！？）】》」”]|\\n|$' + '|"' * (len(kind) > 1)
+    if rest.startswith(kind) and re.match(no_word, bare) and not bare.startswith("...") and (
+            is_open or not gap[-1:].isspace()):
+        return []  # it closes what was opened before
     rest = below(rest).lstrip(closed)
     mark = '\\"' if rest.startswith('\\"') else rest[:1]
     if mark != '\\"' and mark not in PAIRS:
@@ -340,8 +346,8 @@ def said(text, begin, end):
         out.append(one[0])
         after = one[1]
         rest = after.lstrip(" \t\r")
-        if rest[:1] and rest[0] in BETWEEN:  # a line end only behind a sign
-            rest = below(rest[1:].lstrip(" \t\r")).lstrip(" \t\r")
+        if parts := BETWEEN.match(rest):  # a line end only behind a sign
+            rest = below(rest[parts.end():]).lstrip(" \t\r")
         is_apart = rest != after or mark in ("“", "「")
         if not rest.startswith(mark) or not is_apart and not rest[len(mark):len(mark) + 1].isalnum():
             return out
@@ -364,10 +370,11 @@ def cites(name):
             end = odd.end()
         closer = PAIRS.get(text[m.start() - 1:m.start()])
         closer = '\\"' if text[:m.start()].endswith('\\"') else closer
-        if closer and text.startswith(closer, end):
+        is_alone = bool(m["q"] or closer and text.startswith(closer, end))
+        if closer and is_alone:
             end += len(closer)  # the quotation marks were around the path, they do not open words
         quotes = [{"words": w, "holds": None}
-                  for w in map(plain, said(text, m.start(), end)) if w]
+                  for w in map(plain, said(text, m.start(), end, is_alone)) if w]
         example = wanted == "0" * 16
         means, store = (None, None) if example else resolve(path, os.path.dirname(file), wanted)
         body = seen(store, scan(store), means) if means and quotes else None

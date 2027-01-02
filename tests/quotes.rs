@@ -61,10 +61,18 @@ fn e224_every_quote_behind_a_citation_is_compared() {
         ("\"The fee is waived.\": \"Pay by June.\"", 1, &wrong),
         ("“The fee is waived.”：“Pay by May.”", 0, &two),
         ("\"The fee is waived.\"\"Pay by June.\"", 1, &wrong),
+        // What was left out between them is written in several ways.
+        ("“The fee is waived.”……“Pay by June.”", 1, &wrong),
+        ("\"The fee is waived.\" ... \"Pay by June.\"", 1, &wrong),
+        ("\"The fee is waived.\"...\"Pay by May.\"", 0, &two),
+        ("\"The fee is waived.\" …, ……\n\"Pay by June.\"", 1, &wrong),
+        ("\"The fee is waived.\"......\"Pay by June.\"", 1, &wrong),
+        ("\"\"\"Pay by June.\"\"\"", 1, &[("Pay by June.", "absent")]),
         // What came of the worst of them came of the citation.
         ("\"No fee.\" \"PAY BY MAY.\"", 1, &[("No fee.", "absent"), ("PAY BY MAY.", "nearly")]),
         // What follows in other marks, or behind a word, is somebody else's.
         ("\"The fee is waived.\" and \"Pay by June.\"", 0, &two[..1]),
+        ("\"The fee is waived.\". \"Pay by June.\"", 0, &two[..1]),
         ("\"The fee is waived.\" “Pay by June.”", 0, &two[..1]),
         ("\"The fee is waived.\"\n\"Pay by June.\"", 0, &two[..1]),
         ("\"The fee is waived.\",\n\n\"Pay by June.\"", 0, &two[..1]),
@@ -83,8 +91,9 @@ fn e224_every_quote_behind_a_citation_is_compared() {
     assert!(said.out().contains("Pay by June.") && !said.out().contains("\"The fee"), "{said:?}");
 }
 
-/// A colon says that the words follow. Behind a path that stands in marks itself, as a name in a
-/// record does, it says that of something else.
+/// A colon says that the words follow. Behind a path that stands alone in marks, as a name in a
+/// record does, it says that of something else; and a mark may also close what was opened before
+/// the path, with a colon and a blank at the end of it.
 #[test]
 fn words_behind_a_colon_are_those_of_the_citation() {
     let world = world();
@@ -96,10 +105,49 @@ fn words_behind_a_colon_are_those_of_the_citation() {
         ("CITE#1：“The fee is 45.”", 1, "absent"),
         ("> CITE:\n> \"The fee is 45.\"", 1, "absent"),
         ("{\"CITE\": \"The fee is 45.\"}", 0, "none given"),
+        ("{'CITE': \"The fee is 45.\"}", 0, "none given"),
+        ("「CITE」：「The fee is 45.」", 0, "none given"),
+        // The path and the words in one string.
+        ("{\"why\": \"CITE: \\\"The fee is 45.\\\"\"}", 1, "absent"),
+        ("{\"why\": \"CITE: \\\"The fee is waived.\\\"\"}", 0, "there"),
+        ("why: \"CITE: “The fee is 45.”\"", 1, "absent"),
+        ("「CITE：“The fee is 45.”」", 1, "absent"),
+        ("say 'CITE: \"The fee is 45.\"'", 1, "absent"),
+        ("day,why\nMay,\"CITE: \"\"The fee is 45.\"\"\"", 1, "absent"),
+        // The string ends behind the path.
+        ("{\"why\": \"see CITE: \", \"state\": \"done\"}", 0, "none given"),
+        ("{\"why\": \"he wrote \\\"see CITE: \\\" and \\\"more\\\"\"}", 0, "none given"),
+        ("say(\"see CITE: \" + more + \".\")", 0, "none given"),
+        ("say(\"see CITE \", more, \"!\")", 0, "none given"),
+        ("day,why\nMay,\"see CITE: \"\nJune,\"more\"", 0, "none given"),
+        ("\"\"\"See CITE: \"\"\"\nmore = \"more\"", 0, "none given"),
+        // A mark for inches opened nothing.
+        ("A 12\" pipe, CITE: \"The fee is 45.\"", 1, "absent"),
+        ("A 12\" pipe, CITE: \"... fee is 45.\"", 1, "absent"),
         ("He wrote \"it is waived, CITE:\" and \"I paid\".", 0, "none given"),
     ] {
         let (ended, row) = checked(&world, &text.replace("CITE", &cite));
         assert_eq!((ended, &row["words"]), (End::Exit(end), &Value::from(words)), "{text}: {row}");
+    }
+}
+
+/// `rg` finds words in the view of a page too. Who cites its path means the page, which has other
+/// lines; and the words are looked for.
+#[test]
+fn the_path_of_a_view_means_its_original_as_a_whole() {
+    let world = world();
+    let page = stored(&world, "page.html", "<p>Terms</p><p>The <b>fee</b> is waived.</p>\n");
+    sh(&world, "evid search waived");
+    let view = sh(&world, "ls .evid/.text-*/T-1/*").out().trim().to_owned();
+    for (behind, end, words) in [
+        (" \"The fee is waived.\"", 0, "there"),
+        (" \"The fee is 45.\"", 1, "absent"),
+        ("#1 \"The fee is waived.\"", 0, "there"),
+        ("#2 \"The fee is 45.\"", 1, "absent"),
+    ] {
+        let (ended, row) = checked(&world, &format!("See {view}{behind}\n"));
+        let expected = (End::Exit(end), &Value::from(words), &Value::from(page.as_str()));
+        assert_eq!((ended, &row["words"], &row["means"]), expected, "{behind}: {row}");
     }
 }
 

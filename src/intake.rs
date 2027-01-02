@@ -20,7 +20,7 @@ use crate::name::{FileName, Original, Place, clean, with};
 use crate::note::{CUT, Kind, Line};
 use crate::scope::Scope;
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, NOTES, Store, own_notes};
+use crate::store::{FOLDER, NOTES, Store, own_notes, root_of};
 
 /// What the caller says of all that he hands over in one call.
 #[derive(Debug, Clone, Default)]
@@ -103,13 +103,7 @@ impl Files {
     /// Leaves what an evid has not named yet that is at work: it will do that itself.
     pub fn leave_unnamed(&mut self) {
         let is_unnamed = |(path, _): &mut (PathBuf, Place)| {
-            // By its real path it may lie in the store of another one.
-            let ways = [std::path::absolute(&*path), fs::canonicalize(&*path)];
-            let is_at_work = |whole: &PathBuf| {
-                let store = whole.ancestors().find(|folder| folder.ends_with(FOLDER));
-                store.is_some_and(bytes::is_at_work)
-            };
-            path.file_name().is_some_and(is_temporary) && ways.iter().flatten().any(is_at_work)
+            cut_in(path).iter().any(|store| bytes::is_at_work(store))
         };
         let why = "an evid is at work and may still be writing it: add it when that one is done";
         let left = self.found.extract_if(.., is_unnamed);
@@ -146,6 +140,16 @@ impl Files {
     }
 }
 
+/// The stores in which a storing that was cut short left this file, by its own path and by its real
+/// one; none, if it is no such file. What has such a name elsewhere is somebody's own.
+fn cut_in(path: &Path) -> Vec<PathBuf> {
+    if !path.file_name().is_some_and(is_temporary) {
+        return Vec::new();
+    }
+    let ways = [std::path::absolute(path), fs::canonicalize(path)];
+    ways.iter().flatten().filter_map(|whole| root_of(whole)).map(Path::to_owned).collect()
+}
+
 /// Opens a file that somebody named, through a link too, if its bytes are on this computer.
 pub fn opened(path: &Path) -> Result<(File, Metadata), String> {
     let seen = fs::metadata(path).map_err(|why| why.to_string())?;
@@ -161,7 +165,7 @@ pub fn file(store: &Store, path: &Path, place: &Place, name: &str) -> Result<Han
     let why = |refused: io::Error| refused.to_string();
     let (mut source, before) = opened(path)?;
     let own = path.file_name().unwrap_or_default();
-    let is_cut = is_temporary(own);
+    let is_cut = !cut_in(path).is_empty();
     let staged = if is_cut {
         bytes::adopt(path).map_err(why)?
     } else {

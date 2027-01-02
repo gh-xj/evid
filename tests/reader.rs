@@ -31,7 +31,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 /// What may stand behind a citation: words in every kind of marks, and what only looks like them.
-const BEHIND: [&str; 49] = [
+const BEHIND: [&str; 64] = [
     " \"one\"",
     "` (\n\"two and three\"",
     " “four”",
@@ -81,6 +81,21 @@ const BEHIND: [&str; 49] = [
     " \"two\"\"never\"",
     " \"two\"\" never\"",
     r#" \"two\"\"never\""#,
+    ": \\\"never\\\"\"}",
+    ": \", or \".",
+    ": \" + never + \".\"",
+    " \", or \".",
+    " \" one\"",
+    ": \"...never\"",
+    r#": \", or \"."#,
+    " “two”……“never”",
+    " \"two\" ... \"never\"",
+    " \"two\" …, \"never\"",
+    " \"two\"......\"never\"",
+    " \"two\". \"never\"",
+    " \"two\"...\n\"never\"",
+    "#2: \", or \".",
+    "`：\"\"\"never\"\"\"",
 ];
 
 /// Numbers by chance, the same each time for the same seed.
@@ -309,10 +324,12 @@ impl Writer<'_> {
             };
             let words = *self.chance.one(&BEHIND);
             let mark = *self.chance.one(&["", "", "\"", "_"]);
-            let lead = *self.chance.one(&["", "", "", "> ", "+", "| "]);
+            let lead =
+                *self.chance.one(&["", "", "", "> ", "+", "| ", "say(\"", "{\"a\": \"", "a 2\" "]);
             let given = [&file, digits, &file.replace("x.", "z."), &format!("c/{digits}")];
             let given = self.chance.one(&given);
-            cites.push_str(&format!("{lead}{mark}.evid/{given}{mark}{words}\n"));
+            let close = if self.chance.below(4) == 0 { "" } else { mark };
+            cites.push_str(&format!("{lead}{mark}.evid/{given}{close}{words}\n"));
             let path = format!("work/.evid/{path}");
             if fs::metadata(self.world.path(&path)).is_err() {
                 self.world.write(&path, bytes.as_bytes());

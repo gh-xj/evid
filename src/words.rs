@@ -10,7 +10,9 @@ use std::mem;
 use std::str::CharIndices;
 
 use memchr::memmem;
-use unicode_normalization::char::{decompose_compatible, is_combining_mark};
+use unicode_normalization::char::{
+    canonical_combining_class, decompose_compatible, is_combining_mark,
+};
 
 use crate::room::{self, Room};
 use crate::text::{CELL, JOINT, Text};
@@ -530,7 +532,9 @@ fn three(mut signs: impl Iterator<Item = char>) -> [char; 3] {
 fn begins_inside(before: &str, words: &str) -> bool {
     let [first, second, _] = three(words.chars());
     let [near, far, third] = three(before.chars().rev());
-    let seen = before.chars().rev().find(|sign| !is_hidden(*sign)).unwrap_or(' ');
+    // A mark that no letter goes without, as the one that joins two in Hindi, is a part of its own.
+    let is_letter = |sign: &char| !is_hidden(*sign) && canonical_combining_class(*sign) == 0;
+    let seen = before.chars().rev().find(is_letter).unwrap_or(' ');
     let is_minus = |sign| matches!(sign, '-' | '−' | '–' | '－' | '\u{2010}' | '\u{2011}');
     // `.05` and `1.5e+22`; but `No.7`, `*.7z` and the dots before the number of a page.
     let is_point = near == '.' && !far.is_alphanumeric() && !".*/\\".contains(far);

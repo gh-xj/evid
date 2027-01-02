@@ -53,9 +53,19 @@ fn e226_a_gate_needs_no_sentence_to_tell_a_sound_text_from_any_other() {
     assert!(passes(&format!("{fee} \"The fee is 45.\" \"fee\"\n")));
     // An address that nothing stored came from is no citation.
     assert!(passes(&format!("{fee} \"The fee is 45.\", see https://example.org/other\n")));
-    // Nor is a place, nor a file of evid's own.
-    world.folder("work/.evid/web/example.org");
-    for beside in [".evid/T-1", ".evid/T-9/", ".evid/web/example.org", ".evid/.notes/a.txt"] {
+    // Nor is a place, nor a file of evid's own, with a line of it or without.
+    world.folder("work/.evid/web/example.org/page-5f821ad4");
+    for beside in [
+        ".evid/T-1",
+        ".evid/T-9/",
+        ".evid/web/example.org",
+        ".evid/web/example.org/page-5f821ad4",
+        ".evid/web/example.org/page-5f821ad4里还有",
+        ".evid/.notes/a.txt",
+        ".evid/.notes/T-1/notes.ana@desk.jsonl#3",
+        ".evid/T-1/notes.ana@desk.jsonl:3",
+        ".evid/T-1/notes.root@3f2a9c1d77ab-3f2a.jsonl#4",
+    ] {
         assert!(passes(&format!("{fee} \"The fee is 45.\", the rest in {beside}\n")), "{beside}");
     }
     let digits = fee.rsplit('.').nth(1).unwrap();
@@ -65,7 +75,9 @@ fn e226_a_gate_needs_no_sentence_to_tell_a_sound_text_from_any_other() {
             fee.replace(digits, digits.get(..10).unwrap())
         ),
         format!("{fee} \"The fee is 45.\" and .evid/T-1 \"45\"\n"),
+        format!("{fee} \"The fee is 45.\" and .evid/T-1: \"45\"\n"),
         format!("{fee} \"The fee is 45.\" and .evid/T-1/fee#1\n"),
+        format!("{fee} \"The fee is 45.\" and .evid/web/example.org/page-5f821ad5\n"),
         format!("{fee} \"The fee is 54.\"\n"),
         format!("{fee} \"The fee is 45.\" \"54\"\n"),
         format!("{fee}\n"),
@@ -95,6 +107,18 @@ fn what_is_in_doubt_or_not_whole_stands_in_front_and_with_each_thing() {
     assert_eq!((&answer["doubtful"], &answer["store"]), (&Value::from(1), &Value::from(".evid")));
     let things = answer["things"].as_array().unwrap();
     assert_eq!((things.len(), &things[0]["cite"]), (1, &Value::from(failed)), "{answer}");
+}
+
+/// A text may be handed over as it is, with all its lines. The answer does not begin with them.
+#[test]
+fn the_first_sentence_about_a_text_from_the_command_line_is_one_line() {
+    let world = world();
+    let fee = stored(&world, "fee.txt", "The fee is 45.\n", "--from the-bank");
+    for begin in ["My report\nSee", &"On and on. ".repeat(30)] {
+        let said = ends(&world, &format!("evid check '{begin} {fee} \"The door\"'"), 1);
+        let first = said.out().lines().next().unwrap();
+        assert!(first.contains("words there: 0") && !first.contains(begin), "{said:?}");
+    }
 }
 
 /// A line that no thing can have is a slip of whoever wrote it, not a wish for the whole thing.

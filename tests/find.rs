@@ -738,10 +738,64 @@ fn in_a_log_of_which_each_line_begins_with_a_time_a_search_can_say_no() {
     assert!(said.out().contains("does find \"17\""), "{said:?}");
 }
 
+/// Data may write each letter as `\u5df2`. The word that shows that a search works is one that a
+/// reader sees of it.
+#[test]
+fn in_data_that_escapes_each_letter_a_search_can_say_no() {
+    let world = world();
+    keep(&world, "T-1", "a.json", br#"["\u5df2\u7ecf\u652f\u4ed8\uff0c\u672a\u9000"]"#);
+    let said = evid(&world, &["search", "heron"]);
+    assert_eq!(said.end, End::Exit(1), "{said:?}");
+}
+
+/// Where nothing at all is of that day or from there, the word that shows that a search works was
+/// found without asking for it: the answer does not claim more.
+#[test]
+fn a_no_says_without_which_condition_something_is_found() {
+    let world = world();
+    world.write("work/a.txt", b"The deposit is paid.\n");
+    let said =
+        evid(&world, &["add", "a.txt", "--in", "T-1", "--when", "2021-05-01", "--from", "me"]);
+    assert_eq!(said.end, End::Exit(0), "{said:?}");
+    for (asked, named) in [
+        (&["--when", "2020-01-01"][..], &["--when"][..]),
+        (&["--when", "2021-05-01"], &["--when"]),
+        (&[], &[]),
+    ] {
+        let said = evid(&world, &[&["search", "heron"], asked].concat());
+        assert_eq!(said.end, End::Exit(1), "{said:?}");
+        let first = said.out().lines().next().unwrap();
+        let (_, why) = first.split_once("the same search").unwrap();
+        assert_eq!(why.contains("without"), !named.is_empty(), "{first}");
+        assert!(named.iter().all(|flag| why.contains(flag)), "{first}");
+    }
+}
+
+/// Without words a search lists the lines that tell when or from whom; of the others it says how
+/// many there are.
+#[test]
+fn lines_that_tell_neither_a_time_nor_a_sender_are_counted() {
+    let world = world();
+    let lines =
+        b"{\"from\":\"ida\",\"text\":\"one\"}\n{\"text\":\"two\"}\n\n{\"text\":\"three\"}\n";
+    keep(&world, "chat", "a.jsonl", lines);
+    keep(&world, "plain", "b.txt", b"one\ntwo\n");
+    for (place, shown, is_said) in [("chat", 1, true), ("plain", 1, false)] {
+        let said = evid(&world, &["search", "--in", place]);
+        let (cites, _) = shown_of(&said);
+        assert_eq!((said.end, cites.len()), (End::Exit(0), shown), "{said:?}");
+        let all = [said.out(), said.err()].concat();
+        assert_eq!(all.contains("no time and no sender: 2"), is_said, "{said:?}");
+    }
+}
+
 /// Runs evid in `work` as a person does, and gives the citations of the lines it shows, in their
 /// order, and its first sentence.
 fn shown(world: &World, words: &[&str]) -> (Vec<String>, String) {
-    let said = evid(world, words);
+    shown_of(&evid(world, words))
+}
+
+fn shown_of(said: &Said) -> (Vec<String>, String) {
     let cites = said.out().lines().filter(|line| line.starts_with(".evid/"));
     let cites = cites.map(|line| line.split_whitespace().next().unwrap().to_owned()).collect();
     (cites, said.out().lines().next().unwrap_or_default().to_owned())

@@ -18,7 +18,7 @@ use crate::listed::{self, Listed, Looked};
 use crate::name::{Original, Place, is_digits};
 use crate::scope::{Scope, bare};
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, Store, up};
+use crate::store::{FOLDER, Lead, Store, root_of, up};
 use crate::story::{Story, Thing};
 use crate::surface::TEXT;
 use crate::tell::{Fact, Not, echo, facts, keys, only_data, opened};
@@ -28,6 +28,9 @@ use crate::{Exit, each, view, what};
 
 /// So many citations without words are named to a person; more are only counted.
 const NAMED: usize = 20;
+/// How a text is called that stands in the command line, and how long one is that is not repeated.
+const LINE: &str = "the command line";
+const NAME: usize = 200;
 /// What is said of words that no reader may ever have seen.
 const DATA: &str = ", only in the data of the page, where a reader may not see them";
 /// A file that is longer is not read as a text.
@@ -243,7 +246,7 @@ impl<'t> Sorted<'t> {
                 Kind::Cite(cite) => {
                     if !one.odd.is_empty() {
                         let why =
-                            "names no line, as #88 and #120-134 do: the whole of it was meant";
+                            "names no line of an original, as #88 does: the whole of it was meant";
                         self.say(why, format!("{at} {}", one.odd));
                     }
                     self.cites.push((at, text, cite, &one.words));
@@ -273,7 +276,14 @@ fn counted(
     let stores: Vec<&str> = stores.into_iter().filter(|store| !store.is_empty()).collect();
     let store = if let [store] = stores.as_slice() { (*store).to_owned() } else { String::new() };
     let (names, files) = (asked.all(), many(files, "file"));
-    let names = if names.len() > 3 { many(names.len(), "text") } else { names.join(", ") };
+    // A text may itself stand there.
+    let is_long =
+        |name: &str| name.contains('\n') || name.len() > NAME && !Path::new(name).exists();
+    let brief = names.iter().map(|name| if is_long(name) { LINE } else { *name });
+    let names = match names.len() {
+        0..=3 => brief.collect::<Vec<_>>().join(", "),
+        count => many(count, "text"),
+    };
     let (exit, first) = if all == 0 {
         (Exit::CouldNot, format!("nothing to check: no citation in {names}, {files}"))
     } else {
@@ -368,8 +378,8 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
         let found = cite::find(&text);
         let is_cite = matches!(found.as_slice(), [Found { kind: Kind::Cite(_), .. }]);
         let real = fs::canonicalize(path).unwrap_or(path.to_owned());
-        let is_inside = |path: &Path| path.components().any(|part| part.as_os_str() == FOLDER);
-        let (is_there, is_inside) = (path.exists(), is_inside(path) || is_inside(&real));
+        let is_inside = root_of(path).or(root_of(&real)).is_some();
+        let is_there = path.exists();
         let place = || {
             let spot =
                 what::spot(word).ok().or_else(|| what::spot(&real.to_string_lossy()).ok())?;
@@ -391,13 +401,13 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
             };
             let said = words.next_if(is_said).map(|said| format!(" {}", quoted(said)));
             let text = format!("{text}{}", said.unwrap_or_default());
-            texts.push(Text::new("the command line", &folder, &text));
+            texts.push(Text::new(LINE, &folder, &text));
         } else if let Some(spot) = place() {
             let place = what::shell_path(&spot.place.folder(&spot.store.root));
             return Err(Answer::refused(format!("this is a place: write evid check --in {place}")));
         } else if !is_there && cite::find(word).iter().any(|one| matches!(one.kind, Kind::Cite(_)))
         {
-            texts.push(Text::new("the command line", &folder, word));
+            texts.push(Text::new(LINE, &folder, word));
         } else {
             files.find(path, &Place::default());
         }
@@ -432,14 +442,24 @@ fn of_file(real: &Path, path: &Path) -> Result<Option<Text>, String> {
     Ok(written(&bytes).map(|text| Text::new(path.display(), folder, &text)))
 }
 
-/// Whether a path in a text that names no original was to name one: some of the digits stand in it,
-/// or a line or words behind it, or it is called as a file is, and no folder there is.
+/// Whether a path in a text that names no original was to name one: a line or words stand behind
+/// it; or no folder there is called so, and some of the digits are in it, or it ends as a file does.
+/// A file of evid's own may have a line behind it, and any ending.
 fn is_cut(text: &Text, one: &Found, path: &str) -> bool {
-    let has_more = one.words != Words::None || !one.odd.is_empty();
+    let is_own = cite::is_own(path);
+    let has_more = !is_own && (one.words != Words::None || !one.odd.is_empty());
     let (store, place) = path.split_once(STORE).unwrap_or_default();
-    let is_folder = |store: &Store| store.root.join(place).is_dir();
+    // Chinese goes on behind a path without a blank.
+    let bare = place.trim_end_matches(|c: char| !c.is_ascii());
+    let is_away = |store: &Store, one: &str| {
+        matches!(store.lead(one.split('/').next().unwrap_or_default()), Some(Lead::Away(_)))
+    };
+    let is_folder = |store: &Store| {
+        [place, bare].iter().any(|one| store.root.join(one).is_dir() || is_away(store, one))
+    };
     let is_place = || stores(&format!("{store}{FOLDER}"), &text.folder).iter().any(is_folder);
-    has_more || cite::has_cut_digits(path) || cite::has_ending(path) && !is_place()
+    let has_ending = !is_own && cite::has_ending(path);
+    has_more || (cite::has_cut_digits(path) || has_ending) && !is_place()
 }
 
 /// The stores that a citation in this folder may mean, the nearest first. Digits that stand

@@ -552,3 +552,70 @@ fn a_list_that_went_on_to_another_place_is_looked_at_where_it_first_lay() {
     world.flip_bit("tapes/a.mov", 3);
     ends(&world, "evid check --in T-2", 1);
 }
+
+/// So does one that went on from store to store, and one whose first filing was a mistake.
+#[test]
+fn a_list_is_looked_at_where_it_first_lay_however_often_it_went_on() {
+    let hand_on = |world: &World, from: &str, project: &str| {
+        world.folder(&format!("{project}/.evid"));
+        let line = format!("cd ../{project} && evid add ../{from} --in lists --from me");
+        let cite = ends(world, &line, 0);
+        format!("{project}/{}", cite.out().trim())
+    };
+    for is_mistake in [false, true] {
+        let world = world();
+        world.write("tapes/a.mov", b"one\n");
+        ends(&world, "cd ../tapes && shasum -a 256 a.mov > SUMS", 0);
+        let mut last = "tapes/SUMS".to_owned();
+        for project in ["one", "two", "three"] {
+            let first = last.clone();
+            last = hand_on(&world, &last, project);
+            if is_mistake && project != "one" {
+                let (project, cite) = first.split_once('/').unwrap();
+                let line = format!("cd ../{project} && evid add {cite} --wrong 'not here'");
+                ends(&world, &line, 0);
+            }
+        }
+        ends(&world, "cd ../three && evid check", 0);
+        world.flip_bit("tapes/a.mov", 3);
+        ends(&world, "cd ../three && evid check", 1);
+    }
+}
+
+/// Of a list that came through a pipe nobody knows in which folder it was made.
+#[test]
+fn what_a_list_from_a_pipe_names_is_not_said_to_be_gone() {
+    let world = world();
+    world.write("tapes/a.mov", b"one\n");
+    let add = "evid add - --name SUMS --in T-1 --from me";
+    ends(&world, &format!("(cd ../tapes && shasum -a 256 a.mov) | {add}"), 0);
+    let said = ends(&world, "evid check", 3);
+    assert!(said.err().contains("a.mov"), "{said:?}");
+    world.write("work/a.mov", b"one\n");
+    ends(&world, "evid check", 0);
+    world.flip_bit("work/a.mov", 3);
+    ends(&world, "evid check", 1);
+    // Of one that evid itself had made the folder is known.
+    world.write("work/b.mov", b"two\n");
+    listed(&world, "T-2", "b.mov");
+    world.take_away("work/b.mov");
+    ends(&world, "evid check --in T-2", 1);
+}
+
+/// A text may name a folder of a place that lies on another disk, with no mark that it is one.
+/// While that disk is away it is still no citation that was cut short.
+#[test]
+fn a_folder_on_a_disk_that_is_away_stays_a_place_in_a_text() {
+    let world = world();
+    moved_out(&world);
+    world.folder("disk/.evid/films/reel-5f821ad4");
+    let cite = stored(&world, "notes", "list.txt", "Bring a coat.\n");
+    for (folder, away) in [("films/reel-5f821ad4", 0), ("notes/reel-5f821ad4", 3)] {
+        let text = format!("{cite} \"Bring a coat.\", all of it in .evid/{folder}\n");
+        world.write("work/report.md", text.as_bytes());
+        ends(&world, "evid check report.md", away);
+        world.take_away("disk");
+        ends(&world, "evid check report.md", away);
+        world.bring_back("disk");
+    }
+}

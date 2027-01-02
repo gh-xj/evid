@@ -13,7 +13,7 @@ use crate::name::Original;
 use crate::note::Line;
 use crate::scope::Scope;
 use crate::shelf::Shelf;
-use crate::store::{FOLDER, Store};
+use crate::store::{Store, root_of};
 use crate::story::{Story, Thing};
 use crate::tell::Not;
 
@@ -101,9 +101,9 @@ pub fn files(story: &Story, thing: &Thing, looked: &Looked) -> Vec<Listed> {
     let mut seen = Vec::new();
     for (hash, path) in &all {
         let from = if Path::new(path).is_absolute() { whole.as_slice() } else { &folders };
-        for (folder, is_file) in from {
+        for (folder, is_guess) in from {
             let there = folder.join(path);
-            let found = if *is_file && matches!(there.try_exists(), Ok(false)) {
+            let found = if *is_guess && matches!(there.try_exists(), Ok(false)) {
                 let folder = folder.display();
                 unseen(format!("it is not in {folder}, and nothing says from where"))
             } else {
@@ -133,31 +133,39 @@ pub fn files(story: &Story, thing: &Thing, looked: &Looked) -> Vec<Listed> {
     seen.into_iter().map(listed).collect()
 }
 
-/// The folders at which the paths of a list start. If it was handed over from a store, the notes
-/// there tell from where it had come.
+/// The folders at which the paths of a list start, and whether that is only a guess. If it was
+/// handed over from a store, the notes there tell from where it had come, and so on from store to
+/// store: also those of a copy that was called a mistake since.
 fn starts(thing: &Thing) -> BTreeSet<(PathBuf, bool)> {
-    let own = |thing: &Thing| thing.looks.iter().map(|look| starts_at(look.line)).collect();
-    let mut all: BTreeSet<(PathBuf, bool)> = own(thing);
-    let store = |folder: &Path| {
-        folder.ancestors().find(|above| above.ends_with(FOLDER)).map(Path::to_owned)
-    };
-    let stores: BTreeSet<PathBuf> = all.iter().filter_map(|(folder, _)| store(folder)).collect();
-    for store in stores {
-        let digits = [thing.at.file.digits.clone()].into();
-        let shelf = Shelf::read(&Store::new(store), &Scope { digits, ..Scope::default() });
-        all.extend(Story::of(&shelf).with_digits(&thing.at.file.digits).flat_map(own));
+    let digits = &thing.at.file.digits;
+    let mut next: Vec<(PathBuf, bool)> =
+        thing.looks.iter().map(|look| starts_at(look.line)).collect();
+    let (mut all, mut stored, mut stores) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    while let Some((folder, is_guess)) = next.pop() {
+        let Some(store) = root_of(&folder).filter(|_| is_guess).map(Path::to_owned) else {
+            all.insert((folder, is_guess));
+            continue;
+        };
+        stored.insert((folder, is_guess));
+        if stores.insert(store.clone()) {
+            let scope = Scope { digits: [digits.clone()].into(), ..Scope::default() };
+            let shelf = Shelf::read(&Store::new(store), &scope);
+            let story = Story::of(&shelf);
+            let looks = story.with_digits(digits).flat_map(|one| &one.looks);
+            let wrong = story.with_digits(digits).flat_map(|one| &one.wrong);
+            let lines = looks.map(|look| look.line).chain(wrong.map(|(line, _)| *line));
+            next.extend(lines.map(starts_at));
+        }
     }
-    let is_outside = |(folder, is_file): &(PathBuf, bool)| !is_file || store(folder).is_none();
-    if all.iter().any(is_outside) {
-        all.retain(is_outside);
-    }
-    all
+    if all.is_empty() { stored } else { all }
 }
 
-/// Where the program ran that printed a list. Of one that came as a file, as is said beside it,
-/// nobody knows that folder, and mostly it is the one where the list lay.
+/// Where the program ran that printed a list, if evid ran it. Of one that came as a file, as is
+/// said beside it, or through a pipe nobody knows that folder, and mostly it is the one where the
+/// list lay, or where evid ran.
 fn starts_at(line: &Line) -> (PathBuf, bool) {
     let folder = Path::new(line.get("path"));
     let is_file = !line.get("dated").is_empty();
-    (if is_file { folder.parent().unwrap_or(folder) } else { folder }.to_owned(), is_file)
+    let folder = if is_file { folder.parent().unwrap_or(folder) } else { folder };
+    (folder.to_owned(), line.list("ran").is_empty())
 }

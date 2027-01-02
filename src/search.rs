@@ -56,10 +56,13 @@ enum Near {
 /// What there is to know of a thing that was read; or why it has no words.
 type Known = Result<Whole, NoWords>;
 
-/// How many parts of a thing were not read; why what was not found in it may be there all the
-/// same; and whether it is a page, which carries data beside what a reader sees.
+/// How many parts of a thing were not read; how many of its lines tell neither a time nor a sender,
+/// if those that do were asked for; why what was not found in it may be there all the same; and
+/// whether it is a page, which carries data beside what a reader sees.
+#[derive(Default)]
 struct Whole {
     unread: usize,
+    untold: usize,
     doubt: &'static str,
     is_page: bool,
 }
@@ -148,6 +151,7 @@ struct Found<'a, 's> {
     mute: usize,
     /// Parts that nothing here reads: of letters, and packed strings.
     unread: usize,
+    untold: usize,
     missed: Vec<Missed>,
     /// The places on disks that are away of things that lie there.
     away: Vec<&'a Place>,
@@ -231,6 +235,7 @@ impl Asks {
             (wrong.count(), "mistakes passed over"),
             (found.mute, "without words (pictures and the like)"),
             (found.unread, "parts not read"),
+            (found.untold, "lines that tell no time and no sender"),
             (found.not_read(), "not read"),
             (more, "more lines elsewhere in the store"),
             (unread, "not read elsewhere"),
@@ -258,7 +263,11 @@ impl Asks {
         } else if self.when.zip(last).is_some_and(|(when, last)| when.is_after(last)) {
             (Exit::CouldNot, "that is after the last look".to_owned())
         } else if let Some((word, cite)) = control {
-            (Exit::No, format!("the same search does find {word:?} in {cite}"))
+            let asked = [(self.when.is_some(), "--when"), (!self.from.is_empty(), "--from")];
+            let asked = asked.iter().filter(|(is_asked, _)| *is_asked).map(|(_, flag)| *flag);
+            let free = asked.collect::<Vec<_>>().join(" and ");
+            let free = if free.is_empty() { free } else { format!(" without {free}") };
+            (Exit::No, format!("the same search{free} does find {word:?} in {cite}"))
         } else {
             let is_seen = found.missed.is_empty();
             let why = if is_seen { "nothing with words is there" } else { "nobody could read it" };
@@ -390,8 +399,9 @@ impl Asks {
                 }
                 Err(NoWords::Unread(why)) => found.missed.push(Missed::new(story.cite(thing), why)),
                 Err(NoWords::Mute) => found.mute += 1,
-                Ok(Whole { unread, doubt, .. }) => {
+                Ok(Whole { unread, untold, doubt, .. }) => {
                     found.unread += unread;
+                    found.untold += untold;
                     let missed = || Missed::new(story.cite(thing), doubt);
                     found.missed.extend((!doubt.is_empty()).then(missed));
                 }
@@ -519,7 +529,7 @@ impl Asks {
         }
         let told = find(&told, &[0], &self.words).remove(&0).unwrap_or_default();
         let (mut count, mut hits, mut near) = (0, Vec::new(), Near::Nowhere);
-        let mut worst = None;
+        let (mut worst, mut untold) = (None, 0);
         let mut judge = |one: OneLine| {
             near = near.max(self.near(one.seen, told));
             if !self.has_words(one.seen, told) {
@@ -528,6 +538,7 @@ impl Asks {
             let own = told_by(one.raw, one.units);
             // Without words, a line that tells neither its time nor its sender is no answer.
             if self.words.is_empty() && own.whom.is_empty() && own.time.is_none() {
+                untold += usize::from(!one.raw.trim().is_empty());
                 return;
             }
             let Some(hit) = self.judge(thing, one.seen, told, own) else { return };
@@ -552,14 +563,15 @@ impl Asks {
             (count, hits) = (0, Vec::new());
         }
         near = near.max(self.near(told, told));
-        if count == 0
-            && self.has_words(told, told)
-            && let Some(hit) = self.judge(thing, told, told, Own::default())
-        {
-            (count, hits) = (1, vec![hit]);
+        let whole = self.judge(thing, told, told, Own::default());
+        // The thing as a whole stands for all of its lines.
+        let is_told = count == 0 || whole.is_none();
+        let untold = if is_told { 0 } else { untold };
+        if count == 0 {
+            (count, hits) = (whole.iter().count(), whole.into_iter().collect());
         }
         self.best(&mut hits);
-        (count, hits, near, known)
+        (count, hits, near, known.map(|whole| Whole { untold, ..whole }))
     }
 
     /// Leaves of some hits the best, in their order, and gives the rank of the last of them.
@@ -588,11 +600,11 @@ impl Asks {
                 let whole = Part { first: 1, raw: &text, shown: &text, names };
                 self.part(&whole, [&starts, &starts], one.units, each);
             }
-            return Ok(Whole { unread: 0, doubt: "", is_page: true });
+            return Ok(Whole { is_page: true, ..Whole::default() });
         }
         let text = view::open(&story.shelf.store, &story.path(thing), &thing.at)?;
         let units = text.units;
-        let whole = Whole { unread: 0, doubt: text.doubt, is_page: text.is_page };
+        let whole = Whole { doubt: text.doubt, is_page: text.is_page, ..Whole::default() };
         let copy = text.copy.as_ref().filter(|_| !self.words.is_empty());
         // What was not read is counted all the same: the quick look asks for its mark too.
         let asked: Vec<String> = self.words.iter().cloned().chain([folded(UNREAD)]).collect();
@@ -772,7 +784,9 @@ fn control(story: &Story, things: &[&Thing]) -> Option<(String, String)> {
         let words = view::open(&story.shelf.store, &story.path(thing), &thing.at).ok()?;
         let mut head = Vec::new();
         words.text.take(1 << 14).read_to_end(&mut head).ok()?;
-        let text = String::from_utf8_lossy(&head).replace('\\', " ");
+        let text = String::from_utf8_lossy(&head);
+        let is_json = words.units == Units::Messages;
+        let text = if is_json { json::escapes(&text) } else { text.into_owned() };
         let is_word = |word: &String| {
             let asks = Asks {
                 words: vec![word.clone()],
