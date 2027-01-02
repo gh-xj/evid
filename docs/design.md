@@ -203,13 +203,16 @@ what `format.md` says already is not said again.
   day; the words as they were understood; how many older versions and how many mistakes were passed over; how
   many things could not be read, and how many parts of them nobody here reads (attachments of letters, packed
   strings). The bytes are compared on the way: a line of a file that is not what it was is not shown, and the
-  file is named as missed. With `--in` also how many outside it have the words. Then the newest 20.
+  file is named as missed. With `--in` also how many outside it have the words. Then the lines, newest first;
+  of more than 20 only so many, and it says so: of each folder of the store in turn the newest that is left,
+  and within a folder again in turns, down to the thing. So what comes in every hour does not hide what came
+  once. `--json` gives all.
 - Nothing found? It goes on by itself, one condition less each time: older versions, inside longer words, in
   the data of a page (its scripts, the values of its tags), another time (the nearest first), another sender,
   another place; and if all that finds nothing, some of the words (Chinese in pairs). Of each the five best
-  are shown, marked with what was loosened, and the exit stays 1. A `no` names a word of the newest thing in
-  reach that the same pass did find; if it found none, or if DAY lies after the last look into the place, or
-  if nothing ever came from WHOM, it could not look (3).
+  are shown, equally good ones in the same turns, marked with what was loosened, and the exit stays 1. A `no`
+  names a word of the newest thing in reach that the same pass did find; if it found none, or if DAY lies
+  after the last look into the place, or if nothing ever came from WHOM, it could not look (3).
 
 ## 5. check
 - **Of the store or a place** (no TEXT; with nothing in it, there is nothing to check, 3): every original is
