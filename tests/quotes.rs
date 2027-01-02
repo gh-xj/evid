@@ -27,8 +27,13 @@ fn stored(world: &World, name: &str, text: &str) -> String {
 
 /// Checks this text, and gives how it ended and the row of its only citation.
 fn checked(world: &World, text: &str) -> (End, Value) {
-    world.write("work/text.md", text.as_bytes());
-    let said = sh(world, "evid check text.md --json");
+    checked_in(world, "text.md", text)
+}
+
+/// The same in a file with this name.
+fn checked_in(world: &World, name: &str, text: &str) -> (End, Value) {
+    world.write(&format!("work/{name}"), text.as_bytes());
+    let said = sh(world, &format!("evid check {name} --json"));
     let things = said.json()["things"].as_array().unwrap().clone();
     assert_eq!(things.len(), 1, "{text}: {said:?}");
     (said.end, things[0].clone())
@@ -120,7 +125,6 @@ fn words_behind_a_colon_are_those_of_the_citation() {
         ("{\"why\": \"see CITE: \", \"state\": \"done\"}", 0, "none given"),
         ("{\"why\": \"he wrote \\\"see CITE: \\\" and \\\"more\\\"\"}", 0, "none given"),
         ("say(\"see CITE: \" + more + \".\")", 0, "none given"),
-        ("say(\"see CITE \", more, \"!\")", 0, "none given"),
         ("day,why\nMay,\"see CITE: \"\nJune,\"more\"", 0, "none given"),
         ("\"\"\"See CITE: \"\"\"\nmore = \"more\"", 0, "none given"),
         // A mark for inches opened nothing.
@@ -133,8 +137,9 @@ fn words_behind_a_colon_are_those_of_the_citation() {
     }
 }
 
-/// A mark that is open before the path, in its line, is closed behind it, and in code any sign but
-/// a letter may follow. Where none is open, a sign begins words as a letter does.
+/// Behind a colon a mark closes what is open before the path, in its line, and in code any sign but
+/// a letter may follow it. Where none is open, or none stands there, a sign begins words as a letter
+/// does.
 #[test]
 fn a_mark_behind_a_path_closes_only_what_is_open_before_it() {
     let world = world();
@@ -142,8 +147,7 @@ fn a_mark_behind_a_path_closes_only_what_is_open_before_it() {
     for (text, words) in [
         ("x = \"see CITE: \"+more+\".\"", "none given"),
         ("echo \"see CITE: \"$more\" and so on\"", "none given"),
-        ("say(f\"{one} 'CITE' \").\")", "none given"),
-        ("say(f\"{one} 'CITE#1' \").\")", "none given"),
+        ("say(f\"{one} 'CITE': \").\")", "none given"),
         (r#"{"run": "echo \"see CITE: \"$more"}"#, "none given"),
         (r#"{"text": "see \"CITE\" ", "next": "more"}"#, "none given"),
         ("He paid \"$45\" (CITE \"$46 a year\")", "absent"),
@@ -153,6 +157,11 @@ fn a_mark_behind_a_path_closes_only_what_is_open_before_it() {
         ("| 1/2\" pipe | CITE \".090 in\" |", "absent"),
         ("| 1/2\" pipe | CITE \".065 in\" |", "there"),
         ("He read \"one\nand two,\" see CITE \"$46 a year\"", "absent"),
+        // One that is spoken of closes nothing either.
+        ("Split on `\"`: CITE \"-9 degrees\"", "absent"),
+        ("The `\"` mark, see CITE \"$46 a year\"", "absent"),
+        ("| \" | CITE \"> 9 days\" |", "absent"),
+        ("Delimiter '\"' used: CITE \"(or less)\"", "absent"),
         // A path, and a path and its line, in the marks that a blank in it needs.
         ("see 'CITE#1' \"$46 a year\"", "absent"),
         ("{'CITE#1': \"$46 a year\"}", "none given"),
@@ -168,15 +177,15 @@ fn a_mark_behind_a_path_closes_only_what_is_open_before_it() {
     }
 }
 
-/// A text says the same when it stands in a string of JSON or YAML, in a cell of a table, where
-/// each mark is written twice, or in one of them within another: the same words are behind its
-/// citation.
+/// A text says the same by itself, in a string of JSON, and in a cell of a table, where each mark
+/// is written twice; also in one of them within another.
 #[test]
 fn a_text_says_the_same_in_json_and_in_a_table() {
     let world = world();
-    let text = "It costs $45 a year.\nThe wall is .065 in.\n\"No\" was the answer.\n\\d+ C:\\new\n";
+    let text = "It costs $45 a year.\nThe wall is .065 in.\n\"No\" was the answer.\n\\d+ C:\\new\n\
+                > Is a 12\" pipe\n> in the \"gold\" tier?\n";
     let cite = stored(&world, "fees.txt", text);
-    let cases: [(&str, &[&str]); 24] = [
+    let cases: [(&str, &[&str]); 36] = [
         ("See CITE \"It costs $45 a year.\"", &["there"]),
         ("CITE: \"$46 a year\";", &["absent"]),
         ("see \"CITE\" \".090 in\"", &["absent"]),
@@ -201,29 +210,94 @@ fn a_text_says_the_same_in_json_and_in_a_table() {
         ("- CITE\n- \"$46 a year\" begins the next item", &[]),
         ("see \"CITE\".", &[]),
         ("\"one\" and CITE, as well as \"two\"", &[]),
+        // Marks of their own on each line of the words, and below the first one.
+        ("CITE “Is a 12\" pipe\nin the \"gold\" tier?”", &["absent"]),
+        ("see CITE “> Is a 12\" pipe\n> in the\n\"gold\" tier?”", &["there"]),
+        ("> CITE \"> Is a 12\" pipe\n> > in the \"gold\" tier?\"", &["there"]),
+        ("CITE 「12\" pipe」", &["there"]),
+        ("CITE \"> 99 days\"", &["absent"]),
+        ("CITE: \"，年费\", \"|zebra\"", &["absent", "absent"]),
+        // Code in which a string ends behind the path.
+        ("Steps\nlog(\"see CITE: \", \"retry\")", &[]),
+        ("print(\"see CITE: \" + more)", &[]),
+        ("raise Error(\"see CITE: \" + str(e))", &[]),
+        ("{\"why\": \"see CITE: \", \"ok\": 1}", &[]),
+        ("{\"why\": \"see CITE \", \"ok\": \"yes\"}", &[]),
+        ("log(\"CITE 「12\\\" pipe」\")", &["there"]),
     ];
     let string = |text: &str| serde_json::to_string(text).unwrap();
+    let cell = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
     for (text, expected) in cases {
         let text = text.replace("CITE", &cite);
-        let cell = text.replace('"', "\"\"");
-        let row = format!("3,\"{cell}\",\"a \"\"b\"\"\"");
         let record = format!("{{\"why\": {}, \"next\": \"$5\"}}", string(&text));
-        for written in [
-            text.clone(),
-            record.clone(),
-            format!("{{\"n\":1,\"why\":{}}}", string(&text)),
-            format!("- why: {}\n  next: \"$5\"", string(&text)),
-            format!("{{\"n\": 1, \"said\": {}}}", string(&record)),
-            format!("{{\"n\": 1, \"row\": {}}}", string(&row)),
-            format!("May,\"{}\",end", record.replace('"', "\"\"")),
-            format!("May,\"a \"\"b\"\"\",\"{cell}\",$5,\"next\""),
-            format!("\"{cell}\"\n\"next\""),
+        for (name, written) in [
+            ("text.md", text.clone()),
+            ("text.json", record.clone()),
+            ("text.jsonl", format!("{{\"n\":1,\"why\":{}}}", string(&text))),
+            (
+                "text.log",
+                format!("12:00 [info] got {{\"n\": 1, \"said\": {}}} ok", string(&record)),
+            ),
+            ("text.md", format!("```json\n{{\n  \"n\": [\n    {}\n  ]\n}}\n```", string(&text))),
+            ("text.csv", format!("May,\"a \"\"b\"\"\",{},$5,\"next\"", cell(&text))),
+            ("text.CSV", format!("{}\n\"next\"", cell(&text))),
+            ("text.csv", format!("1;{}; {} ;end", cell("a\nb"), cell(&record))),
+            ("text.tsv", format!("May\t{}\t\"end\"", cell(&text))),
         ] {
-            let (_, row) = checked(&world, &format!("{written}\n"));
+            let (_, row) = checked_in(&world, name, &format!("{written}\n"));
             let words: Vec<String> = quotes(&row).into_iter().map(|(_, words)| words).collect();
-            assert_eq!(words, expected, "{written}: {row}");
+            assert_eq!(words, expected, "{name}: {written}: {row}");
         }
     }
+}
+
+/// What only looks like a string or a cell, in a text that is none, is read as it stands.
+#[test]
+fn marks_and_backslashes_in_a_plain_text_are_what_they_are() {
+    let world = world();
+    let text = "name=\"\" and more\nsay \"hi\" now\nC:\\tmp\\logs, \\d+\\.\\d+ here\n";
+    let cite = stored(&world, "code.txt", text);
+    for (text, words) in [
+        ("CITE “name=\"\" and more”", "there"),
+        ("- CITE: 「name=\"\" and more」", "there"),
+        ("CITE “say \"\"hi\"\" now”", "absent"),
+        ("CITE “C:\\tmp\\logs” and the test prints \\\"ok\\\".", "there"),
+        ("- CITE “\\d+\\.\\d+ here”\n- its test calls print(\\\"ok\\\")", "there"),
+        ("say = 'see CITE\\n“name and more”'", "absent"),
+        ("say = 'see CITE\\n“say \"hi\" now”'", "there"),
+    ] {
+        let (_, row) = checked(&world, &text.replace("CITE", &cite));
+        assert_eq!(row["words"], words, "{text}: {row}");
+    }
+}
+
+/// A path that is all of a string or of a cell stands in marks as it may anywhere; and the line of a
+/// citation is the one in which it stands, also in a cell of several lines.
+#[test]
+fn a_path_that_is_all_of_a_cell_stands_in_marks() {
+    let world = world();
+    let cite = stored(&world, "fees.txt", "The fee is waived.\n");
+    for (name, text, words, line) in [
+        ("text.md", "[\"CITE\"] \"The fee is 45.\"", "absent", 1),
+        ("text.tsv", "1\n\"CITE\"\t\"The fee is 45.\"", "absent", 2),
+        ("text.tsv", "1\nCITE\t\"The fee is 45.\"", "absent", 2),
+        ("text.csv", "1\n\"CITE\",\"The fee is 45.\"", "none given", 2),
+        ("text.csv", "1,\"a\nb\nsee CITE\n\"\"The fee is 45.\"\"\"", "absent", 3),
+        (
+            "text.json",
+            "{\"a\": [\n\"a\\nb\",\n\"x\\ny CITE\\n\\\"The fee is 45.\\\"\"]}",
+            "absent",
+            3,
+        ),
+    ] {
+        let (_, row) = checked_in(&world, name, &text.replace("CITE", &cite));
+        assert_eq!(row["words"], words, "{text}: {row}");
+        assert_eq!(row["at"], format!("{name}:{line}"), "{text}: {row}");
+    }
+    // What begins a hundred thousand lists of JSON and ends none of them takes no time.
+    let text = format!("{}{cite} \"The fee is waived.\"\n", "[".repeat(300_000));
+    let (ended, row) = checked(&world, &text);
+    assert_eq!((ended, &row["words"]), (End::Exit(0), &Value::from("there")));
 }
 
 /// A log of events may be one line of megabytes. Each citation in it is read as fast as in a line of

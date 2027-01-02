@@ -112,7 +112,7 @@ const BEHIND: [&str; 103] = [
     "#L3. \"never\"",
     "#L3: \"never\"",
     " \"\"two and three\"\"",
-    " \"\"$10 three\"\";\",$5",
+    " \"\"$10 three\"\"; \"never\"",
     ": \"\".5 never\"\"; \"\"two\"\"\"",
     "\"\" \"\"$11 three\"\"\", \"more\"",
     "\"\".\",\"never\"",
@@ -121,25 +121,25 @@ const BEHIND: [&str; 103] = [
     r#"\n", "b": "two""#,
     r#"\t", "b": "two""#,
     r#"\n“two and three”"#,
-    // Words with marks of their own, and strings and cells in one another.
-    r#" ""8" in C:""#,
-    r#" \"of \"8\" in\""#,
-    r#": \"\"8\" in\", "b": "#,
-    r#" \\\"of \\\"8\\\" in\\\"\""#,
-    r#" \\\"two\\\", \\\"never\\\"\"}"#,
-    r#"\\n\\\"two and three\\\""#,
-    r#" ""of ""8"" in"""#,
-    r#" \"\"of \"\"8\"\" in\"\"\","#,
-    r#" \""two and three\"""}","#,
-    r#": \""two\"", \""never\""""#,
-    r#"\n\""of \""8\"" in\"""#,
-    r#" “of ""8"" in”"#,
-    r#" “of \"8\" in”, “never”"#,
-    r#" 「of \""8\"" in」"#,
+    // Words with marks of their own, and lines that end in several ways.
+    " \"of \"8\" in\"",
+    ": \"\"8\" in\", \"never\"",
+    " “of \"8\" in”, “never”",
+    "\r\n\"never\"",
+    "\t\"two and three\"",
+    " \"two\",\t\"never\"",
+    ":\r\n“two and three”",
+    "#L3\n\"never\"",
+    " \"> never\"",
+    " \" never\"",
+    ": \"，never\"",
+    " \"two and\n> > three\"",
+    "\n「two and\nthree」",
+    " + \"never\"",
 ];
 
 /// What may stand before a citation in its line.
-const LEADS: [&str; 22] = [
+const LEADS: [&str; 20] = [
     "",
     "",
     "",
@@ -156,13 +156,24 @@ const LEADS: [&str; 22] = [
     r#"{"a": "say \"see "#,
     "May,\"",
     "May,\"a 2\"\" wall, \"\"one\"\" in ",
-    r#"May,"{""a"": ""the \""one\"" in "#,
-    r#"{"row": "May,\"the \"\"one\"\" in "#,
-    r#"{"a": "{\"b\": \"the \\\"one\\\" in "#,
     r#"{"a": "one\n"#,
     r#"{"a":"> "#,
-    r#"{"a":1,"b":" see "#,
+    "one\n> ",
+    "the `\"` mark, ",
 ];
+
+/// The texts of a store that cite what is in it: one of any kind, and a table.
+const TEXTS: [&str; 2] = ["text.md", "text.csv"];
+
+/// A text as a string of JSON writes it, in an object.
+fn record(text: &str) -> String {
+    json!({ "a": ["$5", text], "b": "one" }).to_string()
+}
+
+/// A text in a cell of a table.
+fn cell(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
 
 /// Numbers by chance, the same each time for the same seed.
 struct Chance(u64);
@@ -376,8 +387,9 @@ impl Writer<'_> {
     }
 
     fn originals_and_a_text(&mut self) {
-        let before = fs::read_to_string(self.world.path("work/text.md"));
-        let mut cites = before.unwrap_or_default();
+        let [mut text, mut table] = TEXTS.map(|name| {
+            fs::read_to_string(self.world.path(&format!("work/{name}"))).unwrap_or_default()
+        });
         for (file, content) in std::mem::take(&mut self.files) {
             let (folder, name) = file.rsplit_once('/').unwrap();
             let digits = name.split('.').find(|part| part.len() == 16).unwrap();
@@ -389,11 +401,7 @@ impl Writer<'_> {
                 _ => (file.clone(), content),
             };
             let words = *self.chance.one(&BEHIND);
-            // In a cell of a table marks around the path are written twice too.
-            let own = if words.contains(" \"\"") { "\"\"" } else { "\"" };
-            let other = if words.contains(r#"\"\""#) { r#"\"\""# } else { r#"\""# };
-            let marks = ["", "", "", "_", "'", own, "\"\"", other, r#"\"""#];
-            let mark = *self.chance.one(&marks);
+            let mark = *self.chance.one(&["", "", "", "_", "'", "\"", "\"", r#"\""#]);
             let lead = *self.chance.one(&LEADS);
             let given = [&file, digits, &file.replace("x.", "z."), &format!("c/{digits}")];
             let given = self.chance.one(&given);
@@ -403,14 +411,24 @@ impl Writer<'_> {
                 Some(rest) if mark != "_" && self.chance.below(2) == 0 => ("#2", rest),
                 _ => ("", words),
             };
-            cites.push_str(&format!("{lead}{mark}.evid/{given}{line}{close}{words}\n"));
+            let said = format!("{lead}{mark}.evid/{given}{line}{close}{words}");
+            match self.chance.below(12) {
+                0 | 1 => table.push_str(&format!("1,{}, {};2\n", cell("one\ntwo"), cell(&said))),
+                2 => table.push_str(&format!("{}\t\"never\"\n", cell(&record(&said)))),
+                3 => table.push_str(&format!("{said}\n")),
+                4 => text.push_str(&format!("[x] {}\n", record(&said))),
+                5 => text.push_str(&format!("{} \"never\"\n", record(&record(&said)))),
+                _ => text.push_str(&format!("{said}\n")),
+            }
             let path = format!("work/.evid/{path}");
             if fs::metadata(self.world.path(&path)).is_err() {
                 self.world.write(&path, bytes.as_bytes());
             }
         }
-        cites.push_str(".evid/a/0123456789abcdef.txt\n");
-        self.world.write("work/text.md", cites.as_bytes());
+        text.push_str(".evid/a/0123456789abcdef.txt\n");
+        for (name, text) in TEXTS.iter().zip([text, table]) {
+            self.world.write(&format!("work/{name}"), text.as_bytes());
+        }
     }
 }
 
@@ -520,10 +538,10 @@ impl Compared<'_> {
         }
     }
 
-    fn citations(&mut self) {
-        let rows = things(&self.evid(&["check", "text.md"]));
-        for cite in self.reader["cites"]["text.md"].as_array().unwrap().clone() {
-            let at = format!("text.md:{}", cite["line"]);
+    fn citations(&mut self, text: &str) {
+        let rows = things(&self.evid(&["check", text]));
+        for cite in self.reader["cites"][text].as_array().unwrap().clone() {
+            let at = format!("{text}:{}", cite["line"]);
             let row = rows.iter().find(|row| row["at"] == at.as_str()).unwrap();
             let means = |cite: &Value| cite.get("means").filter(|means| !means.is_null()).cloned();
             let means = [&cite, row].map(|cite| means(cite).map(|path| self.digits(&path)));
@@ -621,13 +639,16 @@ fn differences(world: &World, own: &str) -> Vec<String> {
     let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reader.py");
     let script = std::env::var_os("EVID_READER").map_or(ours, PathBuf::from);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    let call = format!("'{}' .evid {own} {}+00:00 text.md", script.display(), time(now));
+    let mut texts = TEXTS.to_vec();
+    texts.retain(|name| world.path(&format!("work/{name}")).is_file());
+    let call =
+        format!("'{}' .evid {own} {}+00:00 {}", script.display(), time(now), texts.join(" "));
     let reader = run(world.sh("work", &format!("python3 -I {call}")));
     assert_eq!(reader.end, End::Exit(0), "{reader:?}");
     let mut compared = Compared { world, reader: reader.json(), differ: Vec::new() };
     compared.files();
     compared.versions();
-    compared.citations();
+    texts.into_iter().for_each(|text| compared.citations(text));
     compared.differ
 }
 

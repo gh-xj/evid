@@ -15,6 +15,7 @@ pub mod cite;
 mod cited;
 mod command;
 pub mod day;
+pub mod inner;
 mod intake;
 mod listed;
 mod ls;

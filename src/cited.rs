@@ -2,6 +2,7 @@
 //! words that stand behind it stand in it? What else is worth knowing is said beside.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, Read};
@@ -28,6 +29,8 @@ use crate::{Exit, each, view, what};
 
 /// So many citations without words are named to a person; more are only counted.
 const NAMED: usize = 20;
+/// Texts with such a name are tables.
+const TABLES: [&str; 2] = ["csv", "tsv"];
 /// How a text is called that stands in the command line, and how long one is that is not repeated.
 const LINE: &str = "the command line";
 const NAME: usize = 200;
@@ -396,7 +399,7 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
             let read = io::stdin().lock().read_to_end(&mut text);
             read.map_err(|why| Answer::unseen(format!("standard input: {why}")))?;
             let text = written(&text).unwrap_or_default();
-            texts.push(Text::new("standard input", &folder, &text));
+            texts.push(Text::new("standard input", &folder, &text, cite::find(&text)));
         } else if is_cite && (is_inside || !is_there) {
             // A shell takes the marks off words that stand alone.
             let is_bare = found.iter().all(|one| one.words == Words::None);
@@ -406,13 +409,13 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
             };
             let said = words.next_if(is_said).map(|said| format!(" {}", quoted(said)));
             let text = format!("{text}{}", said.unwrap_or_default());
-            texts.push(Text::new(LINE, &folder, &text));
+            texts.push(Text::new(LINE, &folder, &text, cite::find(&text)));
         } else if let Some(spot) = place() {
             let place = what::shell_path(&spot.place.folder(&spot.store.root));
             return Err(Answer::refused(format!("this is a place: write evid check --in {place}")));
         } else if !is_there && cite::find(word).iter().any(|one| matches!(one.kind, Kind::Cite(_)))
         {
-            texts.push(Text::new(LINE, &folder, word));
+            texts.push(Text::new(LINE, &folder, word, cite::find(word)));
         } else {
             files.find(path, &Place::default());
         }
@@ -421,15 +424,14 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
 }
 
 impl Text {
-    fn new(name: impl ToString, folder: &Path, text: &str) -> Text {
+    fn new(name: impl ToString, folder: &Path, text: &str, found: Vec<Found>) -> Text {
         let is_end = |c: char| c.is_whitespace() || "<>\"'`()[]{}|\\^，。、；」”）".contains(c);
         let starts = text.match_indices("http").filter_map(|(at, _)| text.get(at..));
         let web = starts.filter(|web| web.starts_with("http://") || web.starts_with("https://"));
         let web = web.filter_map(|web| web.split(is_end).next());
         let web =
             web.map(|web| web.trim_end_matches(['.', ',', ';', ':', '!', '?', '*']).to_owned());
-        let (name, folder, found) = (name.to_string(), folder.to_owned(), cite::find(text));
-        Text { name, folder, found, web: web.collect() }
+        Text { name: name.to_string(), folder: folder.to_owned(), found, web: web.collect() }
     }
 }
 
@@ -444,7 +446,10 @@ fn of_file(real: &Path, path: &Path) -> Result<Option<Text>, String> {
     }
     let bytes = fs::read(real).map_err(|why| why.to_string())?;
     let folder = real.parent().unwrap_or(Path::new(""));
-    Ok(written(&bytes).map(|text| Text::new(path.display(), folder, &text)))
+    let is_table = |ext: &OsStr| TABLES.iter().any(|table| ext.eq_ignore_ascii_case(table));
+    let find =
+        if real.extension().is_some_and(is_table) { cite::find_in_table } else { cite::find };
+    Ok(written(&bytes).map(|text| Text::new(path.display(), folder, &text, find(&text))))
 }
 
 /// Whether a path in a text that names no original was to name one: a line or words stand behind
