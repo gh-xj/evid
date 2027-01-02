@@ -293,7 +293,9 @@ what `format.md` says already is not said again.
   a quotation, a table or a comment, also of one behind code, is not. Each is compared, and one that is not
   there is a `no`, by its words, and with how to part from them what the writer says. In a list of citations
   the next one is no quote, also if it is only digits that are known here. A text says the same by itself, in
-  a string of JSON, and in a cell of a table that writes each mark twice.
+  a string of JSON, and in a cell of a table that writes each mark twice: an object or a list of JSON in any
+  text, and a table by its name, are read as their format has it, and each string or cell is a text by itself.
+  All else is read as it stands: whether it looks like a string, as in code, nobody can tell for sure.
 - Words that a reader does not see, but that an HTML page has in one of its scripts or in one value of a tag,
   are `there` with a doubt that says so: many a page has its text only there, for a script to show. One word
   alone proves nothing in them. Behind a `#` only what a reader sees in those lines counts.

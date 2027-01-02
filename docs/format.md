@@ -56,21 +56,21 @@ reader takes each `notes.*@*.jsonl` that is no original; a line found twice is o
 ## A citation: the path of an original in a text; behind it perhaps a line, and the words relied on
 
     .evid/T-12/fee-table.0000000000000000.html "The annual fee is waived in year one"
-    .evid/chat/2031-05.0000000000000000.jsonl#88  its line 88; #1-9 those; #2,3, #L3: all of it
+    .evid/chat/2031-05.0000000000000000.jsonl#88  its line 88; #1-9 those; #2,3, #L3: none, so all
     ~/.evid/bank/statement.0000000000000000.pdf   in the store of this computer's user
     .evid/0000000000000000                        short (22 characters), or to show no name
 - A path is a run of letters with their marks, digits and `. _ + @ - ~ /`, or stands in `'…'` as in
   a shell (there `'\''` is `'`). It ends where the name of an original does. What stands before
   `.evid/` is of it only if it ends in `/`, and starts at the folder of the text or one above. Else
   the nearest `.evid` with the digits is meant, where the text really is or above, not `~/.evid`.
-- Words stand in `"…"`, `“…”`, `「…」` (in them `\"` and pairs are marks), over line ends, less `>`,
-  `|`, `//`, `# ` or, in `/* */`, `*` before each line; in a string (`\"`, or `\` and a mark open)
-  or a cell of CSV (`""`) once decoded. Before them blanks, a backtick, `*_)]>）】》`, `:：` (not behind
-  `"PATH"`), one line end, no list item. A mark before no letter or digit closes if one is open in
-  its line (`12"` opens none), or between path and blank, `,` etc. More in the same marks touch them
-  (a letter behind) or follow blanks or `,;:/…、，；：`, `...`, then one line end. All count if all
-  close before an empty line. They are whole (no `0` in `10`; blanks are one, by Chinese none; `''`
-  is `'`) in the lines named, else anywhere; in doubt (no lone ASCII word) in script or tag.
+- Words stand in `"…"`, `""…""`, `“…”`, `「…」` or `\"…\"` (pairs or `\"` inside), over lines, less
+  `>`, `|`, `//`, `# ` or, in `/* */`, `*` before each. Before them blanks, a backtick, `*_)]>）】》`,
+  `:：` (not for `"PATH"`), a line end or `\n`, no list item. A mark closes that touches the path and
+  no word; or, behind a colon, no letter or digit, if one is open in the line. More in such marks
+  touch them (a letter behind) or follow blanks or `,;:/…、，；：`, `...`, a line end; none count if one
+  is open at an empty line. They are whole (no `0` in `10`; blanks are one, by Chinese none; `''` is
+  `'`) in the lines named, if none are anywhere, in doubt in script or tag (no lone ASCII word).
+- Each string in JSON `{}` or `[]` and cell in marks (`.csv`, `.tsv`) is its own text, if no path.
 - The digits decide, the path only leads: where nothing lies, or other bytes, any original of that
   store is meant that has them, or where one with a note was *moved*. Sixteen zeros are an example.
 
