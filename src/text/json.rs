@@ -173,7 +173,7 @@ fn letter(text: &str) -> (char, usize) {
     let pair = [first, second.unwrap_or_default()];
     match char::decode_utf16(pair).next() {
         Some(Ok(letter)) if letter > '\u{ffff}' => (letter, 11),
-        Some(Ok(letter)) => (if letter < ' ' { ' ' } else { letter }, 5),
+        Some(Ok(letter)) => (if letter < ' ' && letter != WRAP { ' ' } else { letter }, 5),
         _ => (char::REPLACEMENT_CHARACTER, 5),
     }
 }

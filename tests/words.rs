@@ -1043,11 +1043,77 @@ fn a_hyphen_at_the_end_of_a_cell_or_a_paragraph_joins_nothing() {
         ("b.html", "<table><tr><td>Plan un-<br>limited</td></tr></table>"),
         ("b.html", "<pre>Plan un-\nlimited</pre>"),
         ("b.json", "{\"a\": \"Plan un-\\r\\n  limited\"}\n"),
+        ("b.json", "{\"a\": \"Plan un-\\u000blimited\"}\n"),
+        ("b.txt", "Plan un-\u{2028}limited\n"),
         ("b.eml", "Subject: a\n\n> Plan un-\n> limited\n"),
     ] {
         let cite = stored(&world, name, text);
         let said = judged(&world, &format!("{cite} \"unlimited\"\n{cite} \"limited\"\n"));
         assert_eq!(said, ["there", "could not look"], "{text:?}");
+    }
+}
+
+/// A wide dash is one too, though no blank counts beside it else.
+#[test]
+fn a_wide_dash_at_the_end_of_a_cell_joins_nothing() {
+    let world = world();
+    let page = "<table><tr><td>票价 100－</td><td>200 元</td></tr></table><p>约 5～\n7 天</p>";
+    let lines = "票价 100－\n\n200 元\n\n约 5～\n7 天\n";
+    for (name, text) in [("a.html", page), ("a.txt", lines)] {
+        let cite = stored(&world, name, text);
+        for (words, expected) in [
+            ("票价 100－200 元", "nearly"),
+            ("票价 100－ 200 元", "there"),
+            ("票价 100－\\n\\n200 元", "there"),
+            ("200 元", "there"),
+            ("200 元 约 5～", "there"),
+            ("约 5～7 天", "there"),
+            ("约 5～ 7 天", "there"),
+        ] {
+            let said = judged(&world, &format!("{cite} \"{words}\"\n"));
+            assert_eq!(said, [expected], "{name}: {words}");
+        }
+    }
+}
+
+/// Found with quotes cut at random from real texts: a line that parts what stands above it from what
+/// stands below is quoted with both, and a path ends where a heading was put right behind it.
+#[test]
+fn a_dash_that_stands_alone_is_quoted_as_it_is() {
+    let world = world();
+    let text =
+        "第二轮\n\n---\n\n第三轮\n\n- 第一条\n～～～\n\n下一段 in tax/index.md#### Phase 1\n";
+    let cite = stored(&world, "a.md", text);
+    for words in
+        ["--- 第三轮", "第二轮\n> ---\n> 第三轮 - 第一条", "～～～ 下一段", "in tax/index.md"]
+    {
+        let words = words.replace('\n', "\n  ");
+        assert_eq!(judged(&world, &format!("> {cite} \"{words}\"\n")), ["there"], "{words}");
+    }
+}
+
+/// The address of a cell ends with it, and one in brackets with them.
+#[test]
+fn an_address_ends_where_its_cell_or_its_bracket_does() {
+    let world = world();
+    let table = "name,link,fee\nAnn,https://example.org/a,200\nBen,(https://example.org/b),then\n\
+                 Cid,https://example.org/c;d,5\n\"Dan\",\"https://example.org/e,f\",6\n";
+    let text = "![logo](https://example.org/a)Welcome to `https://example.org/b`,then \
+                https://example.org/c,d and https://example.org/e_(f)_g.\n";
+    for (name, text, words, expected) in [
+        ("a.csv", table, "https://example.org/a", "there"),
+        ("a.csv", table, "Ann,https://example.org/a", "there"),
+        ("a.csv", table, "(https://example.org/b)", "there"),
+        ("a.csv", table, "https://example.org/c", "absent"),
+        ("a.csv", table, "https://example.org/e", "absent"),
+        ("a.md", text, "![logo](https://example.org/a)", "there"),
+        ("a.md", text, "![logo](https://example.or", "absent"),
+        ("a.md", text, "Welcome to `https://example.org/b`", "there"),
+        ("a.md", text, "then https://example.org/c", "absent"),
+        ("a.md", text, "and https://example.org/e_(f)", "absent"),
+    ] {
+        let cite = stored(&world, name, text);
+        assert_eq!(judged(&world, &format!("{cite} \"{words}\"\n")), [expected], "{words}");
     }
 }
 

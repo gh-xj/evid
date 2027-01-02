@@ -248,11 +248,11 @@ what `format.md` says already is not said again.
   input.
 - **Words** are compared in full with what a reader sees, worked out from the original there and then, not
   from a view: a run of blanks and line ends counts as one blank, and beside a Chinese letter or mark as none
-  (a wrapped line, `第 3 条` and `第3条`), though no number goes on over it; a word or a number does not match
-  inside a longer one: `0` not in `10`, `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not
-  in `3万`, `$5` not in `-$5`, `Mu` not in `Müller`, however that is written, nor an address at their end that
-  goes on, as `…/terms` does in `…/terms-old` (but Thai, Lao, Burmese and Khmer set no blanks between words).
-  Nor do they hold where a hyphen, `_`, `+`, `#` or `'t` makes them a part of more, which a search does find:
+  (a wrapped line, `第 3 条` and `第3条`), though a number ends there; a word or a number does not match inside a
+  longer one: `0` not in `10`, `0.5`, `-0`, `0%`, `1,000`, `1’000`, `10_000`, `1/0`, `5–0`; `3` not in `3万`,
+  `$5` not in `-$5`, `Mu` not in `Müller`, however that is written, nor an address at their end that goes on,
+  as `…/terms` does in `…/terms-old` (but Thai, Lao, Burmese and Khmer set no blanks between words). Nor do
+  they hold where a hyphen, `_`, `+`, `#` or `'t` makes them a part of more, which a search does find:
   `refundable` in `non-refundable`, `admin` in `not_admin`, `BBB` in `BBB+`, `can` in `can't`. Where a hyphen
   touches one word only, as in `BBB-`, in `pre- and post-sale`, or in `non-` with `refundable` below it,
   nobody can tell whether that word, or the one behind it, is whole: could not look; and they hold with what
@@ -342,9 +342,10 @@ what `format.md` says already is not said again.
 - **What hangs on a letter** is read like a file of its name, whatever the letter calls its kind, if it is
   text in UTF-8, in UTF-16 or in what it says itself: a table, a page, JSON, another letter. Where the empty
   line was lost between the head of a letter and its text, this begins with the first line that is no field;
-  one that is none above a field, as notes above a letter are, is shown with the text; and what is called a
-  letter and has no head is all text. All else is named `[attached: NAME, not read]`: a PDF, a text that is
-  not UTF-8 and does not say so, one that is locked (PGP); a picture, a sound or a film `no text`.
+  one that is none above a field, as notes above a letter are, is shown with the text, also with an empty line
+  below such notes, if the head then tells how the text is packed; and what is called a letter and has no head
+  is all text. All else is named `[attached: NAME, not read]`: a PDF, a text that is not UTF-8 and does not
+  say so, one that is locked (PGP); a picture, a sound or a film `no text`.
 - **Held in memory** are of the notes the lines that a question is about, and of a text a part of about 1 MB
   for each processor. What must be held whole (a long line, a letter, a page) waits until all processors
   together hold no more than 64 MB of such; what is bigger goes alone. Beside 60,000 originals of 18 GB a

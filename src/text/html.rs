@@ -222,6 +222,9 @@ impl Page {
 
     fn letter(&mut self, letter: char) {
         if self.kept > 0 && letter != '\r' && self.gap != Gap::Line {
+            // A `\r` may end a line alone.
+            let is_end = mem::replace(&mut self.gap, Gap::Nothing) != Gap::Nothing;
+            self.text.extend((is_end && letter != '\n').then_some('\n'));
             self.text.push(letter);
         } else if letter.is_whitespace() {
             let is_end = matches!(letter, '\n' | WRAP);

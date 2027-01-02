@@ -1,5 +1,7 @@
 //! The words of a letter: who, when, about what, its text, and the names of what hung on it.
 
+use std::iter;
+
 use super::{
     HEAD, UNREAD, as_it_seems, attached, calendar, decode, html, is_letter, is_mute, is_utf8,
     is_wide, numbered,
@@ -16,6 +18,8 @@ const DEEP: usize = 12;
 /// within others.
 pub(super) fn text(raw: &[u8], line: usize, deep: usize) -> String {
     let mut out = String::new();
+    // A mark of UTF-8 at the beginning is no part of a line.
+    let raw = raw.strip_prefix("\u{feff}".as_bytes()).unwrap_or(raw);
     let ends = memchr::memmem::find_iter(raw, b"\nFrom ").map(|at| at + 1);
     let ends = ends.filter(|at| is_letter(raw) && raw.get(*at..).is_some_and(begins));
     for (lines, mut one) in numbered(raw, ends, line) {
@@ -125,7 +129,8 @@ fn file(name: &str, way: &str, body: &[u8], deep: usize) -> Option<String> {
 /// text below it. An empty line parts them. Where that was lost, the text begins with the first
 /// line that is no field; and all is text, if no field is there that somebody looks for. Between
 /// the two: what of the head may be notes above it, or the rest of a field. It goes from a line
-/// that is no field, or from the top, to the last field below it that somebody looks for.
+/// that is no field, or from the top, to the last field below it that somebody looks for. Below
+/// notes there may be an empty line too, if the head then tells how the text is packed.
 fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
     let (mut head, mut stray, mut odd) = (Vec::<(String, String)>::new(), 0..0, None);
     let (from, mut next, mut has_known) = (|at: usize| raw.get(at..).unwrap_or_default(), 0, false);
@@ -134,7 +139,7 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
         next += end + 1;
         let line = decode(raw.get(at..next).unwrap_or_default(), "latin1").unwrap_or_default();
         let line = line.trim_end();
-        if line.is_empty() {
+        if line.is_empty() && (has_known || odd.is_none() || !is_packed(from(next))) {
             break;
         }
         if line.starts_with([' ', '\t'])
@@ -157,6 +162,18 @@ fn split(raw: &[u8]) -> (Vec<(String, String)>, &[u8], &[u8]) {
     } else {
         (Vec::new(), &[], raw)
     }
+}
+
+/// Whether a head of a letter stands at the beginning, or below empty lines, that tells how the
+/// text below it is packed: only in a letter as it was sent there is such a one.
+fn is_packed(raw: &[u8]) -> bool {
+    let lines = raw.get(..HEAD).unwrap_or(raw).split(|byte| *byte == b'\n');
+    let lines = lines.map(|line| String::from_utf8_lossy(line.trim_ascii_end()));
+    let head = lines.skip_while(|line| line.is_empty()).take_while(|line| !line.is_empty());
+    let mut names = head.map(|line| field_in(&line).map(|(name, _)| name));
+    names.next().flatten().is_some_and(|first| {
+        iter::once(first).chain(names.flatten()).any(|name| name.starts_with("content-"))
+    })
 }
 
 /// The name of a field in small letters, and what it says; `None`, if the line is none.

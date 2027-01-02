@@ -225,6 +225,21 @@ fn a_letter_without_an_empty_line_below_its_head_or_without_a_head_is_read() {
     for words in ["Budget: the gannet fee", "ask Ann", "and the godwit fee", "the dunlin fee"] {
         found(&world, &cite, words);
     }
+    // Below notes and an empty line a letter is one only if its head tells how it is packed.
+    let notes = "Saved by Ann\n\nSubject: The swift\nTo: Ben\nContent-Type: text/plain\n\
+                 Content-Transfer-Encoding: base64\n\ndGhlIGF2b2NldCBmZWU=\n";
+    let cite = stored(&world, "g.eml", notes.as_bytes());
+    found(&world, &cite, "Saved by Ann");
+    found(&world, &cite, "the avocet fee");
+    let draft = "Hi Ben,\n\nFrom: Ann\nSubject: The ruff fee\n\nThat is all.\n";
+    let cite = stored(&world, "h.eml", draft.as_bytes());
+    assert_eq!(checked(&world, &cite, "Hi Ben, From: Ann Subject: The ruff fee"), "there");
+    // A mark at the beginning of a mailbox makes no note of its first line.
+    let sent = "From ann@example.org Mon Jan  5 10:00:00 2026\nX-Mailer: curlew\nTo: Ben\n\nhi\n";
+    let cite = stored(&world, "i.mbox", format!("\u{feff}{sent}\n{sent}").as_bytes());
+    assert_eq!(checked(&world, &cite, "curlew"), "absent");
+    let shown = evid(&world, &["cat", &cite, "--text"]);
+    assert_eq!(shown.out().matches("to: Ben").count(), 2, "{shown:?}");
 }
 
 /// Letters that hang on letters, and data with letters in it: there is an end to it, and what

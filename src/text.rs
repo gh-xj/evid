@@ -9,6 +9,7 @@ mod packed;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::mem;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -311,13 +312,17 @@ impl Quoted {
 }
 
 /// Marks what parts the cells of a table, where it is not within quotation marks: the end of a
-/// row, a tab, and a comma between two digits.
+/// row, a tab, and a comma between two digits or behind a web address.
 pub fn cells(table: &str, sign: u8) -> String {
-    let (bytes, mut quoted) = (table.as_bytes(), Quoted::new([sign; 3]));
+    let (bytes, mut quoted, mut from) = (table.as_bytes(), Quoted::new([sign; 3]), 0);
+    let web = memchr::memmem::Finder::new("://");
     let is_blank = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_whitespace);
     let places = memchr::memchr3_iter(sign, b'\n', b'"', bytes);
-    let places = places.filter(|at| !quoted.goes_on(bytes, *at));
-    with_cells(table, places.filter(|at| is_blank(*at) || parts_digits(bytes, *at)))
+    let places = places.filter(|at| !quoted.goes_on(bytes, *at)).filter(|at| {
+        let cell = bytes.get(mem::replace(&mut from, *at)..*at).unwrap_or_default();
+        is_blank(*at) || parts_digits(bytes, *at) || web.find(cell).is_some()
+    });
+    with_cells(table, places)
 }
 
 /// Marks each empty line, also one of a quotation: there a paragraph ends.

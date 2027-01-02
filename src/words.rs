@@ -13,7 +13,7 @@ use memchr::memmem;
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 use crate::room::{self, Room};
-use crate::text::{CELL, JOINT, Text, WRAP};
+use crate::text::{CELL, JOINT, Text};
 
 /// So much of a text is read at a time. Lines that end so near to the end of a part come again
 /// in the next one, so that a phrase which goes over the border is found.
@@ -402,11 +402,14 @@ fn is_web(words: &str) -> bool {
     words.starts_with("http://") || words.starts_with("https://")
 }
 
-/// Whether words end within a web address, or with one.
+/// Whether words end within a web address, or with one: nothing behind its beginning closes it, as
+/// a blank does, or the second mark or bracket of two.
 fn ends_in_web(words: &str) -> bool {
     let from = ["http://", "https://"].iter().filter_map(|begin| words.rfind(begin)).max();
-    let address = from.and_then(|from| words.get(from..));
-    address.is_some_and(|all| !all.contains(|sign: char| sign.is_whitespace() || is_tight(sign)))
+    let Some(address) = from.and_then(|from| words.get(from..)) else { return false };
+    let is_end =
+        |sign: char| sign.is_whitespace() || is_tight(sign) || "\"'<>`*|]}”’»".contains(sign);
+    !address.contains(is_end) && (address.contains('(') || !address.contains(')'))
 }
 
 /// Whether a web address goes on there: `/terms-old` is another page than `/terms`, while
@@ -429,7 +432,8 @@ fn is_whole(text: &str, borders: &[usize], at: usize, words: &str) -> bool {
     let is_apart = |at: usize| borders.binary_search(&at).is_ok() || is_in_list(text, at);
     let begins = || (begins_inside(before, words) || is_grouped(text, at)) && !is_apart(at);
     let ends = || (ends_inside(words, behind) || is_grouped(text, end)) && !is_apart(end);
-    !(begins() || ends() || is_other_page(behind) && ends_in_web(words))
+    let is_other = || is_other_page(behind) && ends_in_web(words) && !is_apart(end);
+    !(begins() || ends() || is_other())
 }
 
 /// The digits around a place of a text, with the signs of this kind between them, if one of these
@@ -468,7 +472,7 @@ fn is_in_list(text: &str, at: usize) -> bool {
 
 /// A sign of a number that goes on only if another digit follows: `0.5`, `1,000`, `1/0`, `5-7`.
 fn is_joint(sign: char) -> bool {
-    ".,/:-–~'’．：／～٫٬".contains(sign)
+    ".,/:-–~'’．：／－～〜٫٬".contains(sign)
 }
 
 /// So many times the number before it: `3万` is not 3.
@@ -579,7 +583,7 @@ fn is_cut(text: &str, at: usize, words: &str) -> bool {
     };
     let is_not = matches!(next, '\'' | '’') && matches!(then, 't' | 'T') && !is_joined(then, more);
     // `BBB+`, `C#`, and `12+` months.
-    let is_more = matches!(next, '+' | '#') && !then.is_alphanumeric();
+    let is_more = (next == '+' || next == '#' && then != '#') && !then.is_alphanumeric();
     joins(near, far, first)
         || joins(next, last, then)
         || is_letter(last) && is_not
@@ -830,9 +834,9 @@ fn may_be(gap: &str, said: &str, (before, next): (&str, &str)) -> bool {
         return said.trim().is_empty();
     }
     let Some(own) = dashed(gap).filter(|_| !gap.contains(CELL)) else { return false };
-    let is_over = [gap, said].into_iter().any(|gap| gap.contains(['\n', '\r', WRAP]));
     let is_word = before.ends_with(is_letter) && next.starts_with(is_letter);
     let is_for_that = said.is_empty() && is_word && matches!(own.as_str(), "-" | "\u{2010}");
+    let is_over = [gap, said].into_iter().any(|gap| gap.contains(is_line_end));
     is_over && (is_for_that || dashed(said) == Some(own))
 }
 
@@ -852,6 +856,11 @@ fn is_dash(sign: char) -> bool {
     matches!(sign, '-' | '\u{2010}'..='\u{2015}' | '/')
 }
 
+/// What ends a line: in a text, in a string of JSON, and in one that comes from Word.
+fn is_line_end(sign: char) -> bool {
+    matches!(sign, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
 /// What may stand between the halves of a word: blanks, the mark of a quotation, that of bold words.
 fn is_between(sign: char) -> bool {
     sign.is_whitespace() || matches!(sign, '>' | '*')
@@ -862,6 +871,9 @@ struct Laid {
     text: String,
     /// Where a cell begins or ends, in their order.
     borders: Vec<usize>,
+    /// Where a blank behind a dash was left out, as it is beside a Chinese letter; and whether a
+    /// cell ends there.
+    blanks: Vec<(usize, bool)>,
 }
 
 impl Laid {
@@ -869,10 +881,16 @@ impl Laid {
     /// ends there, nobody reads a blank.
     fn new(text: &str) -> Laid {
         let (mut out, mut borders) = (String::with_capacity(text.len()), Vec::new());
+        let (mut blanks, mut is_end) = (Vec::new(), false);
         for word in text.split_whitespace() {
             let own = word.trim_start_matches(CELL);
             let is_edge = out.is_empty() || own.is_empty();
             let is_one = is_edge || out.ends_with(is_tight) || own.starts_with(is_tight);
+            let is_behind = out.ends_with(|sign| is_dash(sign) || "－～〜".contains(sign));
+            if is_one && is_behind && !own.is_empty() {
+                blanks.push((out.len(), is_end || own.len() < word.len()));
+            }
+            is_end = word.ends_with(CELL);
             out.extend((!is_one).then_some(' '));
             // No number goes on behind a blank: `版本 0.5.7：` above `1.` is none as `7：15` is.
             let mark = out.chars().next_back().filter(|sign| is_one && !sign.is_ascii());
@@ -885,20 +903,31 @@ impl Laid {
             }
         }
         borders.sort_unstable();
-        Laid { text: out, borders }
+        Laid { text: out, borders, blanks }
     }
 
     /// How words stand in it, letter by letter; `None`, if they do not.
     fn there(&self, words: &str) -> Option<Quote> {
-        let words = Laid::new(words).text;
+        let Laid { text: words, blanks, .. } = Laid::new(words);
         let all = wholes(&self.text, &self.borders, &words);
         let all = all.filter(|at| !is_cut(&self.text, *at, &words));
+        let all = all.filter(|at| !self.is_read_on(*at, words.len(), &blanks));
         let (parted, whole): (Vec<_>, Vec<_>) = all.partition(|at| self.is_parted(*at, &words));
         let shown = |at: &usize| sentence(&self.text, *at);
         if whole.is_empty() {
             return parted.first().map(shown).map(Quote::Parted);
         }
         Some(Quote::There(whole.iter().map(shown).collect()))
+    }
+
+    /// Whether words of this length read on there over the end of a cell, behind a dash: they have
+    /// no blank where it ends, as `100－200` has none for `100－` and `200` below it.
+    fn is_read_on(&self, at: usize, length: usize, blanks: &[(usize, bool)]) -> bool {
+        let from = self.blanks.partition_point(|(place, _)| *place <= at);
+        let inner = self.blanks.get(from..).unwrap_or_default().iter();
+        let inner = inner.take_while(|(place, _)| *place < at + length);
+        let mut ends = inner.filter(|(_, is_end)| *is_end).map(|(place, _)| place - at);
+        ends.any(|end| !blanks.iter().any(|(own, _)| *own == end))
     }
 
     /// Whether nobody can tell if the words that stand there are whole: a hyphen that touches one
