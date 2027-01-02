@@ -13,7 +13,7 @@ BARE = r"""[^\s'"`()<>\[\]“”「」]*"""
 QUOTED = r"(?:[^'\n]|'\\'')*"  # as in a shell
 CITE = re.compile(rf"'(?P<q>{QUOTED}\.evid/[^'\n]*?{END})'|(?P<b>{BARE}?\.evid/{BARE}{END})")
 PAIRS = {'"': '"', "“": "”", "「": "」"}
-BETWEEN = ",;/…、，；"  # may part one quote from the next
+BETWEEN = ",;:/…、，；："  # may part one quote from the next
 
 def read(*parts):
     return Path(*parts).read_bytes()
@@ -320,10 +320,11 @@ def said(text, begin, end):
         if re.match(r'\\n(?!\s*")', rest):  # the end of a line in a string of JSON
             line = rest[2:]
         return "" if line != rest and re.match(r"[ \t]*\*[ \t]", line) else line
-    closed = " \t\r`*_)]>）】》"
+    is_marked = text[:begin].endswith(tuple(PAIRS))  # as a name in a record: its value follows
+    closed = " \t\r`*_)]>）】》" + ":：" * (not is_marked)
     rest = text[end:].lstrip(closed)
     gap = text[end:len(text) - len(rest)]
-    if not gap[-1:].isspace() and re.match(r'\\?"(?:[\s,;:.!?)\]}>|，。、；：！？）】》」”]|$)', rest):
+    if not gap[-1:].isspace() and re.match(r'\\""|\\?"(?:[\s,;:.!?)\]}>|，。、；：！？）】》」”]|$)', rest):
         return []  # what touches the citation, and no word, closes what was opened before
     rest = below(rest).lstrip(closed)
     mark = '\\"' if rest.startswith('\\"') else rest[:1]
@@ -341,8 +342,8 @@ def said(text, begin, end):
         rest = after.lstrip(" \t\r")
         if rest[:1] and rest[0] in BETWEEN:  # a line end only behind a sign
             rest = below(rest[1:].lstrip(" \t\r")).lstrip(" \t\r")
-        touching = rest == after
-        if not rest.startswith(mark) or touching and mark not in ("“", "「"):
+        is_apart = rest != after or mark in ("“", "「")
+        if not rest.startswith(mark) or not is_apart and not rest[len(mark):len(mark) + 1].isalnum():
             return out
 
 def cites(name):

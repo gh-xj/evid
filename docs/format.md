@@ -64,13 +64,13 @@ is the path of an original in a text. Behind it may follow a line of it, and the
   a shell (there `'\''` is `'`). It ends with the name of an original. What stands before `.evid/`
   is a part of it only if it ends in `/`, and starts at the folder of the text or one above. Else
   the nearest `.evid` with the digits is meant, where the text really lies or above, not `~/.evid`.
-- Words stand in `"…"`, `“…”`, `「…」` or, in JSON, `\"…\"` (`\"` in them and others in pairs are
-  marks), also over line ends, less `>`, `|`, `//`, `# ` or, in `/* */`, `*` before each line.
-  Before them blanks, a backtick, `*_)]>）】》`, one line end (JSON: `\n`; no new list item). A mark
-  that touches the path and no word opens none. More in the same marks may touch them (`”“`, `」「`)
-  or follow blanks or `,;/…、，；` and one line end. All count if each closes before an empty line.
-  They must be whole to a reader (no `0` in `10`; blanks are one, by Chinese none; `''` may be `'`)
-  in the lines named; if none are, anywhere or (in doubt; no lone ASCII word) in a script or tag.
+- Words stand in `"…"`, `“…”`, `「…」` or, in JSON, `\"…\"` (in them `\"` and pairs are marks), over
+  line ends too, less `>`, `|`, `//`, `# ` or, in `/* */`, `*` before each line. Before them blanks,
+  a backtick, `*_)]>）】》`, `:：` (path not in marks), one line end (JSON: `\n`; no list item). A mark
+  that touches the path and no word opens none. More in the same marks may touch them (`""` before a
+  word) or follow blanks or `,;:/…、，；：` and one line end. All count if all close before an empty
+  line. They are whole to a reader (no `0` in `10`; blanks are one, by Chinese none; `''` may be
+  `'`) in the lines named; if none are, anywhere or (in doubt; no lone ASCII word) in script or tag.
 - The digits decide, the path only leads: where nothing lies, or other bytes, any original of that
   store is meant that has them, or where one with a note was *moved*. Sixteen zeros are an example.
 

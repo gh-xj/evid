@@ -53,7 +53,19 @@ fn e226_a_gate_needs_no_sentence_to_tell_a_sound_text_from_any_other() {
     assert!(passes(&format!("{fee} \"The fee is 45.\" \"fee\"\n")));
     // An address that nothing stored came from is no citation.
     assert!(passes(&format!("{fee} \"The fee is 45.\", see https://example.org/other\n")));
+    // Nor is a place, nor a file of evid's own.
+    world.folder("work/.evid/web/example.org");
+    for beside in [".evid/T-1", ".evid/T-9/", ".evid/web/example.org", ".evid/.notes/a.txt"] {
+        assert!(passes(&format!("{fee} \"The fee is 45.\", the rest in {beside}\n")), "{beside}");
+    }
+    let digits = fee.rsplit('.').nth(1).unwrap();
     for text in [
+        format!(
+            "{fee} \"The fee is 45.\" and {}\n",
+            fee.replace(digits, digits.get(..10).unwrap())
+        ),
+        format!("{fee} \"The fee is 45.\" and .evid/T-1 \"45\"\n"),
+        format!("{fee} \"The fee is 45.\" and .evid/T-1/fee#1\n"),
         format!("{fee} \"The fee is 54.\"\n"),
         format!("{fee} \"The fee is 45.\" \"54\"\n"),
         format!("{fee}\n"),
@@ -75,9 +87,9 @@ fn what_is_in_doubt_or_not_whole_stands_in_front_and_with_each_thing() {
     let failed = ends(&world, failed, 3).out().trim().to_owned();
     let text = format!("{fee} \"fee\", {failed} \"door\", .evid/T-1/fee.txt, .evid/T-1/a.txt\n");
     world.write("work/text.md", text.as_bytes());
-    let said = ends(&world, "evid check text.md", 0);
+    let said = ends(&world, "evid check text.md", 3);
     let first = said.out().lines().next().unwrap();
-    assert!(first.contains("with a doubt: 1") && first.contains("not checked: 2"), "{first}");
+    assert!(first.contains("with a doubt: 1") && first.contains("not whole: 2"), "{first}");
     assert!(first.contains(" of .evid;"), "{first}");
     let answer = ends(&world, "evid check --json", 0).json();
     assert_eq!((&answer["doubtful"], &answer["store"]), (&Value::from(1), &Value::from(".evid")));
@@ -109,6 +121,11 @@ fn a_line_that_no_thing_can_have_is_refused_and_not_left_out() {
         "#1/3",
         "#1-L3",
         "#1a",
+        "#1 2",
+        "#1..",
+        "#1.,",
+        "#1?",
+        "#1;fee",
     ] {
         for command in ["cat", "ls"] {
             let said = ends(&world, &format!("evid {command} '{fee}{odd}'"), 2);

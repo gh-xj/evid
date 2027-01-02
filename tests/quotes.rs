@@ -58,12 +58,17 @@ fn e224_every_quote_behind_a_citation_is_compared() {
         ("“The fee is waived.”，“Pay by May.”", 0, &two),
         ("「年费 100 元」「次年起」", 0, &[("年费 100 元", "there"), ("次年起", "there")]),
         ("「年费 100 元」、「次月起」", 1, &[("年费 100 元", "there"), ("次月起", "absent")]),
+        ("\"The fee is waived.\": \"Pay by June.\"", 1, &wrong),
+        ("“The fee is waived.”：“Pay by May.”", 0, &two),
+        ("\"The fee is waived.\"\"Pay by June.\"", 1, &wrong),
+        // What came of the worst of them came of the citation.
+        ("\"No fee.\" \"PAY BY MAY.\"", 1, &[("No fee.", "absent"), ("PAY BY MAY.", "nearly")]),
         // What follows in other marks, or behind a word, is somebody else's.
         ("\"The fee is waived.\" and \"Pay by June.\"", 0, &two[..1]),
         ("\"The fee is waived.\" “Pay by June.”", 0, &two[..1]),
         ("\"The fee is waived.\"\n\"Pay by June.\"", 0, &two[..1]),
         ("\"The fee is waived.\",\n\n\"Pay by June.\"", 0, &two[..1]),
-        ("\"The fee is waived.\"\"Pay by June.\"", 0, &two[..1]),
+        ("\"The fee is waived.\"\" Pay by June.\"", 0, &two[..1]),
     ] {
         let (ended, row) = checked(&world, &format!("See {cite} {behind}\n"));
         assert_eq!(ended, End::Exit(end), "{behind}: {row}");
@@ -76,6 +81,26 @@ fn e224_every_quote_behind_a_citation_is_compared() {
     world.write("work/text.md", text.as_bytes());
     let said = sh(&world, "evid check text.md");
     assert!(said.out().contains("Pay by June.") && !said.out().contains("\"The fee"), "{said:?}");
+}
+
+/// A colon says that the words follow. Behind a path that stands in marks itself, as a name in a
+/// record does, it says that of something else.
+#[test]
+fn words_behind_a_colon_are_those_of_the_citation() {
+    let world = world();
+    let cite = stored(&world, "fees.txt", "The fee is waived.\n");
+    for (text, end, words) in [
+        ("CITE: \"The fee is waived.\"", 0, "there"),
+        ("CITE: \"The fee is 45.\"", 1, "absent"),
+        ("`CITE`: \"The fee is 45.\"", 1, "absent"),
+        ("CITE#1：“The fee is 45.”", 1, "absent"),
+        ("> CITE:\n> \"The fee is 45.\"", 1, "absent"),
+        ("{\"CITE\": \"The fee is 45.\"}", 0, "none given"),
+        ("He wrote \"it is waived, CITE:\" and \"I paid\".", 0, "none given"),
+    ] {
+        let (ended, row) = checked(&world, &text.replace("CITE", &cite));
+        assert_eq!((ended, &row["words"]), (End::Exit(end), &Value::from(words)), "{text}: {row}");
+    }
 }
 
 /// In a list of citations the next one is no quote of the one before it.
