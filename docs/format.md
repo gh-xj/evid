@@ -63,14 +63,14 @@ reader takes each `notes.*@*.jsonl` that is no original; a line found twice is o
   a shell (there `'\''` is `'`). It ends where the name of an original does. What stands before
   `.evid/` is of it only if it ends in `/`, and starts at the folder of the text or one above. Else
   the nearest `.evid` with the digits is meant, where the text really is or above, not `~/.evid`.
-- Words stand in `"…"`, `“…”`, `「…」` or, in JSON, `\"…\"` (in them `\"` and pairs are marks), over
-  line ends too, less `>`, `|`, `//`, `# ` or, in `/* */`, `*` before each line. Before them blanks,
-  a backtick, `*_)]>）】》`, `:：` (path not alone in marks), one line end (JSON: `\n`; no list item). A
-  mark that no word touches closes if it touches the path, or one is open in its line. More in the
-  same marks may touch them (`""` before a word), or follow blanks, or any of `,;:/…、，；：` and `...`
-  and then one line end. All count if all close before an empty line. They are whole to a reader (no
-  `0` in `10`; blanks are one, by Chinese none; `''` is `'` too) in the lines named; if no `#` names
-  any, anywhere, or (in doubt; no lone ASCII word) in script or tag.
+- Words stand in `"…"`, `“…”`, `「…」` (in them `\"` and pairs are marks), over line ends, less `>`,
+  `|`, `//`, `# ` or, in `/* */`, `*` before each line; in a string (`\"`, or `\` and a mark open)
+  or a cell of CSV (`""`) once decoded. Before them blanks, a backtick, `*_)]>）】》`, `:：` (not behind
+  `"PATH"`), one line end, no list item. A mark before no letter or digit closes if one is open in
+  its line (`12"` opens none), or between path and blank, `,` etc. More in the same marks touch them
+  (a letter behind) or follow blanks or `,;:/…、，；：`, `...`, then one line end. All count if all
+  close before an empty line. They are whole (no `0` in `10`; blanks are one, by Chinese none; `''`
+  is `'`) in the lines named, else anywhere; in doubt (no lone ASCII word) in script or tag.
 - The digits decide, the path only leads: where nothing lies, or other bytes, any original of that
   store is meant that has them, or where one with a note was *moved*. Sixteen zeros are an example.
 
