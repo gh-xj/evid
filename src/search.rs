@@ -77,6 +77,7 @@ enum Loose {
     Time,
     Whom,
     Place,
+    Path,
     Words,
 }
 
@@ -197,6 +198,7 @@ impl Asks {
         let has_it = match loose {
             Loose::Nothing | Loose::Version => true,
             Loose::Border | Loose::Data | Loose::Words => !self.words.is_empty(),
+            Loose::Path => !self.words.is_empty() || !self.from.is_empty(),
             Loose::Time => self.when.is_some(),
             Loose::Whom => !self.from.is_empty(),
             Loose::Place => !self.place.as_str().is_empty(),
@@ -271,15 +273,22 @@ impl Asks {
     /// things once more, but where it is known what it will find.
     fn nearly(&self, story: &Story, found: &Found, mut outside: Option<Found>) -> Vec<Row> {
         let mut rows = Vec::new();
-        for loose in
-            [Loose::Version, Loose::Border, Loose::Data, Loose::Time, Loose::Whom, Loose::Place]
-        {
+        for loose in [
+            Loose::Version,
+            Loose::Border,
+            Loose::Data,
+            Loose::Time,
+            Loose::Whom,
+            Loose::Place,
+            Loose::Path,
+        ] {
             let Some(asks) = self.loosened(loose) else { continue };
             let more = match loose {
                 Loose::Border if found.near < Near::Inside => None,
                 Loose::Time | Loose::Whom if found.near < Near::There => None,
                 Loose::Data => Some(asks.pass_over(story, found.pages.clone())),
                 Loose::Place => outside.take(),
+                Loose::Path => Some(asks.pass_over(story, asks.by_path(&found.things))),
                 Loose::Nothing
                 | Loose::Version
                 | Loose::Border
@@ -340,6 +349,17 @@ impl Asks {
         let is_in_reach = each(&story.things, |thing| self.is_in_reach(story, thing));
         let things = story.things.iter().zip(is_in_reach).filter(|(_, is_in_reach)| *is_in_reach);
         story.once(things.map(|(thing, _)| thing).collect())
+    }
+
+    /// Those of some things that came from a path which has one of the words, or the sender.
+    fn by_path<'a, 's>(&self, things: &[&'a Thing<'s>]) -> Vec<&'a Thing<'s>> {
+        let has_some = |path: &str| {
+            let seen = find(path, &[0], &self.words).remove(&0).unwrap_or_default();
+            seen.whole != 0 || !self.from.is_empty() && folded(path).contains(&self.from)
+        };
+        let is_it =
+            |thing: &&&Thing| thing.looks.iter().any(|look| has_some(look.line.get("path")));
+        things.iter().filter(is_it).copied().collect()
     }
 
     fn pass<'a, 's>(&self, story: &'a Story<'s>) -> Found<'a, 's> {
@@ -440,6 +460,7 @@ impl Asks {
             Loose::Time => "at another time",
             Loose::Whom => "from somebody else",
             Loose::Place => "in another place",
+            Loose::Path => "by the path from which it came",
             Loose::Words => "only some of the words",
         };
         self.choose(found);
@@ -489,7 +510,9 @@ impl Asks {
     fn read(&self, story: &Story, thing: &Thing) -> (usize, Vec<Hit>, Near, Known) {
         let mut told = format!("{} {}", thing.at.place, thing.at.file.given());
         for look in &thing.looks {
-            for key in ["name", "from", "by", "ran", "quote"] {
+            // A path has the folders of all in it: it counts where nothing else is found.
+            let path = (self.loose == Loose::Path).then_some("path");
+            for key in ["name", "from", "by", "ran", "quote"].into_iter().chain(path) {
                 let list = look.line.list(key).join(" ");
                 told.push_str(&format!(" {} {list}", look.line.get(key)));
             }
@@ -683,7 +706,8 @@ impl Asks {
             | Loose::Data
             | Loose::Time
             | Loose::Whom
-            | Loose::Place => self.near(seen, told) == Near::There,
+            | Loose::Place
+            | Loose::Path => self.near(seen, told) == Near::There,
         }
     }
 
@@ -718,12 +742,13 @@ impl Asks {
             (is_from(&own.whom) || is_from(whom)) != (self.loose == Loose::Whom)
                 && holds(own.time.as_ref().unwrap_or(time)) != (self.loose == Loose::Time)
         };
-        let looks = thing.looks.iter().map(|look| (look.line.get("from"), look.time));
+        let key = if self.loose == Loose::Path { "path" } else { "from" };
+        let looks = thing.looks.iter().map(|look| (look.line.get(key), look.time));
         let none = thing.looks.is_empty().then(|| ("", thing.time()));
         let looks = looks.chain(none).filter(fits);
         let (whom, at) = looks.min_by_key(|(_, time)| (self.far(time), Reverse(*time)))?;
         // What stands in the row of the thing is its last hand-over.
-        let is_other = own.time.is_none() && !at.is_same(&thing.time());
+        let is_other = own.time.is_none() && !at.is_same(&thing.time()) || key == "path";
         let from = if whom.is_empty() { String::new() } else { format!(" from {}", bare(whom)) };
         let came =
             if is_other { format!("it came{from} on {}", at.short()) } else { String::new() };

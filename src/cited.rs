@@ -2,6 +2,7 @@
 //! words that stand behind it stand in it? What else is worth knowing is said beside.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -11,9 +12,9 @@ use serde_json::{Value, json};
 use crate::answer::{Answer, Missed, Row, many, once};
 use crate::args::Asked;
 use crate::bytes::{self, is_placeholder};
-use crate::cite::{self, Cite, Found, Kind, Words, quoted};
+use crate::cite::{self, Cite, Found, Kind, STORE, Words, quoted};
 use crate::intake::Files;
-use crate::listed::{self, Listed};
+use crate::listed::{self, Listed, Looked};
 use crate::name::{Original, Place, is_digits};
 use crate::scope::{Scope, bare};
 use crate::shelf::Shelf;
@@ -66,8 +67,10 @@ impl Relied {
     }
 
     fn of(each: Vec<(String, Held)>) -> Relied {
-        // One that does not hold is a no, whatever could not be looked at.
-        let worst = each.iter().max_by_key(|(_, held)| (held.exit == Exit::No, held.exit));
+        // One that does not hold is a no, whatever could not be looked at; and one that is not there
+        // is worse than one that nearly is.
+        let rank = |held: &Held| (held.exit == Exit::No, held.exit, held.word == "absent");
+        let worst = each.iter().max_by_key(|(_, held)| rank(held));
         let (exit, word) =
             worst.map_or((Exit::Yes, "none given"), |(_, held)| (held.exit, held.word));
         let not = each.iter().filter(|(_, held)| !held.why.is_empty());
@@ -162,10 +165,9 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         Ok(understood) => understood,
         Err(answer) => return answer,
     };
-    let (mut missed, mut said, mut mute, mut cut) = (files.missed, Vec::new(), 0, 0);
-    let mut rows = Vec::new();
+    let (mut missed, mut mute, mut sorted) = (files.missed, 0, Sorted::default());
     for (path, what) in files.passed {
-        said.push((format!("not read, it is {what}"), path.display().to_string()));
+        sorted.say(&format!("not read, it is {what}"), path.display());
     }
     // Each file once, however many of the paths lead to it.
     let real = files.found.into_iter().map(|(path, _)| (fs::canonicalize(&path), path));
@@ -182,52 +184,77 @@ pub fn run(asked: &Asked<'_>) -> Answer {
     texts.sort_by(|a, b| a.name.cmp(&b.name));
     let shelves = shelves(&texts);
     let stories = shelves.iter().map(|(at, shelf)| (at.as_path(), Story::of(shelf))).collect();
-    let mut cites = Vec::new();
     for text in &texts {
-        for one in &text.found {
-            let at = format!("{}:{}", text.name, one.line);
-            match &one.kind {
-                Kind::NotWhole(path) => {
-                    let why = "not checked: it names no original, which has 16 digits";
-                    said.push((why.to_owned(), format!("{at} {path}")));
-                    rows.push(json!({"at": at, "cite": null, "path": path, "why": why}));
-                    cut += 1;
-                }
-                Kind::Cite(cite) if cite.file.digits.bytes().all(|digit| digit == b'0') => {
-                    let why = "not checked: sixteen zeros are an example";
-                    said.push((why.to_owned(), format!("{at} {}", cite.path())));
-                    rows.push(json!({"at": at, "cite": null, "path": cite.path(), "why": why}));
-                }
-                Kind::Cite(cite) => {
-                    if !one.odd.is_empty() {
-                        let why =
-                            "names no line, as #88 and #120-134 do: the whole of it was meant";
-                        said.push((why.to_owned(), format!("{at} {}", one.odd)));
-                    }
-                    cites.push((at, text, cite, &one.words));
-                }
-            }
-        }
-        if !text.found.iter().any(|one| matches!(one.kind, Kind::Cite(_))) {
-            said.push(("no citation is in it".to_owned(), text.name.clone()));
-            rows.push(json!({"at": text.name, "cite": null}));
-        }
+        sorted.sort(text);
     }
+    let looked = Looked::default();
     let follow = |(at, text, cite, words): &(String, &Text, &Cite, &Words)| {
-        let one = follow(&stories, &text.folder, cite, words)?;
+        let one = follow((&stories, &looked), &text.folder, cite, words)?;
         Some((at.clone(), cite.path(), one))
     };
     // Digits alone that nothing here has are no citation: of these nothing came.
-    let followed = each(&cites, follow).into_iter().flatten().collect();
-    let mut answer = verdict(asked, (texts.len(), cut), followed, said);
+    let followed = each(&sorted.cites, follow).into_iter().flatten().collect();
+    let mut answer = verdict(asked, (texts.len(), sorted.cut.len()), followed, sorted.said);
     answer.aside.extend((mute > 0).then(|| format!("no text: {}", many(mute, "file"))));
     let web = web(&texts, &stories);
     let none =
         web.iter().map(|(web, _)| ("nothing stored came from it".to_owned(), web.to_string()));
     answer.aside.extend(once(none));
     let web = web.into_iter().map(|(web, at)| json!({"at": at, "cite": null, "from": web}));
-    let rows: Vec<Row> = rows.into_iter().chain(web).map(Row::unsaid).collect();
+    let rows: Vec<Row> = sorted.rows.into_iter().chain(web).map(Row::unsaid).collect();
+    missed.extend(sorted.cut);
     answer.with(rows).missing(missed, Exit::Yes)
+}
+
+/// What stands in the texts: citations to follow, those that are not whole, and what is said of
+/// all else.
+#[derive(Default)]
+struct Sorted<'t> {
+    cites: Vec<(String, &'t Text, &'t Cite, &'t Words)>,
+    cut: Vec<Missed>,
+    rows: Vec<Value>,
+    said: Vec<(String, String)>,
+}
+
+impl<'t> Sorted<'t> {
+    fn say(&mut self, what: &str, of: impl Display) {
+        self.said.push((what.to_owned(), of.to_string()));
+    }
+
+    fn sort(&mut self, text: &'t Text) {
+        for one in &text.found {
+            let at = format!("{}:{}", text.name, one.line);
+            match &one.kind {
+                Kind::Other(path) if is_cut(text, one, path) => {
+                    let why = "a citation that is not whole: an original has 16 digits";
+                    self.cut.push(Missed::new(format!("{at} {path}"), why));
+                    self.rows.push(json!({"at": at, "cite": null, "path": path, "why": why}));
+                }
+                Kind::Other(path) => {
+                    let what = "no citation, only a place, or a file of evid's own";
+                    self.say(what, format!("{at} {path}"));
+                    self.rows.push(json!({"at": at, "cite": null, "place": path}));
+                }
+                Kind::Cite(cite) if cite.file.digits.bytes().all(|digit| digit == b'0') => {
+                    let (path, why) = (cite.path(), "not checked: sixteen zeros are an example");
+                    self.say(why, format!("{at} {path}"));
+                    self.rows.push(json!({"at": at, "cite": null, "path": path, "why": why}));
+                }
+                Kind::Cite(cite) => {
+                    if !one.odd.is_empty() {
+                        let why =
+                            "names no line, as #88 and #120-134 do: the whole of it was meant";
+                        self.say(why, format!("{at} {}", one.odd));
+                    }
+                    self.cites.push((at, text, cite, &one.words));
+                }
+            }
+        }
+        if !text.found.iter().any(|one| matches!(one.kind, Kind::Cite(_))) {
+            self.say("no citation is in it", &text.name);
+            self.rows.push(json!({"at": text.name, "cite": null}));
+        }
+    }
 }
 
 /// Counts what came of all citations, for the first sentence and for a gate.
@@ -252,7 +279,7 @@ fn counted(
     } else {
         let (there, none) = (held("there"), held("none given"));
         let words = format!("words there: {there}, no words given: {none}");
-        let some = [(doubtful, "with a doubt"), (cut, "not whole, and not checked")];
+        let some = [(doubtful, "with a doubt"), (cut, "not whole")];
         let some = some.iter().filter(|(count, _)| *count > 0);
         let some: String = some.map(|(count, what)| format!(", {what}: {count}")).collect();
         let all = many(all, "citation");
@@ -279,12 +306,11 @@ fn verdict(
     let mute = followed.iter().filter(|(.., one)| one.words.word == "none given");
     let mute: Vec<&String> = mute.map(|(at, ..)| at).collect();
     if mute.len() <= NAMED {
-        said.extend(mute.into_iter().map(|at| ("no words stand behind it".to_owned(), at.clone())));
+        let why = "no words right behind it, so none were compared";
+        said.extend(mute.into_iter().map(|at| (why.to_owned(), at.clone())));
     } else {
-        said.push((
-            "no words stand behind them (--json names each)".to_owned(),
-            many(mute.len(), "citation"),
-        ));
+        let why = "no words right behind them, so none were compared (--json names each)";
+        said.push((why.to_owned(), many(mute.len(), "citation")));
     }
     let (mut rows, mut missed) = (Vec::new(), Vec::new());
     for (at, cite, one) in followed {
@@ -341,11 +367,14 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
         let (path, text) = (Path::new(word), cite::standing(word));
         let found = cite::find(&text);
         let is_cite = matches!(found.as_slice(), [Found { kind: Kind::Cite(_), .. }]);
-        let is_inside = path.components().any(|part| part.as_os_str() == FOLDER);
+        let real = fs::canonicalize(path).unwrap_or(path.to_owned());
+        let is_inside = |path: &Path| path.components().any(|part| part.as_os_str() == FOLDER);
+        let (is_there, is_inside) = (path.exists(), is_inside(path) || is_inside(&real));
         let place = || {
-            Some(what::spot(word).ok()?).filter(|spot| {
-                (is_inside || !path.exists()) && spot.place.folder(&spot.store.root).is_dir()
-            })
+            let spot =
+                what::spot(word).ok().or_else(|| what::spot(&real.to_string_lossy()).ok())?;
+            let is_place = spot.place.folder(&spot.store.root).is_dir();
+            Some(spot).filter(|_| (is_inside || !is_there) && is_place)
         };
         if word == "-" {
             let mut text = Vec::new();
@@ -353,7 +382,7 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
             read.map_err(|why| Answer::unseen(format!("standard input: {why}")))?;
             let text = written(&text).unwrap_or_default();
             texts.push(Text::new("standard input", &folder, &text));
-        } else if is_cite && (is_inside || !path.exists()) {
+        } else if is_cite && (is_inside || !is_there) {
             // A shell takes the marks off words that stand alone.
             let is_bare = found.iter().all(|one| one.words == Words::None);
             let is_said = |next: &&str| {
@@ -366,6 +395,9 @@ fn understood(words: &[&str]) -> Result<(Vec<Text>, Files), Answer> {
         } else if let Some(spot) = place() {
             let place = what::shell_path(&spot.place.folder(&spot.store.root));
             return Err(Answer::refused(format!("this is a place: write evid check --in {place}")));
+        } else if !is_there && cite::find(word).iter().any(|one| matches!(one.kind, Kind::Cite(_)))
+        {
+            texts.push(Text::new("the command line", &folder, word));
         } else {
             files.find(path, &Place::default());
         }
@@ -400,6 +432,16 @@ fn of_file(real: &Path, path: &Path) -> Result<Option<Text>, String> {
     Ok(written(&bytes).map(|text| Text::new(path.display(), folder, &text)))
 }
 
+/// Whether a path in a text that names no original was to name one: some of the digits stand in it,
+/// or a line or words behind it, or it is called as a file is, and no folder there is.
+fn is_cut(text: &Text, one: &Found, path: &str) -> bool {
+    let has_more = one.words != Words::None || !one.odd.is_empty();
+    let (store, place) = path.split_once(STORE).unwrap_or_default();
+    let is_folder = |store: &Store| store.root.join(place).is_dir();
+    let is_place = || stores(&format!("{store}{FOLDER}"), &text.folder).iter().any(is_folder);
+    has_more || cite::has_cut_digits(path) || cite::has_ending(path) && !is_place()
+}
+
 /// The stores that a citation in this folder may mean, the nearest first. Digits that stand
 /// alone may be of any above it, or of the one at home. A path starts at this folder or at one
 /// above it: the texts of a repository name what lies in it from its top.
@@ -422,7 +464,7 @@ fn shelves(texts: &[Text]) -> BTreeMap<PathBuf, Shelf> {
         for one in &text.found {
             let digits = match &one.kind {
                 Kind::Cite(cite) => Some(&cite.file.digits),
-                Kind::NotWhole(_) => None,
+                Kind::Other(_) => None,
             };
             // In a list, what stands behind a citation may be another one, by its digits alone.
             let words = if let Words::Some(words) = &one.words { words.as_slice() } else { &[] };
@@ -431,7 +473,7 @@ fn shelves(texts: &[Text]) -> BTreeMap<PathBuf, Shelf> {
         }
         let cites = text.found.iter().filter_map(|one| match &one.kind {
             Kind::Cite(cite) => Some(cite.store.as_str()),
-            Kind::NotWhole(_) => None,
+            Kind::Other(_) => None,
         });
         ways.extend(cites.chain([""]).map(|store| (text.folder.as_path(), store)));
     }
@@ -445,7 +487,12 @@ fn shelves(texts: &[Text]) -> BTreeMap<PathBuf, Shelf> {
 }
 
 /// Follows one citation from this folder. `None`: digits that nothing here has.
-fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Option<Followed> {
+fn follow(
+    (stories, looked): (&Stories, &Looked),
+    folder: &Path,
+    cite: &Cite,
+    words: &Words,
+) -> Option<Followed> {
     let original = Original { place: Place::there(&cite.place), file: cite.file.clone() };
     let stores = stores(&cite.store, folder);
     let ways = stores.iter().filter_map(|store| stories.get(store.root.as_path()));
@@ -500,7 +547,7 @@ fn follow(stories: &Stories, folder: &Path, cite: &Cite, words: &Words) -> Optio
         }
     }
     let mut exit = words.exit;
-    for Listed { path, found } in listed::files(story, thing) {
+    for Listed { path, found } in listed::files(story, thing, looked) {
         let (ends, why) = found.map_or_else(|not| (not.exit, not.why), |said| (Exit::Yes, said));
         facts.push(Fact::new("", Value::Null, format!("it speaks of {path}: {why}")));
         exit = if exit == Exit::Yes || ends == Exit::No { ends } else { exit };
@@ -526,7 +573,7 @@ fn own(ways: &[&Story], words: &Words) -> Words {
 
 /// How a citation leads to the path where the bytes lie: in words, and in one for a program.
 /// `instead` tells why they are not read where the thing itself lies, if they are not.
-fn way(
+pub fn way(
     story: &Story,
     original: &Original,
     there: &str,

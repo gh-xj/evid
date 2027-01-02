@@ -211,10 +211,10 @@ fn a_kill_at_a_line_lands_while_the_command_is_still_at_work() {
 fn a_kill_after_some_milliseconds_lands_then_and_not_before() {
     let world = World::empty();
     let started = Instant::now();
-    let said = kill_after(world.sh("work", "echo begun; exec sleep 10"), 300);
+    let said = kill_after(world.sh("work", "echo begun; exec sleep 10"), 1000);
     assert_eq!((said.out(), said.end), ("begun\n", End::KILLED), "{said:?}");
     let took = started.elapsed();
-    assert!(Duration::from_millis(300) <= took && took < Duration::from_secs(5), "{took:?}");
+    assert!(Duration::from_millis(1000) <= took && took < Duration::from_secs(5), "{took:?}");
 }
 
 #[test]

@@ -28,6 +28,8 @@ struct Mistake {
     file: String,
     /// The name that was asked for.
     name: String,
+    /// The line that is meant calls something a mistake itself: that is taken back.
+    is_back: bool,
 }
 
 pub fn run(asked: &Asked<'_>) -> Answer {
@@ -54,7 +56,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         }
     }
     let mut answer = Answer::new(Exit::Yes, None);
-    for Mistake { store, named, file, name } in mistakes {
+    for Mistake { store, named, file, name, is_back } in mistakes {
         let what = |(_, path, id): &(String, String, String)| {
             if id.is_empty() { path.clone() } else { id.clone() }
         };
@@ -93,8 +95,12 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         }
         for (one, (_, line)) in named.iter().zip(&lines) {
             let back = shell_path(&store.root.join(id_in(line)));
-            let done = format!("noted as a mistake: {}. It stays, and says so", what(one));
-            answer.aside.push(format!("{done}; to take that back: evid add {back} --wrong WHY"));
+            let done = if is_back {
+                format!("taken back: what line {} says of {file} counts no more", what(one))
+            } else {
+                format!("noted as a mistake: {}. It stays, and says so", what(one))
+            };
+            answer.aside.push(format!("{done}; to undo that: evid add {back} --wrong WHY"));
         }
     }
     answer
@@ -111,7 +117,9 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
         let is_it = |wrong: &(&Line, &Line)| wrong.0.id() == id;
         let is_known = story.is_void(&folder, &noted.line)
             || story.things.iter().any(|thing| thing.wrong.iter().any(is_it));
-        let mistake = Mistake { store, named: [(folder, file.clone(), id)].into(), file, name };
+        let (named, is_back) =
+            ([(folder, file.clone(), id)].into(), noted.line.kind == Kind::Wrong);
+        let mistake = Mistake { store, named, file, name, is_back };
         return if is_known { Err(known(digits)) } else { Ok(mistake) };
     }
     let (value, things, paths) = match meant {
@@ -166,7 +174,7 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
     let ids = looks.into_iter().filter(|line| line.at > now || !is_all);
     let ids = ids.filter_map(|line| Some(standing(shelf, shelf.noted(line.id())?, &value)));
     let named = paths.chain(ids).collect();
-    Ok(Mistake { store, named, file: value, name })
+    Ok(Mistake { store, named, file: value, name, is_back: false })
 }
 
 /// The folder in whose notes a line stands, the path there of which it tells, and its id: at a

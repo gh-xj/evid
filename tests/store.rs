@@ -1363,3 +1363,78 @@ fn the_sum_counts_what_was_not_stored_and_nothing_else() {
     let said = run(world.sh("work", line));
     assert!(said.err().contains("3 new, 0 already here, 1 not stored"), "{said:?}");
 }
+
+// Words that are named while several things are stored in one go are confirmed if one of the things
+// has them, are kept with each thing that has them and with no other, and leave no doubt on the
+// others
+#[test]
+fn e914_words_relied_on_stay_with_those_things_that_have_them() {
+    let world = project();
+    world.write("work/ask.sh", b"printf 'available %s\n' 1,204.50; echo 'late today' >&2\n");
+    for (name, text) in [("a", "one\n"), ("b", "two\n"), ("c", "one and two\n")] {
+        world.write(&format!("work/f/{name}.txt"), text.as_bytes());
+    }
+    let words = "available 1,204.50";
+    let asked = ["ask.sh", "--in", "T-1", "--name", "balance.txt", "--quote", words];
+    let asked = [&["add"][..], &asked, &["--", "sh", "ask.sh"]].concat();
+    let folder = ["add", "f", "--in", "T-2", "--quote", "one", "--quote", "two"];
+    for (line, place, expected) in [
+        (
+            &asked[..],
+            "T-1",
+            vec![("ask", vec![]), ("balance", vec![words]), ("balance-STDERR", vec![])],
+        ),
+        (&folder, "T-2", vec![("a", vec!["one"]), ("b", vec!["two"]), ("c", vec!["one", "two"])]),
+    ] {
+        let said = evid(&world, line);
+        assert_eq!(said.end, End::Exit(0), "{said:?}");
+        for (line, (_, words)) in said.out().lines().zip(&expected) {
+            assert_eq!(line.contains('"'), !words.is_empty(), "{said:?}");
+        }
+        let mut kept = things(&evid(&world, &["ls", place, "--json"]));
+        kept.sort_by_key(|thing| thing["file"].as_str().unwrap().to_owned());
+        let kept: Vec<(String, Value)> = kept
+            .iter()
+            .map(|thing| (thing["name"].as_str().unwrap().to_owned(), thing["quote"].clone()))
+            .collect();
+        for (name, words) in expected {
+            let of_it = kept
+                .iter()
+                .find(|(own, _)| own.trim_end_matches(".txt").trim_end_matches(".sh") == name);
+            let quoted = &of_it.unwrap_or_else(|| panic!("{name}: {kept:?}")).1;
+            let quoted = quoted.as_array().cloned().unwrap_or_default();
+            assert_eq!(quoted, words, "{name}: {kept:?}");
+        }
+        let later = evid(&world, &["check", "--in", place, "--json"]);
+        assert_eq!((later.end, &later.json()["doubtful"]), (End::Exit(0), &Value::from(0)));
+    }
+}
+
+// of a command, its output or its errors have to have them, whatever the files stored along with
+// it say; and if nothing has them, the answer is no and a doubt stays.
+#[test]
+fn e914_words_that_only_the_script_has_or_nothing_has_are_a_no_and_leave_a_doubt() {
+    let world = project();
+    world.write("work/ask.sh", b"echo closed # not: available 12\n");
+    world.write("work/a.txt", b"one\n");
+    world.write("work/b.txt", b"two\n");
+    for (line, place, doubtful) in [
+        (&["ask.sh", "--quote", "available 12", "--", "sh", "ask.sh"][..], "T-1", 1),
+        (&["a.txt", "b.txt", "--quote", "three"], "T-2", 2),
+        (&["a.txt", "b.txt", "--quote", "one", "--quote", "three"], "T-3", 2),
+    ] {
+        let said = evid(&world, &[&["add", "--in", place], line].concat());
+        assert_eq!(said.end, End::Exit(1), "{said:?}");
+        let later = evid(&world, &["check", "--in", place, "--json"]);
+        assert_eq!(later.json()["doubtful"], doubtful, "{place}: {later:?}");
+        let all = things(&later);
+        let is_script = |thing: &Value| thing["cite"].as_str().unwrap().contains("/ask.");
+        assert!(!all.iter().any(is_script), "{later:?}");
+    }
+    // Before anything is stored, and run, a trial says the same of files; of a command nobody knows.
+    let trial =
+        |line: &[&str]| evid(&world, &[&["add", "--in", "T-4", "--dry-run"], line].concat());
+    assert_eq!(trial(&["a.txt", "b.txt", "--quote", "one"]).end, End::Exit(0));
+    assert_eq!(trial(&["a.txt", "b.txt", "--quote", "three"]).end, End::Exit(1));
+    assert_eq!(trial(&["a.txt", "--quote", "closed", "--", "sh", "ask.sh"]).end, End::Exit(0));
+}

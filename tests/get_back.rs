@@ -702,3 +702,19 @@ fn e054_a_mark_on_a_thing_in_a_renamed_place_takes_effect_or_is_no_success() {
     let after = first(&evid(&world, &["cat", &there, "--json"]));
     assert!(marked.end != End::Exit(0) || after["wrong"] == "superseded", "{marked:?} {after}");
 }
+
+/// Good bytes from another place stand in for damaged ones at the place that was asked for. That
+/// is said, and where they lie: else nobody looks after the damaged file.
+#[test]
+fn a_whole_copy_that_stands_in_for_a_damaged_original_is_named() {
+    let world = world();
+    let asked = keep(&world, "T-1", "a.txt", b"one\n");
+    let other = keep(&world, "T-2", "a.txt", b"one\n");
+    let sound = evid(&world, &["cat", &asked]);
+    world.flip_bit(&format!("work/{asked}"), 3);
+
+    let said = evid(&world, &["cat", &asked]);
+
+    assert_eq!((said.end, said.out()), (End::Exit(0), "one\n"), "{said:?}");
+    assert!(said.err().contains(&other) && !sound.err().contains(&other), "{said:?}");
+}

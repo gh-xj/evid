@@ -1311,3 +1311,40 @@ fn bytes_that_came_soundly_after_a_mistake_raise_no_doubt_elsewhere() {
     let again = evid(&world, "add in/logo.png --in T-1 --when now");
     assert_eq!((again.end, doubts()), (End::Exit(0), 0));
 }
+
+/// Before it is written down a sentence can be checked as it is: an argument that is no file, and
+/// in which a citation stands, is a text. The path of a place is none, in whatever way it is given.
+#[test]
+fn an_argument_with_citations_in_it_is_a_text_and_a_path_to_a_place_is_none() {
+    let world = world();
+    let (one, two) = (keep(&world, "T-1", "a.txt", b"red\n"), keep(&world, "T-1", "b.txt", b"2\n"));
+    for (text, end, count) in [
+        (format!("paid, see {one} \"red\""), 0, 1),
+        (format!("{one} \"red\" {two} \"2\""), 0, 2),
+        (format!("{one} \"red\", {two} \"3\""), 1, 2),
+    ] {
+        let said = run(world.evid("work", ["check", &text, "--json"]));
+        assert_eq!((said.end, things(&said).len()), (End::Exit(end), count), "{text}: {said:?}");
+    }
+    for place in [".evid/T-1/..", ".evid/T-1/../T-1", "./.evid/T-1"] {
+        assert_eq!(evid(&world, &format!("check {place}")).end, End::Exit(2), "{place}");
+    }
+}
+
+/// A place of which half was called a mistake does not look like one in which all holds.
+#[test]
+fn a_check_counts_what_was_called_a_mistake() {
+    let world = world();
+    let one = keep(&world, "T-1", "a.txt", b"one\n");
+    keep(&world, "T-1", "b.txt", b"two\n");
+    let before = evid(&world, "check --in T-1").out().to_owned();
+    let marked = run(world.evid("work", ["add", &one, "--wrong", "of another page"]));
+    assert_eq!(marked.end, End::Exit(0), "{marked:?}");
+
+    let said = evid(&world, "check --in T-1");
+
+    assert_eq!(said.end, End::Exit(0), "{said:?}");
+    let first = |said: &str| said.lines().next().unwrap().to_owned();
+    assert!(first(said.out()).contains("mistake: 1"), "{said:?}");
+    assert!(!first(&before).contains("mistake"), "{before}");
+}

@@ -537,3 +537,18 @@ fn a_list_of_which_no_note_tells_is_looked_at_as_far_as_it_goes() {
     stored(&world, "T-3", "a.txt", "one\n");
     ends(&world, "evid check --in T-2", 0);
 }
+
+/// A list that was handed on from one place of a store to another still speaks of the folder from
+/// which it first came.
+#[test]
+fn a_list_that_went_on_to_another_place_is_looked_at_where_it_first_lay() {
+    let world = world();
+    world.write("tapes/a.mov", b"one\n");
+    ends(&world, "cd ../tapes && shasum -a 256 a.mov > SUMS", 0);
+    let first =
+        ends(&world, "evid add ../tapes/SUMS --in T-1 --from me", 0).out().trim().to_owned();
+    ends(&world, &format!("evid add {first} --in T-2 --from me"), 0);
+    ends(&world, "evid check --in T-2", 0);
+    world.flip_bit("tapes/a.mov", 3);
+    ends(&world, "evid check --in T-2", 1);
+}

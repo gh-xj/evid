@@ -849,3 +849,26 @@ fn e913_where_the_place_has_none_the_best_of_elsewhere_are_not_all_from_one_fold
     assert_eq!(of(&cites, ".evid/mail/fees/letter.").len(), 1, "{cites:?}");
     assert_eq!(of(&cites, ".evid/T-12/fee-table.").len(), 1, "{cites:?}");
 }
+
+// A search for the name of a folder or file from which a thing once came, where nothing else has
+// that word, names the thing and says that only the path fits; and that is not counted as found.
+#[test]
+fn e915_the_folder_from_which_a_thing_came_leads_to_it_and_is_no_hit() {
+    let world = world();
+    world.folder("work/lease-2031");
+    let scan = keep(&world, "T-1", "lease-2031/scan.txt", b"3 rooms\n");
+    keep(&world, "T-1", "note.txt", b"2 rooms\n");
+
+    let said = search(&world, "lease-2031");
+
+    assert_eq!((said.end, hits(&said)), (End::Exit(1), Vec::new()), "{said:?}");
+    let all = list(&said, "things");
+    let cites: Vec<&str> = all.iter().map(|thing| text(thing, "cite")).collect();
+    assert_eq!(cites, [scan.as_str()], "{said:?}");
+    assert!(!text(&all[0], "loosened").is_empty(), "{said:?}");
+    // With a word of its text too; and what has the words itself stands alone.
+    let both = evid(&world, &["search", "rooms", "lease-2031", "--json"]);
+    assert_eq!((both.end, list(&both, "things").len()), (End::Exit(1), 1), "{both:?}");
+    let plain = list(&search(&world, "rooms"), "things");
+    assert!(plain.len() == 2 && plain.iter().all(|thing| thing["loosened"] == ""), "{plain:?}");
+}

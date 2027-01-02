@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::answer::{Answer, Missed, Row, many, once};
 use crate::args::Asked;
 use crate::day::{Due, Moment};
-use crate::listed::{self, Listed};
+use crate::listed::{self, Listed, Looked};
 use crate::name::Place;
 use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
@@ -65,17 +65,16 @@ struct Counts {
     listed: usize,
     bad: usize,
     unseen: usize,
+    mistakes: usize,
     taken_out: usize,
 }
 
 impl Counts {
     /// The sentence that is the whole answer, and its verdict.
     fn sum(&self, of: &str) -> (Exit, String) {
-        let taken = if self.taken_out > 0 {
-            format!("; taken out: {}", self.taken_out)
-        } else {
-            String::new()
-        };
+        let more = [(self.mistakes, "called a mistake"), (self.taken_out, "taken out")];
+        let more = more.iter().filter(|(count, _)| *count > 0);
+        let more: String = more.map(|(count, what)| format!("; {what}: {count}")).collect();
         let listed = if self.listed > 0 {
             format!(" and {} listed by hash", many(self.listed, "file"))
         } else {
@@ -83,14 +82,14 @@ impl Counts {
         };
         let all = many(self.originals, "original") + &listed;
         match (self.originals, self.bad, self.unseen) {
-            (0, ..) => (Exit::CouldNot, format!("there is nothing in {of} to check{taken}")),
+            (0, ..) => (Exit::CouldNot, format!("there is nothing in {of} to check{more}")),
             (_, 0, 0) => {
                 let bytes = size(self.bytes);
-                (Exit::Yes, format!("{of}: {all}, there and unchanged, {bytes}{taken}"))
+                (Exit::Yes, format!("{of}: {all}, there and unchanged, {bytes}{more}"))
             }
             (_, bad, unseen) => {
                 let first = format!("{of}: {all}, {bad} not as they came, {unseen} not seen");
-                (if bad > 0 { Exit::No } else { Exit::Yes }, first + &taken)
+                (if bad > 0 { Exit::No } else { Exit::Yes }, first + &more)
             }
         }
     }
@@ -105,9 +104,10 @@ fn whole(story: &Story, place: &Place) -> Answer {
     // bytes is said where it lies.
     let (moved, things): (Vec<&Thing>, Vec<&Thing>) = all
         .partition(|thing| matches!(&thing.lies, Lies::Moved(path) if !files.insert(path.clone())));
+    let looked = Looked::default();
     let seen = each(&things, |thing| {
         let not = harm(story, thing);
-        let listed = if not.is_none() { listed::files(story, thing) } else { Vec::new() };
+        let listed = if not.is_none() { listed::files(story, thing, &looked) } else { Vec::new() };
         (not, listed)
     });
     let (mut rows, mut missed, mut there) = (Vec::new(), Vec::new(), moved);
@@ -118,6 +118,7 @@ fn whole(story: &Story, place: &Place) -> Answer {
             continue;
         }
         counts.originals += 1;
+        counts.mistakes += usize::from(thing.is_mistake());
         counts.listed += listed.len();
         let mut bad = Vec::new();
         if let Some(not) = not {

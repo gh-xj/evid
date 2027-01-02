@@ -3,12 +3,17 @@
 //! leads: the digits decide, and the store may have the bytes itself.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::bytes::{self, NotRead, Prefix, open_plain};
 use crate::name::Original;
 use crate::note::Line;
+use crate::scope::Scope;
+use crate::shelf::Shelf;
+use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
 use crate::tell::Not;
 
@@ -17,6 +22,24 @@ use crate::tell::Not;
 pub struct Listed {
     pub path: String,
     pub found: Result<String, Not>,
+}
+
+/// What came of each file that was looked at, by its path and its hash. Many lists may name it, as
+/// the versions of one do, and it is read once.
+#[derive(Default)]
+pub struct Looked(Mutex<BTreeMap<(OsString, String), Look>>);
+
+/// Whoever comes first looks, and the others wait for that.
+type Look = Arc<OnceLock<Result<(), Not>>>;
+
+impl Looked {
+    fn look(&self, path: &Path, hash: &Prefix) -> Result<(), Not> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = Arc::clone(all.entry((path.into(), hash.to_string())).or_default());
+        drop(all);
+        let look = || bytes::open_behind(path, hash).map(drop).map_err(Not::from);
+        one.get_or_init(look).clone()
+    }
 }
 
 /// Each path of a list with the hash of the bytes that lay there; of what is no list, none. Empty
@@ -61,17 +84,19 @@ pub fn in_store<'h>(
 }
 
 /// The files that a list names, each looked at. One that was called a mistake promises nothing.
-pub fn files(story: &Story, thing: &Thing) -> Vec<Listed> {
+pub fn files(story: &Story, thing: &Thing, looked: &Looked) -> Vec<Listed> {
     let all = if thing.is_mistake() { Vec::new() } else { hashes(story, thing) };
+    if all.is_empty() {
+        return Vec::new();
+    }
     // The same list may have come from several folders: it speaks of each that is there.
-    let known: BTreeSet<(&Path, bool)> =
-        thing.looks.iter().map(|look| starts_at(look.line)).collect();
-    let there = known.iter().filter(|(folder, _)| folder.is_dir()).copied();
-    let mut folders: Vec<(&Path, bool)> = there.collect();
+    let known = starts(thing);
+    let there = known.iter().filter(|(folder, _)| folder.is_dir()).cloned();
+    let mut folders: Vec<(PathBuf, bool)> = there.collect();
     if folders.is_empty() {
         folders.extend(thing.last().map(starts_at));
     }
-    let whole = [(Path::new("/"), false)];
+    let whole = [(PathBuf::from("/"), false)];
     let unseen = |why: String| Err(Not::from(NotRead::Unseen(why)));
     let mut seen = Vec::new();
     for (hash, path) in &all {
@@ -82,8 +107,7 @@ pub fn files(story: &Story, thing: &Thing) -> Vec<Listed> {
                 let folder = folder.display();
                 unseen(format!("it is not in {folder}, and nothing says from where"))
             } else {
-                let same = bytes::open_behind(&there, hash).map(|_| "the same".to_owned());
-                same.map_err(Not::from)
+                looked.look(&there, hash).map(|()| "the same".to_owned())
             };
             seen.push((hash, if known.len() > 1 { there } else { PathBuf::from(path) }, found));
         }
@@ -109,11 +133,31 @@ pub fn files(story: &Story, thing: &Thing) -> Vec<Listed> {
     seen.into_iter().map(listed).collect()
 }
 
-/// The folder at which the paths of a list start: where the program ran that printed it. Of one
-/// that came as a file, as is said beside it, nobody knows that folder, and mostly it is the one
-/// where the list lay.
-fn starts_at(line: &Line) -> (&Path, bool) {
+/// The folders at which the paths of a list start. If it was handed over from a store, the notes
+/// there tell from where it had come.
+fn starts(thing: &Thing) -> BTreeSet<(PathBuf, bool)> {
+    let own = |thing: &Thing| thing.looks.iter().map(|look| starts_at(look.line)).collect();
+    let mut all: BTreeSet<(PathBuf, bool)> = own(thing);
+    let store = |folder: &Path| {
+        folder.ancestors().find(|above| above.ends_with(FOLDER)).map(Path::to_owned)
+    };
+    let stores: BTreeSet<PathBuf> = all.iter().filter_map(|(folder, _)| store(folder)).collect();
+    for store in stores {
+        let digits = [thing.at.file.digits.clone()].into();
+        let shelf = Shelf::read(&Store::new(store), &Scope { digits, ..Scope::default() });
+        all.extend(Story::of(&shelf).with_digits(&thing.at.file.digits).flat_map(own));
+    }
+    let is_outside = |(folder, is_file): &(PathBuf, bool)| !is_file || store(folder).is_none();
+    if all.iter().any(is_outside) {
+        all.retain(is_outside);
+    }
+    all
+}
+
+/// Where the program ran that printed a list. Of one that came as a file, as is said beside it,
+/// nobody knows that folder, and mostly it is the one where the list lay.
+fn starts_at(line: &Line) -> (PathBuf, bool) {
     let folder = Path::new(line.get("path"));
     let is_file = !line.get("dated").is_empty();
-    (if is_file { folder.parent().unwrap_or(folder) } else { folder }, is_file)
+    (if is_file { folder.parent().unwrap_or(folder) } else { folder }.to_owned(), is_file)
 }

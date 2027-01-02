@@ -27,6 +27,7 @@ use crate::store::{FOLDER, NOTES, Store, own_notes};
 pub struct Told {
     pub from: String,
     pub when: String,
+    /// The words relied on.
     pub quotes: Vec<String>,
 }
 
@@ -189,8 +190,14 @@ pub fn file(store: &Store, path: &Path, place: &Place, name: &str) -> Result<Han
     Ok(Handed { staged, place: place.clone(), shown, name, seen })
 }
 
-/// Stores what was handed over: names for all of it, then the notes.
-pub fn put(store: &Store, handed: Vec<Handed>, told: &Told) -> Put {
+/// Stores what was handed over: names for all of it, then the notes. `relied` tells of things that
+/// have a name which of the words relied on are noted with each.
+pub fn put(
+    store: &Store,
+    handed: Vec<Handed>,
+    told: &Told,
+    relied: &mut dyn FnMut(&[Stored]) -> Vec<Vec<String>>,
+) -> Put {
     let (mut put, mut staged, mut rest) = (Put::default(), Vec::new(), Vec::new());
     for mut one in handed {
         let folder = one.place.folder(&store.root);
@@ -205,7 +212,7 @@ pub fn put(store: &Store, handed: Vec<Handed>, told: &Told) -> Put {
         staged.push((one.staged, at.path(&store.root)));
         rest.push((at, hash, size, one.name, one.shown, one.seen));
     }
-    let (mut noted, mut lines) = (Vec::new(), Vec::new());
+    let (mut noted, mut notes) = (Vec::new(), Vec::new());
     for (placed, one) in bytes::place_all(&store.root, staged).into_iter().zip(rest) {
         let (mut at, hash, size, name, shown, seen) = one;
         let is_new = matches!(placed, Placed::New(_));
@@ -246,10 +253,14 @@ pub fn put(store: &Store, handed: Vec<Handed>, told: &Told) -> Put {
         keys.extend(seen);
         keys.push(("from", told.from.as_str().into()));
         keys.push(("when", told.when.as_str().into()));
-        keys.push(("quote", told.quotes.clone().into()));
-        lines.push((at.place.outermost().to_owned(), Line::written(Kind::Came, keys)));
+        notes.push(keys);
         noted.push(Stored { at, name, size, is_new });
     }
+    let notes = noted.iter().zip(notes).zip(relied(&noted)).map(|((one, mut keys), quotes)| {
+        keys.push(("quote", quotes.into()));
+        (one.at.place.outermost().to_owned(), Line::written(Kind::Came, keys))
+    });
+    let lines: Vec<(String, String)> = notes.collect();
     match note(store, &lines) {
         // What stands there only once is mended next, or that is said.
         Ok(_) => put.stored = noted,

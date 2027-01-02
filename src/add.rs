@@ -12,7 +12,7 @@ use crate::answer::{Answer, Missed, Row, many, once};
 use crate::args::Asked;
 use crate::bytes::{self, hash_stream};
 use crate::cite::{quoted, quoted_path};
-use crate::cited::{Shown, held};
+use crate::cited::{Held, Shown, held};
 use crate::command::{self, Kept};
 use crate::day::Moment;
 use crate::intake::{self, Files, Handed, Stored, Told};
@@ -55,6 +55,10 @@ struct Ask<'a> {
     place: Place,
     files: Files,
     told: Told,
+    /// Those of the words relied on that something has which is stored by now.
+    found: BTreeSet<String>,
+    /// So many files were handed over with a command or a stream, which has to have them itself.
+    given: usize,
     /// So many things were handed over, or meant to be.
     meant: usize,
     stored: Vec<(Store, Stored)>,
@@ -172,8 +176,9 @@ impl<'a> Ask<'a> {
             quotes: asked.values(&QUOTE).map(str::to_owned).collect(),
         };
         let (store, place, said) = (spot.store, spot.place, spot.said);
-        let (meant, stored, missed) = (0, Vec::new(), Vec::new());
-        Ok(Ask { asked, store, place, files, told, meant, stored, missed, said })
+        let (found, given, meant) = (BTreeSet::new(), 0, 0);
+        let (stored, missed) = (Vec::new(), Vec::new());
+        Ok(Ask { asked, store, place, files, told, found, given, meant, stored, missed, said })
     }
 
     fn has_streams(&self) -> bool {
@@ -187,6 +192,7 @@ impl<'a> Ask<'a> {
 
     fn dry_run(mut self) -> Answer {
         let (mut answer, mut rows) = (Answer::new(Exit::Yes, None), Vec::new());
+        let mut relied = BTreeMap::<&String, Vec<Exit>>::new();
         let hash = |(mut file, _)| hash_stream(&mut file).map_err(|why| why.to_string());
         let hash = |(path, _): &(PathBuf, Place)| intake::opened(path).and_then(hash);
         let hashes: Vec<_> = self.files.found.iter().map(hash).collect();
@@ -203,7 +209,7 @@ impl<'a> Ask<'a> {
                     let real = fs::canonicalize(path).unwrap_or(path.clone());
                     for words in &self.told.quotes {
                         let held = held(&real, &at, None, words);
-                        answer.exit = answer.exit.max(held.exit);
+                        relied.entry(words).or_default().push(held.exit);
                         answer.aside.push(format!("{words:?}: {}", held.text(Shown::Yes)));
                     }
                     let same = story.with_digits(&at.file.digits).filter(|same| same.is_here());
@@ -222,6 +228,10 @@ impl<'a> Ask<'a> {
         }
         answer.aside.extend(passed(&self.files));
         answer.aside.push("nothing was stored: this only says what would be".to_owned());
+        // What a command would print, nobody knows yet.
+        let relied = relied.values().filter(|_| !self.has_streams());
+        let exits = relied.map(|exits| of_all(exits.iter().copied()));
+        answer.exit = exits.max().unwrap_or(Exit::Yes);
         self.missed.extend(self.files.missed);
         let spoils = answer.exit;
         answer.with(rows).missing(self.missed, spoils)
@@ -243,7 +253,9 @@ impl<'a> Ask<'a> {
         let mended = "what keeps git out of the store was gone, and is back";
         self.said.extend(made.is_mended.then(|| mended.to_owned()));
         let (mut count, failures) = (0, Failure::among(&files.found));
+        let mut rest = files.found.len() + usize::from(self.has_streams());
         for some in files.found.chunks(AT_ONCE) {
+            rest -= some.len();
             let mut handed = Vec::new();
             for (path, place) in some {
                 let (told, old) = (self.file_name(), failures.get(path.as_path()));
@@ -260,7 +272,7 @@ impl<'a> Ask<'a> {
                 }
             }
             let store = self.store.clone();
-            for (one, why) in self.put(&store, handed) {
+            for (one, why) in self.put(&store, handed, rest) {
                 self.missed.push(Missed::new(one.name, bytes::discarded(one.staged, why)));
             }
         }
@@ -272,9 +284,30 @@ impl<'a> Ask<'a> {
         self.answer(&made.new)
     }
 
-    /// Stores some things, and gives back those that got no name.
-    fn put(&mut self, store: &Store, all: Vec<Handed>) -> Vec<(Handed, String)> {
-        let put = intake::put(store, all, &self.told);
+    /// Stores some things, and gives back those that got no name. Of several that come in one call
+    /// each is noted with those of the words relied on that it has. What none has stays with the
+    /// last of them, and is in doubt: behind these come `rest` more.
+    fn put(&mut self, store: &Store, all: Vec<Handed>, rest: usize) -> Vec<(Handed, String)> {
+        let is_last = rest == 0 && self.stored.len() == self.given;
+        let (found, quotes) = (&mut self.found, &self.told.quotes);
+        let mut relied = |new: &[Stored]| {
+            let (mut own, is_one) = (vec![Vec::new(); new.len()], is_last && new.len() == 1);
+            for words in quotes {
+                let has = |one: &Stored| {
+                    !is_one
+                        && held(&one.at.path(&store.root), &one.at, None, words).exit == Exit::Yes
+                };
+                let has: Vec<bool> = new.iter().map(has).collect();
+                if has.contains(&true) {
+                    found.insert(words.clone());
+                }
+                let is_nowhere = rest == 0 && !found.contains(words);
+                let noted = own.iter_mut().zip(has).filter(|(_, has)| *has || is_nowhere);
+                noted.for_each(|(own, _)| own.push(words.clone()));
+            }
+            own
+        };
+        let put = intake::put(store, all, &self.told, &mut relied);
         self.stored.extend(put.stored.into_iter().map(|one| (store.clone(), one)));
         self.missed.extend(put.unsure);
         put.refused
@@ -285,6 +318,8 @@ impl<'a> Ask<'a> {
     /// store does not take, the one at home does; and what neither takes stays where it lies.
     fn streams(&mut self) {
         let place = self.place.clone();
+        self.given = self.stored.len();
+        self.found.clear();
         let folder = |store: &Store| -> Result<PathBuf, String> {
             store.make(slice::from_ref(&place)).map_err(|failed| failed.to_string())?;
             let folder = place.folder(&store.root);
@@ -317,7 +352,7 @@ impl<'a> Ask<'a> {
                 let refused = folder(&store).err();
                 self.missed.extend(refused.map(|why| Missed::new(store.cite(&place), why)));
             }
-            for (one, why) in self.put(&store, own) {
+            for (one, why) in self.put(&store, own, 0) {
                 self.missed.push(Missed::new(store.cite(&one.place), why));
                 left.push(one);
             }
@@ -403,6 +438,18 @@ impl<'a> Ask<'a> {
         }
     }
 
+    fn relied(&self) -> Vec<Relied> {
+        let relied = |words: &String| {
+            let held = |(store, one): &(Store, Stored)| {
+                held(&one.at.path(&store.root), &one.at, None, words)
+            };
+            let held: Vec<Held> = self.stored.iter().map(held).collect();
+            let exit = of_all(held.iter().skip(self.given).map(|held| held.exit));
+            Relied { words: words.clone(), held, given: self.given, exit }
+        };
+        self.told.quotes.iter().map(relied).collect()
+    }
+
     fn answer(mut self, new: &[Place]) -> Answer {
         let (mut answer, mut rows) = (Answer::new(Exit::Yes, None), Vec::new());
         answer.store.clone_from(&self.store.shown);
@@ -425,9 +472,9 @@ impl<'a> Ask<'a> {
             let empty = if is_used { "" } else { ", and nothing is in it" };
             answer.aside.push(format!("new place: {place}{empty}{alike}"));
         }
-        let mut said = Vec::new();
+        let (mut said, relied) = (Vec::new(), self.relied());
         let known = self.stored.iter().map(|(_, one)| one.at.to_string()).collect();
-        for (store, one) in &self.stored {
+        for (number, (store, one)) in self.stored.iter().enumerate() {
             let thing = story.thing(&one.at).filter(|_| *store == self.store);
             let row = thing.map(|thing| row(&story, thing, &one.name));
             let mut row = row.unwrap_or_default();
@@ -438,14 +485,10 @@ impl<'a> Ask<'a> {
                     news(&story, thing, one, &known).into_iter().map(|line| (line, cite.clone())),
                 );
             }
-            for words in &self.told.quotes {
-                let held = held(&one.at.path(&store.root), &one.at, None, words);
-                if held.exit == Exit::Yes && row.text == cite {
-                    row.text.push_str(&format!(" {}", quoted(words)));
-                }
-                answer.exit = answer.exit.max(held.exit);
-                said.push((format!("{words:?}: {}", held.text(Shown::Yes)), cite.clone()));
+            if let Some(relied) = relied.iter().find(|relied| relied.is_in(number)) {
+                row.text.push_str(&format!(" {}", quoted(&relied.words)));
             }
+            said.extend(relied.iter().filter_map(|all| Some((all.of(number)?, cite.clone()))));
             row.keys.insert("cite".to_owned(), cite.into());
             row.keys.entry("bytes").or_insert("good".into());
             rows.push(row);
@@ -462,6 +505,8 @@ impl<'a> Ask<'a> {
             answer.aside.push(format!("{all}, {not} not stored"));
             answer.aside.extend(once(said));
         }
+        answer.aside.extend(relied.iter().filter_map(Relied::some));
+        answer.exit = relied.iter().map(|relied| relied.exit).max().unwrap_or(Exit::Yes);
         answer.aside.extend(copies(&story, &self.stored));
         if self.told.from.is_empty() && self.asked.behind.is_none() {
             answer.aside.push("nothing says where it is from (--from)".to_owned());
@@ -472,6 +517,41 @@ impl<'a> Ask<'a> {
         let more = shelf.missed.iter().filter(|one| !self.missed.contains(one)).cloned().collect();
         answer.with(rows).missing(self.missed, spoils).missing(more, Exit::NotUnderstood)
     }
+}
+
+/// What came of some words relied on in each thing that was stored.
+struct Relied {
+    words: String,
+    held: Vec<Held>,
+    /// So many of the things, the first, need not have them.
+    given: usize,
+    exit: Exit,
+}
+
+impl Relied {
+    fn is_in(&self, number: usize) -> bool {
+        self.held.get(number).is_some_and(|held| held.exit == Exit::Yes)
+    }
+
+    /// What to say of one of the things. That others have the words and it does not is no news.
+    fn of(&self, number: usize) -> Option<String> {
+        let is_due = number >= self.given && self.exit != Exit::Yes;
+        let held = self.held.get(number).filter(|_| is_due || self.is_in(number))?;
+        Some(format!("{:?}: {}", self.words, held.text(Shown::Yes)))
+    }
+
+    /// How many of the things have them, if not all do.
+    fn some(&self) -> Option<String> {
+        let (all, count) = (self.given..self.held.len(), |number: &usize| self.is_in(*number));
+        let (all, count) = (all.len(), all.filter(count).count());
+        (0 < count && count < all).then(|| format!("{:?}: in {count} of {all} things", self.words))
+    }
+}
+
+/// What came of words relied on in several things: one that has them is enough.
+fn of_all(exits: impl Iterator<Item = Exit> + Clone) -> Exit {
+    let is_there = exits.clone().any(|exit| exit == Exit::Yes);
+    exits.max().filter(|_| !is_there).unwrap_or(Exit::Yes)
 }
 
 fn is_input(asked: &Asked<'_>) -> bool {

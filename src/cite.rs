@@ -4,7 +4,7 @@
 use memchr::memmem;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::name::{DIGITS, FileName, is_digits, is_ext, join_path};
+use crate::name::{DIGITS, FileName, is_digits, is_ext, is_notes, join_path};
 use crate::words::squeezed;
 
 /// A citation as it is written.
@@ -31,7 +31,7 @@ impl Cite {
 pub enum Kind {
     Cite(Cite),
     /// A path into a store that names no original.
-    NotWhole(String),
+    Other(String),
 }
 
 /// What stands behind a citation.
@@ -54,17 +54,24 @@ pub struct Found {
     pub odd: String,
 }
 
-const STORE: &str = ".evid/";
+pub const STORE: &str = ".evid/";
 /// The marks between which words stand.
 const QUOTES: [(char, char); 3] = [('"', '"'), ('“', '”'), ('「', '」')];
+/// Those of them that open.
+const OPENING: [char; 3] = ['"', '“', '「'];
 /// The mark for words in a text that stands in such marks itself, as in JSON and YAML.
 const WITHIN: &str = "\\\"";
+/// So many digits in a row are some of an original's.
+const CUT: usize = 8;
 /// So much of a line before `.evid/` may belong to its path.
 const PATH: usize = 1024;
 /// How `'` is written in a path that stands in `'...'`, as a shell has it.
 const MARK: &str = "'\\''";
 /// One of these may stand between two quotes.
-const PARTS: [char; 7] = [',', ';', '/', '…', '、', '，', '；'];
+const PARTS: [char; 9] = [',', ';', ':', '/', '…', '、', '，', '；', '：'];
+/// What says that the words of a citation follow; but not behind one that stands in marks itself:
+/// there it is a name in a record, and its value follows.
+const COLON: &str = ":：";
 /// With these a line of a block quote, a comment, a list or a diff begins.
 const LEAD: [char; 9] = ['>', '#', '*', '+', '-', '/', ';', '%', '|'];
 /// With these a comment may begin behind code.
@@ -148,7 +155,7 @@ pub fn find(text: &str) -> Vec<Found> {
         let string = near.rsplit("\\n").next().and_then(|line| line.rsplit('"').next());
         let string = string.filter(|line| line.len() < near.len()).unwrap_or_default();
         let lead: Vec<&str> = lead.chain(marks(string.trim_start_matches(BLANKS))).collect();
-        let words = words(rest, &lead);
+        let words = words(rest, &lead, if around.is_none() { COLON } else { "" });
         found.extend(kind.map(|kind| Found { line, kind, words, odd: odd.to_owned() }));
         from = at + end;
     }
@@ -224,9 +231,12 @@ pub fn read(text: &str) -> Result<Option<Cite>, String> {
     // In a text `#1, 3` may be a line and then a number; here nothing else can be meant by it.
     let tight = find(&text.split_whitespace().collect::<String>());
     let odd = tight.first().map_or(odd, |one| &one.odd);
+    let behind = behind(&text, cite);
+    let more = line_numbers(behind).1.trim_start();
     match cite.lines {
         _ if !odd.is_empty() => Err(odd.clone()),
         Some((from, to)) if from == 0 || to < from => Err(format!("#{from}-{to}")),
+        Some(_) if !more.is_empty() && !more.starts_with(OPENING) => Err(behind.to_owned()),
         _ => Ok(Some(cite.clone())),
     }
 }
@@ -234,9 +244,14 @@ pub fn read(text: &str) -> Result<Option<Cite>, String> {
 /// Whether more than a line and words stands behind a citation: then all of it may be a name that
 /// only begins as one does.
 pub fn goes_on(text: &str, cite: &Cite) -> bool {
+    let behind = behind(text, cite);
+    !behind.is_empty() && !behind.starts_with('#') && !behind.starts_with(OPENING)
+}
+
+/// What stands behind the path of a citation that is all of a text.
+fn behind<'t>(text: &'t str, cite: &Cite) -> &'t str {
     let behind = text.rsplit_once(&cite.file.to_string()).map_or("", |(_, behind)| behind);
-    let bare = behind.trim_start_matches('\'').trim();
-    !bare.is_empty() && !bare.starts_with(['#', '"', '“', '「'])
+    behind.trim_start_matches('\'').trim()
 }
 
 /// What may stand in the path of a citation. A name that evid gives has nothing else in it.
@@ -252,9 +267,10 @@ fn one<'t>(store: Option<&str>, text: &'t str, end: usize) -> (Option<Kind>, &'t
     let (path, after) = text.split_at_checked(end).unwrap_or((text, ""));
     let (place, file) = path.rsplit_once('/').unwrap_or(("", path));
     let Some((name, left)) = file_name(file) else {
-        let said = path.trim_end_matches(['.', '/']);
-        let store = store.filter(|_| !said.is_empty());
-        return (store.map(|store| Kind::NotWhole(format!("{store}{STORE}{said}"))), after);
+        let is_some = !path.trim_end_matches(['.', '/']).is_empty();
+        let said = path.trim_end_matches('.');
+        let path = store.filter(|_| is_some).map(|store| format!("{store}{STORE}{said}"));
+        return (path.map(Kind::Other), after);
     };
     // Letters right behind the name are the text going on, as Chinese does without a blank.
     let after = text.get(end - left.len()..).unwrap_or_default();
@@ -263,6 +279,23 @@ fn one<'t>(store: Option<&str>, text: &'t str, end: usize) -> (Option<Kind>, &'t
     let store = store.map(|store| format!("{store}{}", STORE.trim_end_matches('/')));
     let store = store.unwrap_or_default();
     (Some(Kind::Cite(Cite { store, place: place.to_owned(), file: name, lines })), after)
+}
+
+/// Whether the last name in a path has some digits like those of an original: too few or too many,
+/// or some between which something else came. A day has no letter among them.
+pub fn has_cut_digits(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let mut runs = name.split(|c: char| !c.is_ascii_hexdigit()).filter(|run| run.len() >= CUT);
+    runs.any(|run| run.contains(char::is_numeric) && run.contains(char::is_alphabetic))
+}
+
+/// Whether the last name in a path ends as that of a file does, and is none of evid's own files.
+pub fn has_ending(path: &str) -> bool {
+    let below = path.split_once(STORE).map_or(path, |(_, below)| below);
+    let name = below.rsplit('/').next().unwrap_or_default();
+    let is_own = is_notes(name) || below.starts_with('.') || below.contains("/.");
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    !is_own && is_ext(ending) && ending.starts_with(|c: char| c.is_ascii_alphabetic())
 }
 
 /// The longest name of an original at the beginning of a text, and what follows it.
@@ -395,17 +428,21 @@ fn below<'t>(text: &'t str, lead: &[&str]) -> &'t str {
 
 /// Whether a text begins with a mark that closes something: no word stands right behind it.
 fn is_closing(text: &str) -> bool {
-    let behind = text.strip_prefix(WITHIN).or_else(|| text.strip_prefix('"'));
     let is_end = |c: char| c.is_whitespace() || CLOSING.contains(c);
-    behind.is_some_and(|behind| behind.chars().next().is_none_or(is_end))
+    let ends = |behind: &str| behind.chars().next().is_none_or(is_end);
+    match text.strip_prefix(WITHIN) {
+        // A mark without a backslash ends the string.
+        Some(behind) => behind.starts_with('"') || ends(behind),
+        None => text.strip_prefix('"').is_some_and(ends),
+    }
 }
 
 /// The words in quotation marks that begin right behind a citation, with only blanks, one
-/// line end, and the signs between that close code or a link. More in the same marks may
-/// follow, behind a blank or one of `PARTS`, but a path in such marks is the next citation.
-/// `lead`, the marks before each line there, is none of the words.
-fn words(text: &str, lead: &[&str]) -> Words {
-    let between = |c: char| is_blank(c) || BETWEEN.contains(c);
+/// line end, a colon if it may stand there, and the signs between that close code or a link.
+/// More in the same marks may follow, behind a blank or one of `PARTS`, but a path in such marks
+/// is the next citation. `lead`, the marks before each line there, is none of the words.
+fn words(text: &str, lead: &[&str], colon: &str) -> Words {
+    let between = |c: char| is_blank(c) || BETWEEN.contains(c) || colon.contains(c);
     let begin = text.trim_start_matches(between);
     let gap = text.get(..text.len() - begin.len()).unwrap_or_default();
     // What touches the citation and closes something was opened before it, as a string of JSON.
@@ -462,8 +499,11 @@ fn more<'t>(rest: &'t str, lead: &[&str]) -> &'t str {
     if let Some(behind) = bare.strip_prefix(PARTS) {
         return below(behind.trim_start_matches(is_blank), lead).trim_start_matches(is_blank);
     }
-    // Two of these marks that touch cannot be taken for the end of what stands around them.
-    let is_apart = bare.len() < rest.len() || bare.starts_with(['“', '「']);
+    // Two of these marks that touch cannot be taken for the end of what stands around them, nor can
+    // one that a word touches behind it.
+    let begun = bare.strip_prefix(WITHIN).or(bare.strip_prefix('"'));
+    let is_begun = begun.is_some_and(|words| words.starts_with(char::is_alphanumeric));
+    let is_apart = bare.len() < rest.len() || bare.starts_with(['“', '「']) || is_begun;
     if is_apart { bare } else { "" }
 }
 
