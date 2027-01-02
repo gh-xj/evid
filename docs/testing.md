@@ -34,7 +34,7 @@ fn e002_a_trial_run_prints_no_line_to_cite_by_and_stores_nothing() {
 }
 ```
 
-Every `cargo test` says where the exam stands: `exam: 189 must hold: tested 45, not done for a written
+Every `cargo test` says where the exam stands: `exam: 190 must hold: tested 45, not done for a written
 reason 84, left 60; loose ends 0`. A loose end is a test or a line that is tied to no question. A release runs
 the tests with `EVID_EXAM_COMPLETE=1`: then they are red until nothing is left or loose. After one that changes
 how a store is read, [tests/kept/make.sh](../tests/kept/make.sh) makes a folder of which all later ones say the same.

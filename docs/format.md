@@ -53,24 +53,24 @@ reader takes each `notes.*@*.jsonl` that is no original; a line found twice is o
 - `wrong`: what came as `file` up to this `at` was a mistake (all below it, if it ends in `/`); with
   `line`, only the one with that id in its folder; `why`. Name a key or kind that you do not know.
 
-## A citation
-is the path of an original in a text. Behind it may follow a line of it, and the words relied on.
+## A citation: the path of an original in a text; behind it perhaps a line, and the words relied on
 
     .evid/T-12/fee-table.0000000000000000.html "The annual fee is waived in year one"
-    .evid/chat/2031-05.0000000000000000.jsonl#88  its line 88; #1-9 those; #2,3 #L3 as if not there
+    .evid/chat/2031-05.0000000000000000.jsonl#88  its line 88; #1-9 those; #2,3, #L3: all of it
     ~/.evid/bank/statement.0000000000000000.pdf   in the store of this computer's user
     .evid/0000000000000000                        short (22 characters), or to show no name
 - A path is a run of letters with their marks, digits and `. _ + @ - ~ /`, or stands in `'…'` as in
-  a shell (there `'\''` is `'`). It ends with the name of an original. What stands before `.evid/`
-  is a part of it only if it ends in `/`, and starts at the folder of the text or one above. Else
-  the nearest `.evid` with the digits is meant, where the text really lies or above, not `~/.evid`.
+  a shell (there `'\''` is `'`). It ends where the name of an original does. What stands before
+  `.evid/` is of it only if it ends in `/`, and starts at the folder of the text or one above. Else
+  the nearest `.evid` with the digits is meant, where the text really is or above, not `~/.evid`.
 - Words stand in `"…"`, `“…”`, `「…」` or, in JSON, `\"…\"` (in them `\"` and pairs are marks), over
   line ends too, less `>`, `|`, `//`, `# ` or, in `/* */`, `*` before each line. Before them blanks,
-  a backtick, `*_)]>）】》`, `:：` (path not in marks), one line end (JSON: `\n`; no list item). A mark
-  that touches the path and no word opens none. More in the same marks may touch them (`""` before a
-  word) or follow blanks or `,;:/…、，；：` and one line end. All count if all close before an empty
-  line. They are whole to a reader (no `0` in `10`; blanks are one, by Chinese none; `''` may be
-  `'`) in the lines named; if none are, anywhere or (in doubt; no lone ASCII word) in script or tag.
+  a backtick, `*_)]>）】》`, `:：` (path not alone in marks), one line end (JSON: `\n`; no list item). A
+  mark that no word touches closes if it touches the path, or one is open in its line. More in the
+  same marks may touch them (`""` before a word), or follow blanks, or any of `,;:/…、，；：` and `...`
+  and then one line end. All count if all close before an empty line. They are whole to a reader (no
+  `0` in `10`; blanks are one, by Chinese none; `''` is `'` too) in the lines named; if no `#` names
+  any, anywhere, or (in doubt; no lone ASCII word) in script or tag.
 - The digits decide, the path only leads: where nothing lies, or other bytes, any original of that
   store is meant that has them, or where one with a note was *moved*. Sixteen zeros are an example.
 

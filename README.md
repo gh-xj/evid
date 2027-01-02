@@ -94,7 +94,7 @@ So a store is as private as what you put into it: evid keeps git out of it, and 
 
 ## Why you might believe it
 
-- What real use asked of the program before it is its [exam](docs/exam.jsonl): 189 questions that must hold, each
+- What real use asked of the program before it is its [exam](docs/exam.jsonl): 190 questions that must hold, each
   with a test or a [written reason](docs/not-done.md) why not.
 - On a simulated disk the power goes after every single step, and every step fails once. The real program is
   seen to make the same steps.
