@@ -1012,17 +1012,20 @@ fn sentence(text: &str, at: usize) -> String {
     cut(whole, at - from, SHOWN)
 }
 
-/// The words of a phrase: what stands between blanks, and Chinese in pairs.
-pub fn pieces(folded: &str) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
+/// The words of a text in their order, each once: what stands between blanks, and Chinese in
+/// pairs.
+pub fn pieces(folded: &str) -> Vec<String> {
+    let mut all = Vec::new();
     for word in folded.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()) {
         let letters: Vec<char> = word.chars().collect();
         if letters.iter().copied().any(is_chinese) && letters.len() > 2 {
             all.extend(letters.windows(2).map(|pair| pair.iter().collect::<String>()));
         } else {
-            all.insert(word.to_owned());
+            all.push(word.to_owned());
         }
     }
+    let mut known = BTreeSet::new();
+    all.retain(|word| known.insert(word.clone()));
     all
 }
 

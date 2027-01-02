@@ -10,7 +10,7 @@ its SHA-256.      .evid/T-12/fee-table.0000000000000000.html "words you rely on"
   evid cat WHAT        its bytes, compared first; with --text as a reader sees it
   evid search [WORDS]  the lines that have all these words, newest first: citation, when, from whom
       --in PLACE or NAME (all its versions)  --from WHOM  --when DAY or DAY..DAY; a time is a DAY
-      None? Older versions, one condition less, some of the words, so marked. Many? The newest 20.
+      None? Older versions, one condition less, some words, so marked. Many? 20, folders in turn.
   evid check TEXT...   your text or folder: does each citation open, and hold the words behind it?
   evid check           whole store: all there, unchanged?  A place: --in PLACE [--every 31d: late?]
 WHAT is a citation or its 16 digits; a place; or a name, T-12/fee-table.html: its newest version.

@@ -238,8 +238,10 @@ impl Asks {
         if count > 0 {
             let (lines, of) = (many(count, "line"), many(of, "thing"));
             let have = if count == 1 { "has" } else { "have" };
-            let first = format!("{lines} in {of} {have} {asked}; {read}");
             let rows = self.rows(story, &found, self.most);
+            let some = format!("; shown: {}, of each folder in turn the newest", rows.len());
+            let shown = if rows.len() < count { some } else { String::new() };
+            let first = format!("{lines} in {of} {have} {asked}{shown}; {read}");
             return Answer { rows, missed: found.missed, ..Answer::yes(first) };
         }
         let whom = Asks { words: Vec::new(), when: None, ..self.clone() };
@@ -390,6 +392,40 @@ impl Asks {
         when.map(|when| when.misses_by(time)).unwrap_or_default()
     }
 
+    /// The best hits, in their order. If there are more than are shown, those that are equally
+    /// good take turns: of each folder of the store the first, then of each the second, and so
+    /// within a folder, down to the thing. What comes in every hour does not hide what came once.
+    fn chosen<'f>(&self, found: &'f Found, most: usize) -> Vec<&'f (usize, Hit)> {
+        if found.hits.len() <= most {
+            return found.hits.iter().collect();
+        }
+        let paths: Vec<String> = found.things.iter().map(|thing| thing.at.to_string()).collect();
+        let path = |number: &usize| paths.get(*number).map(String::as_str).unwrap_or_default();
+        let depths = found.hits.iter().map(|(number, _)| path(number).matches('/').count());
+        let mut all: Vec<(usize, &(usize, Hit))> = found.hits.iter().map(|hit| (0, hit)).collect();
+        // From the things up to the folders of the store, each hit gets its turn among those
+        // that lie beside it.
+        for depth in (0..=depths.max().unwrap_or_default()).rev() {
+            let mut turns = BTreeMap::new();
+            for (turn, (number, hit)) in &mut all {
+                let (words, far, ..) = self.order(hit);
+                let path = path(number);
+                let end = path.match_indices('/').nth(depth).map_or(path.len(), |(at, _)| at);
+                let next = turns.entry((words, far, path.get(..end))).or_insert(0);
+                *turn = *next;
+                *next += 1;
+            }
+            all.retain(|(turn, _)| *turn < most);
+            all.sort_by_key(|(turn, (number, hit))| {
+                let (words, far, time, lines) = self.order(hit);
+                (words, far, *turn, time, lines, *number)
+            });
+        }
+        let mut best: Vec<&(usize, Hit)> = all.into_iter().take(most).map(|(_, hit)| hit).collect();
+        best.sort_by_key(|(number, hit)| (self.order(hit), *number));
+        best
+    }
+
     /// The best hits, each with what was loosened for it.
     fn rows(&self, story: &Story, found: &Found, most: usize) -> Vec<Row> {
         let how = match self.loose {
@@ -402,8 +438,8 @@ impl Asks {
             Loose::Place => "in another place",
             Loose::Words => "only some of the words",
         };
-        let hits = || found.hits.iter().take(most);
-        let numbers: BTreeSet<usize> = hits().map(|(number, _)| *number).collect();
+        let hits = self.chosen(found, most);
+        let numbers: BTreeSet<usize> = hits.iter().map(|(number, _)| *number).collect();
         let of_things = numbers.into_iter().filter_map(|number| {
             let thing = found.things.get(number)?;
             let name = story.name_as(thing, self.only.as_ref().map_or("", |(_, name)| name));
@@ -440,7 +476,7 @@ impl Asks {
             }
             Some(row)
         };
-        hits().filter_map(row).collect()
+        hits.into_iter().filter_map(row).collect()
     }
 
     /// Reads one thing: how many of its lines fit, the best of them, how near the others come,
@@ -717,13 +753,16 @@ fn control(story: &Story, things: &[&Thing]) -> Option<(String, String)> {
                 loose: Loose::Nothing,
                 most: 1,
             };
-            word.chars().count() > 1 && asks.read(story, thing).0 > 0
+            asks.read(story, thing).0 > 0
         };
-        // A log begins with a time, whose numbers are no words by themselves.
-        let all = pieces(&folded(&text)).into_iter();
-        let (words, numbers): (Vec<_>, Vec<_>) =
-            all.partition(|piece| piece.contains(char::is_alphabetic));
-        let word = words.into_iter().chain(numbers).take(NEAR).find(is_word)?;
+        // A log begins with a time and a table with ids, and what stands between the signs of
+        // these is no word by itself.
+        let mut all = pieces(&folded(&text));
+        all.retain(|word| word.chars().count() > 1);
+        all.truncate(WORDS);
+        let seen = find(&text, &[0], &all).remove(&0).unwrap_or_default();
+        let whole = all.into_iter().enumerate().filter(|(bit, _)| seen.whole >> bit & 1 == 1);
+        let word = whole.map(|(_, word)| word).take(NEAR).find(is_word)?;
         Some((word, story.cite(thing)))
     })
 }

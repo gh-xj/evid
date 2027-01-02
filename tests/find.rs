@@ -730,4 +730,122 @@ fn in_a_log_of_which_each_line_begins_with_a_time_a_search_can_say_no() {
     let said = evid(&world, &["search", "heron"]);
     assert_eq!(said.end, End::Exit(1), "{said:?}");
     assert!(said.out().contains("does find \"info\""), "{said:?}");
+
+    // Of a log of numbers alone it is the one that is no part of the time.
+    keep(&world, "T-2", "b.log", &b"2031-05-03 09:00:00 17\n".repeat(3));
+    let said = evid(&world, &["search", "heron", "--in", "T-2"]);
+    assert_eq!(said.end, End::Exit(1), "{said:?}");
+    assert!(said.out().contains("does find \"17\""), "{said:?}");
+}
+
+/// Runs evid in `work` as a person does, and gives the citations of the lines it shows, in their
+/// order, and its first sentence.
+fn shown(world: &World, words: &[&str]) -> (Vec<String>, String) {
+    let said = evid(world, words);
+    let cites = said.out().lines().filter(|line| line.starts_with(".evid/"));
+    let cites = cites.map(|line| line.split_whitespace().next().unwrap().to_owned()).collect();
+    (cites, said.out().lines().next().unwrap_or_default().to_owned())
+}
+
+/// A record of the windows on a screen, in three files of thirty lines each, and older than
+/// those a letter and a table with one line each: all of them speak of the harbor.
+fn a_busy_record(world: &World) {
+    for day in 1..=3 {
+        let line = |n: u32| {
+            let time = format!("2025-05-0{day}T{:02}:{:02}:00Z", 9 + n / 10, n % 10);
+            format!("{{\"time\":\"{time}\",\"title\":\"harbor, window {n}\"}}\n")
+        };
+        let lines: String = (0..30).map(line).collect();
+        keep(world, "screen", &format!("screen-{day}.jsonl"), lines.as_bytes());
+    }
+    let letter = "From: ana@example.org\nDate: Wed, 2 Apr 2025 10:00:00 +0000\n\nThe harbor fee.\n";
+    keep(world, "mail/fees", "letter.eml", letter.as_bytes());
+    world.write("work/fee-table.csv", b"harbor,40\npier,20\n");
+    let said = evid(world, &["add", "fee-table.csv", "--in", "T-12", "--when", "2019-06-01"]);
+    assert_eq!(said.end, End::Exit(0), "{said:?}");
+}
+
+fn of<'c>(cites: &'c [String], begins: &str) -> Vec<&'c String> {
+    cites.iter().filter(|cite| cite.starts_with(begins)).collect()
+}
+
+// Where more lines have the words than are shown, those shown come from each folder of the store
+// in turn, and within a folder from each folder and thing in it in turn, of each the newest first
+#[test]
+fn e913_a_record_that_grows_every_hour_hides_neither_a_letter_nor_a_table() {
+    let world = world();
+    a_busy_record(&world);
+
+    let (cites, _) = shown(&world, &["search", "harbor"]);
+
+    assert_eq!(cites.len(), 20, "{cites:?}");
+    // Of each of the three files its newest six, and all stand in the order of their time.
+    for day in 1..=3 {
+        let lines: Vec<String> = (25..=30).rev().map(|line| format!("#{line}")).collect();
+        let file = of(&cites, &format!(".evid/screen/screen-{day}."));
+        let ends = file.iter().zip(&lines).all(|(cite, line)| cite.ends_with(line));
+        assert!(file.len() == 6 && ends, "{cites:?}");
+    }
+    assert!(cites[0].starts_with(".evid/screen/screen-3."), "{cites:?}");
+    assert!(cites[18].starts_with(".evid/mail/fees/letter."), "{cites:?}");
+    assert!(cites[19].starts_with(".evid/T-12/fee-table."), "{cites:?}");
+}
+
+// and within a folder from each folder and thing in it in turn
+#[test]
+fn e913_many_folders_in_one_hide_nothing_beside_it() {
+    let world = world();
+    a_busy_record(&world);
+    for n in 0..25 {
+        keep(&world, &format!("film/v-{n}"), &format!("words-{n}.txt"), b"a harbor at night\n");
+    }
+
+    let (cites, _) = shown(&world, &["search", "harbor"]);
+
+    assert_eq!(cites.len(), 20, "{cites:?}");
+    assert_eq!(of(&cites, ".evid/mail/fees/letter.").len(), 1, "{cites:?}");
+    assert_eq!(of(&cites, ".evid/T-12/fee-table.").len(), 1, "{cites:?}");
+    assert_eq!(of(&cites, ".evid/screen/").len(), 9, "{cites:?}");
+    assert_eq!(of(&cites, ".evid/film/").len(), 9, "{cites:?}");
+}
+
+// the answer says that not all are shown, and how many there are; and a program is given all of
+// them, newest first
+#[test]
+fn e913_the_answer_says_how_many_are_shown_of_how_many_and_a_program_gets_all() {
+    let world = world();
+    a_busy_record(&world);
+
+    let (_, first) = shown(&world, &["search", "harbor"]);
+    let (_, few) = shown(&world, &["search", "harbor", "--in", "mail"]);
+    let all = list(&search(&world, "harbor"), "things");
+
+    let numbers = |text: &str| -> Vec<String> {
+        let words = text.split(|c: char| !c.is_ascii_digit());
+        words.map(str::to_owned).collect()
+    };
+    for number in ["92", "20"] {
+        assert!(numbers(&first).contains(&number.to_owned()), "no {number}: {first}");
+    }
+    assert!(!numbers(&few).contains(&"20".to_owned()), "{few}");
+    assert_eq!(all.len(), 92);
+    let record: Vec<&str> = all.iter().take(90).map(|thing| text(thing, "time")).collect();
+    assert!(record.is_sorted_by(|one, next| one >= next), "{record:?}");
+    assert!(text(&all[90], "cite").starts_with(".evid/mail/fees/letter."), "{all:?}");
+    assert!(text(&all[91], "cite").starts_with(".evid/T-12/fee-table."), "{all:?}");
+}
+
+// Where more lines have the words than are shown, those shown come from each folder of the store
+// in turn
+#[test]
+fn e913_where_the_place_has_none_the_best_of_elsewhere_are_not_all_from_one_folder() {
+    let world = world();
+    a_busy_record(&world);
+    keep(&world, "T-13", "note.txt", b"nothing of the kind\n");
+
+    let (cites, _) = shown(&world, &["search", "harbor", "--in", "T-13"]);
+
+    assert_eq!(cites.len(), 5, "{cites:?}");
+    assert_eq!(of(&cites, ".evid/mail/fees/letter.").len(), 1, "{cites:?}");
+    assert_eq!(of(&cites, ".evid/T-12/fee-table.").len(), 1, "{cites:?}");
 }

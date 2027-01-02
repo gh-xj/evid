@@ -184,6 +184,23 @@ fn e086_a_none_says_how_much_was_read_where_until_when_and_names_a_control() {
     }
 }
 
+// the same search over the same material is shown to find something known to be there
+#[test]
+fn e086_a_table_whose_lines_begin_with_long_ids_yields_a_none_with_a_control() {
+    let world = world();
+    let line = |n: u32| {
+        let id =
+            format!("{n:02}a{n:02}b{n:02}-{n:02}cd-4e{n:02}-8f{n:02}-{n:02}ab{n:02}cd{n:02}ef");
+        format!("{{\"id\":\"{id}\",\"at\":\"2031-05-03T18:{n:02}:00Z\",\"shop\":\"bakery\"}}\n")
+    };
+    keep(&world, "payments", "rows.jsonl", (0..40).map(line).collect::<String>().as_bytes());
+
+    let said = evid(&world, "search refund --in payments --json");
+
+    assert_eq!(said.end, End::Exit(1), "{said:?}");
+    assert!(say(&said).contains(".evid/payments/rows."), "{said:?}");
+}
+
 // a control found elsewhere does not count, and a refusal states its reason.
 #[test]
 fn e086_a_place_where_nothing_can_be_read_gets_no_none_from_a_control_elsewhere() {
