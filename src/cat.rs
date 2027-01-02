@@ -16,6 +16,7 @@ use crate::surface::{JSON, TEXT};
 use crate::tell::{facts, opened, row, size};
 use crate::text::{NoWords, Rest, some_lines, units};
 use crate::what::{self, By, Meant, Reach, shell_path};
+use crate::words::named;
 use crate::{Exit, view};
 
 /// So much is written to a screen at most.
@@ -31,7 +32,7 @@ pub fn run(asked: &Asked<'_>) -> Answer {
         Meant::Thing(thing, By::Name) if thing.failed() => {
             let cite = story.cite(thing);
             let end = thing.last().map(Line::end).unwrap_or_default();
-            let why = format!("no version of {what:?} is there but {cite}: {end}");
+            let why = format!("no version of {} is there but {cite}: {end}", named(what));
             let answer = Answer::only(Exit::No, why);
             answer.missing(story.shelf.missed.clone(), Exit::No)
         }

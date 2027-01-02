@@ -411,12 +411,14 @@ fn a_number_is_whole_only_with_all_that_belongs_to_it() {
 fn a_word_is_whole_only_with_the_marks_on_its_letters() {
     let world = world();
     let text = "Dr Mu\u{308}ller. कर्म सड़क\nمی\u{200c}خواهم Donau\u{ad}dampf\nค่าธรรมเนียมรายปี\n\
-                1\u{fe0f}\u{20e3}ETF \u{2764}\u{fe0f}fee\n";
+                1\u{fe0f}\u{20e3}ETF \u{2764}\u{fe0f}fee\nles frais paye\u{301}s\n";
     let cite = stored(&world, "a.txt", text);
     for (words, expected) in [
         ("Dr Mu", "absent"),
         ("Dr Mu\u{308}ller", "there"),
         ("ller", "absent"),
+        ("frais paye\u{301}", "absent"),
+        ("frais paye\u{301}s", "there"),
         ("कर", "absent"),
         // What a sign joins to the letter before it is inside a word; a picture is no letter.
         ("म", "absent"),

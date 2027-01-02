@@ -17,7 +17,7 @@ use crate::note::Line;
 use crate::story::{Lies, Story, Thing};
 use crate::text::{NoWords, Text};
 use crate::view;
-use crate::words::{PARTED, Quote, folded, quote, squeezed};
+use crate::words::{PARTED, Quote, folded, named, quote, squeezed};
 
 /// Programs hand over their output in pieces of this size: one that ends with a whole piece
 /// may have been cut there.
@@ -285,15 +285,17 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
         for words in quotes.iter().map(String::as_str) {
             match text.as_ref().map(|text| quote(text, words)) {
                 Ok(Quote::There(_)) => {}
-                Ok(Quote::Parted(_)) => all.push(format!("words relied on, {words:?}: {PARTED}")),
+                Ok(Quote::Parted(_)) => {
+                    all.push(format!("words relied on, {}: {PARTED}", named(words)))
+                }
                 Ok(_) if view::in_data(&story.path(thing), &thing.at, words).is_some() => {
                     all.push(only_data(words));
                 }
                 Ok(_) if doubt.is_empty() => {
-                    all.push(format!("words relied on are not in it: {words:?}"));
+                    all.push(format!("words relied on are not in it: {}", named(words)));
                 }
-                Ok(_) => all.push(format!("words relied on, {words:?}: {doubt}")),
-                Err(why) => all.push(format!("words relied on, {words:?}: {}", why.why())),
+                Ok(_) => all.push(format!("words relied on, {}: {doubt}", named(words))),
+                Err(why) => all.push(format!("words relied on, {}: {}", named(words), why.why())),
             }
             all.extend(echo(line, words));
         }
@@ -322,15 +324,14 @@ fn doubts(story: &Story, thing: &Thing, name: &str) -> Vec<String> {
 
 /// Words that a page carries for its scripts alone.
 pub fn only_data(words: &str) -> String {
-    format!(
-        "words relied on stand only in the data of the page, where a reader may not see them: {words:?}"
-    )
+    let place = "only in the data of the page, where a reader may not see them";
+    format!("words relied on stand {place}: {}", named(words))
 }
 
 /// Words that stand in the command itself may be there only because it was asked for them.
 pub fn echo(line: &Line, words: &str) -> Option<String> {
     let is_echo = line.list("ran").iter().any(|part| folded(part).contains(&folded(words)));
-    is_echo.then(|| format!("words relied on stand in the command itself: {words:?}"))
+    is_echo.then(|| format!("words relied on stand in the command itself: {}", named(words)))
 }
 
 /// What a reader sees first.

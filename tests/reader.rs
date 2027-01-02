@@ -31,7 +31,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 /// What may stand behind a citation: words in every kind of marks, and what only looks like them.
-const BEHIND: [&str; 64] = [
+const BEHIND: [&str; 103] = [
     " \"one\"",
     "` (\n\"two and three\"",
     " “four”",
@@ -96,6 +96,72 @@ const BEHIND: [&str; 64] = [
     " \"two\"...\n\"never\"",
     "#2: \", or \".",
     "`：\"\"\"never\"\"\"",
+    ": \"+one+\".\"",
+    " \"$10 three\"",
+    " \".5 never\"",
+    "：\"¥10\"",
+    "\"$10 three\"",
+    ": \".\"",
+    " \").\"",
+    r#"#L3\n\"never\""#,
+    r#":\r\n\"never\""#,
+    r#"\t\"two and three\""#,
+    r#" \"two\",\t\"never\""#,
+    r#": \"$10 three\""#,
+    "#2. \"never\"",
+    "#L3. \"never\"",
+    "#L3: \"never\"",
+    " \"\"two and three\"\"",
+    " \"\"$10 three\"\";\",$5",
+    ": \"\".5 never\"\"; \"\"two\"\"\"",
+    "\"\" \"\"$11 three\"\"\", \"more\"",
+    "\"\".\",\"never\"",
+    " \"\"two\"\"\"\"never\"\"\"",
+    ": \"\"",
+    r#"\n", "b": "two""#,
+    r#"\t", "b": "two""#,
+    r#"\n“two and three”"#,
+    // Words with marks of their own, and strings and cells in one another.
+    r#" ""8" in C:""#,
+    r#" \"of \"8\" in\""#,
+    r#": \"\"8\" in\", "b": "#,
+    r#" \\\"of \\\"8\\\" in\\\"\""#,
+    r#" \\\"two\\\", \\\"never\\\"\"}"#,
+    r#"\\n\\\"two and three\\\""#,
+    r#" ""of ""8"" in"""#,
+    r#" \"\"of \"\"8\"\" in\"\"\","#,
+    r#" \""two and three\"""}","#,
+    r#": \""two\"", \""never\""""#,
+    r#"\n\""of \""8\"" in\"""#,
+    r#" “of ""8"" in”"#,
+    r#" “of \"8\" in”, “never”"#,
+    r#" 「of \""8\"" in」"#,
+];
+
+/// What may stand before a citation in its line.
+const LEADS: [&str; 22] = [
+    "",
+    "",
+    "",
+    "> ",
+    "+",
+    "| ",
+    "say(\"",
+    "{\"a\": \"",
+    "{\"a\":\"",
+    "a 2\" ",
+    "one.\" (",
+    "\"one\" and \"see ",
+    "f\"{one} ",
+    r#"{"a": "say \"see "#,
+    "May,\"",
+    "May,\"a 2\"\" wall, \"\"one\"\" in ",
+    r#"May,"{""a"": ""the \""one\"" in "#,
+    r#"{"row": "May,\"the \"\"one\"\" in "#,
+    r#"{"a": "{\"b\": \"the \\\"one\\\" in "#,
+    r#"{"a": "one\n"#,
+    r#"{"a":"> "#,
+    r#"{"a":1,"b":" see "#,
 ];
 
 /// Numbers by chance, the same each time for the same seed.
@@ -323,13 +389,21 @@ impl Writer<'_> {
                 _ => (file.clone(), content),
             };
             let words = *self.chance.one(&BEHIND);
-            let mark = *self.chance.one(&["", "", "\"", "_"]);
-            let lead =
-                *self.chance.one(&["", "", "", "> ", "+", "| ", "say(\"", "{\"a\": \"", "a 2\" "]);
+            // In a cell of a table marks around the path are written twice too.
+            let own = if words.contains(" \"\"") { "\"\"" } else { "\"" };
+            let other = if words.contains(r#"\"\""#) { r#"\"\""# } else { r#"\""# };
+            let marks = ["", "", "", "_", "'", own, "\"\"", other, r#"\"""#];
+            let mark = *self.chance.one(&marks);
+            let lead = *self.chance.one(&LEADS);
             let given = [&file, digits, &file.replace("x.", "z."), &format!("c/{digits}")];
             let given = self.chance.one(&given);
             let close = if self.chance.below(4) == 0 { "" } else { mark };
-            cites.push_str(&format!("{lead}{mark}.evid/{given}{close}{words}\n"));
+            // The marks around a path may stand around a line of it too.
+            let (line, words) = match words.strip_prefix("#2") {
+                Some(rest) if mark != "_" && self.chance.below(2) == 0 => ("#2", rest),
+                _ => ("", words),
+            };
+            cites.push_str(&format!("{lead}{mark}.evid/{given}{line}{close}{words}\n"));
             let path = format!("work/.evid/{path}");
             if fs::metadata(self.world.path(&path)).is_err() {
                 self.world.write(&path, bytes.as_bytes());

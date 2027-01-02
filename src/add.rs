@@ -26,6 +26,7 @@ use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
 use crate::tell::{facts, first_words, row, siblings, size};
 use crate::text::Units;
 use crate::what::{self, alike, shell, shell_path};
+use crate::words::named;
 use crate::{Exit, listed, store, view, wrong};
 
 /// Where things go when nobody says what they belong to.
@@ -209,7 +210,7 @@ impl<'a> Ask<'a> {
                     for words in &self.told.quotes {
                         let held = held(&real, &at, None, words);
                         relied.entry(words).or_default().push(held.exit);
-                        answer.aside.push(format!("{words:?}: {}", held.text(Shown::Yes)));
+                        answer.aside.push(format!("{}: {}", named(words), held.text(Shown::Yes)));
                     }
                     let same = story.with_digits(&at.file.digits).filter(|same| same.is_here());
                     let same: Vec<String> = same.map(|same| story.cite(same)).collect();
@@ -536,14 +537,15 @@ impl Relied {
     fn of(&self, number: usize) -> Option<String> {
         let is_due = number >= self.given && self.exit != Exit::Yes;
         let held = self.held.get(number).filter(|_| is_due || self.is_in(number))?;
-        Some(format!("{:?}: {}", self.words, held.text(Shown::Yes)))
+        Some(format!("{}: {}", named(&self.words), held.text(Shown::Yes)))
     }
 
     /// How many of the things have them, if not all do.
     fn some(&self) -> Option<String> {
         let (all, count) = (self.given..self.held.len(), |number: &usize| self.is_in(*number));
         let (all, count) = (all.len(), all.filter(count).count());
-        (0 < count && count < all).then(|| format!("{:?}: in {count} of {all} things", self.words))
+        let said = || format!("{}: in {count} of {all} things", named(&self.words));
+        (0 < count && count < all).then(said)
     }
 }
 

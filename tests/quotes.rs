@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{End, Said, World, run};
 use serde_json::Value;
 
@@ -34,7 +36,7 @@ fn checked(world: &World, text: &str) -> (End, Value) {
 
 fn quotes(row: &Value) -> Vec<(String, String)> {
     let text = |value: &Value| value.as_str().unwrap().to_owned();
-    let all = row["quotes"].as_array().unwrap().iter();
+    let all = row["quotes"].as_array().into_iter().flatten();
     all.map(|one| (text(&one["quote"]), text(&one["words"]))).collect()
 }
 
@@ -129,6 +131,118 @@ fn words_behind_a_colon_are_those_of_the_citation() {
         let (ended, row) = checked(&world, &text.replace("CITE", &cite));
         assert_eq!((ended, &row["words"]), (End::Exit(end), &Value::from(words)), "{text}: {row}");
     }
+}
+
+/// A mark that is open before the path, in its line, is closed behind it, and in code any sign but
+/// a letter may follow. Where none is open, a sign begins words as a letter does.
+#[test]
+fn a_mark_behind_a_path_closes_only_what_is_open_before_it() {
+    let world = world();
+    let cite = stored(&world, "fees.txt", "It costs $45 a year, the wall is .065 in.\n");
+    for (text, words) in [
+        ("x = \"see CITE: \"+more+\".\"", "none given"),
+        ("echo \"see CITE: \"$more\" and so on\"", "none given"),
+        ("say(f\"{one} 'CITE' \").\")", "none given"),
+        ("say(f\"{one} 'CITE#1' \").\")", "none given"),
+        (r#"{"run": "echo \"see CITE: \"$more"}"#, "none given"),
+        (r#"{"text": "see \"CITE\" ", "next": "more"}"#, "none given"),
+        ("He paid \"$45\" (CITE \"$46 a year\")", "absent"),
+        ("CITE：\"$46 a year\"", "absent"),
+        ("\"CITE\" \"$46 a year\"", "absent"),
+        // A mark for inches opened nothing, nor did the end of what begins in a line above.
+        ("| 1/2\" pipe | CITE \".090 in\" |", "absent"),
+        ("| 1/2\" pipe | CITE \".065 in\" |", "there"),
+        ("He read \"one\nand two,\" see CITE \"$46 a year\"", "absent"),
+        // A path, and a path and its line, in the marks that a blank in it needs.
+        ("see 'CITE#1' \"$46 a year\"", "absent"),
+        ("{'CITE#1': \"$46 a year\"}", "none given"),
+        // The end of a line, and a tab, in a string of JSON.
+        (r#"{"why": "CITE:\r\n\"$46 a year\""}"#, "absent"),
+        (r#"{"why": "CITE#L1\n\"$46 a year\""}"#, "absent"),
+        (r#"{"why": "CITE\t\"$46 a year\""}"#, "absent"),
+        // What names no line of it ends where the sentence does.
+        ("See CITE#L3. \"$46 a year\" was never said", "none given"),
+    ] {
+        let (_, row) = checked(&world, &text.replace("CITE", &cite));
+        assert_eq!(row["words"], words, "{text}: {row}");
+    }
+}
+
+/// A text says the same when it stands in a string of JSON or YAML, in a cell of a table, where
+/// each mark is written twice, or in one of them within another: the same words are behind its
+/// citation.
+#[test]
+fn a_text_says_the_same_in_json_and_in_a_table() {
+    let world = world();
+    let text = "It costs $45 a year.\nThe wall is .065 in.\n\"No\" was the answer.\n\\d+ C:\\new\n";
+    let cite = stored(&world, "fees.txt", text);
+    let cases: [(&str, &[&str]); 24] = [
+        ("See CITE \"It costs $45 a year.\"", &["there"]),
+        ("CITE: \"$46 a year\";", &["absent"]),
+        ("see \"CITE\" \".090 in\"", &["absent"]),
+        ("see \"CITE#2\"  \".065 in\" / \"(or less)\", and so on", &["there", "absent"]),
+        ("`CITE#1-2`: “$45 a year” ... “$46 a year”,", &["there", "absent"]),
+        ("「CITE」 \"$46 a year\"\n\nmore", &["absent"]),
+        ("see 'CITE#1' \"$46 a year\"", &["absent"]),
+        ("CITE \"\"No\" was the answer\"", &["there"]),
+        ("CITE: \"\"No\" was an answer\"", &["absent"]),
+        ("CITE (“\"No\" was the answer”, “\"No\" was it”)", &[]),
+        ("CITE “\"No\" was the answer”, “\"No\" was it”", &["there", "absent"]),
+        ("see \"CITE#4\" \"\\d+ C:\\new\"", &["there"]),
+        ("CITE \"C:\\old\", \"C:\\new\"", &["absent", "there"]),
+        ("A 12\" pipe, \"one\" and “CITE” \"$46 a year\"", &["absent"]),
+        ("He said: \"one, two,\" (CITE \"$45 a year\", \"(or less)\")", &["there", "absent"]),
+        ("> CITE\n> \"$46 a\n> year\"", &["absent"]),
+        ("CITE\r\n\"$46 a year\"", &["absent"]),
+        ("> CITE\n> “$46 a\n> year”", &["absent"]),
+        ("> CITE: “$45 a\n> year”,\n> “$46 a year”", &["there", "absent"]),
+        ("CITE:\r\n“$46 a year”", &["absent"]),
+        ("CITE\t“$46 a year”;\t“$45 a year”", &["absent", "there"]),
+        ("- CITE\n- \"$46 a year\" begins the next item", &[]),
+        ("see \"CITE\".", &[]),
+        ("\"one\" and CITE, as well as \"two\"", &[]),
+    ];
+    let string = |text: &str| serde_json::to_string(text).unwrap();
+    for (text, expected) in cases {
+        let text = text.replace("CITE", &cite);
+        let cell = text.replace('"', "\"\"");
+        let row = format!("3,\"{cell}\",\"a \"\"b\"\"\"");
+        let record = format!("{{\"why\": {}, \"next\": \"$5\"}}", string(&text));
+        for written in [
+            text.clone(),
+            record.clone(),
+            format!("{{\"n\":1,\"why\":{}}}", string(&text)),
+            format!("- why: {}\n  next: \"$5\"", string(&text)),
+            format!("{{\"n\": 1, \"said\": {}}}", string(&record)),
+            format!("{{\"n\": 1, \"row\": {}}}", string(&row)),
+            format!("May,\"{}\",end", record.replace('"', "\"\"")),
+            format!("May,\"a \"\"b\"\"\",\"{cell}\",$5,\"next\""),
+            format!("\"{cell}\"\n\"next\""),
+        ] {
+            let (_, row) = checked(&world, &format!("{written}\n"));
+            let words: Vec<String> = quotes(&row).into_iter().map(|(_, words)| words).collect();
+            assert_eq!(words, expected, "{written}: {row}");
+        }
+    }
+}
+
+/// A log of events may be one line of megabytes. Each citation in it is read as fast as in a line of
+/// its own: what stands before it is not looked through again.
+#[test]
+fn thousands_of_citations_in_one_line_are_read_as_fast_as_in_as_many() {
+    let world = world();
+    let cite = stored(&world, "a.txt", "one two\n");
+    let event = format!("{{\"why\": \"see {cite} \\\"one two\\\" there\"}}");
+    let time = |between: &str| {
+        let events = vec![event.as_str(); 16_000].join(between);
+        world.write("work/events.json", events.as_bytes());
+        let start = Instant::now();
+        let said = run(world.evid("work", ["check", "events.json"]));
+        assert_eq!(said.end, End::Exit(0), "{}", said.err());
+        start.elapsed()
+    };
+    let (many, one) = (time("\n"), time(", "));
+    assert!(one < many * 4 + Duration::from_secs(1), "{many:?} in many lines, {one:?} in one");
 }
 
 /// `rg` finds words in the view of a page too. Who cites its path means the page, which has other

@@ -524,17 +524,32 @@ fn is_hidden(sign: char) -> bool {
     matches!(sign, '\u{ad}' | '\u{200c}' | '\u{200d}' | '\u{2060}')
 }
 
+/// Words in marks, so that they can be searched for as they stand there: what would end the marks
+/// or the line is written out, and what nobody would see, but no sign of a letter.
+pub fn named(words: &str) -> String {
+    let is_own = |sign| is_combining_mark(sign) || matches!(sign, '\'' | '\u{200c}' | '\u{200d}');
+    let mut out = String::from("\"");
+    for sign in words.chars() {
+        if is_own(sign) { out.push(sign) } else { out.extend(sign.escape_debug()) }
+    }
+    out + "\""
+}
+
 /// The last sign of a text, the one before it, and so on: three.
 fn three(mut signs: impl Iterator<Item = char>) -> [char; 3] {
     [0; 3].map(|_| signs.next().unwrap_or(' '))
 }
 
+/// Whether a sign is none of those that are a part of the letter before them, as an accent that
+/// stands by itself, or the sign that joins two letters in Hindi.
+fn stands_alone(sign: &char) -> bool {
+    !is_hidden(*sign) && canonical_combining_class(*sign) == 0
+}
+
 fn begins_inside(before: &str, words: &str) -> bool {
     let [first, second, _] = three(words.chars());
     let [near, far, third] = three(before.chars().rev());
-    // A mark that no letter goes without, as the one that joins two in Hindi, is a part of its own.
-    let is_letter = |sign: &char| !is_hidden(*sign) && canonical_combining_class(*sign) == 0;
-    let seen = before.chars().rev().find(is_letter).unwrap_or(' ');
+    let seen = before.chars().rev().find(stands_alone).unwrap_or(' ');
     let is_minus = |sign| matches!(sign, '-' | '−' | '–' | '－' | '\u{2010}' | '\u{2011}');
     // `.05` and `1.5e+22`; but `No.7`, `*.7z` and the dots before the number of a page.
     let is_point = near == '.' && !far.is_alphanumeric() && !".*/\\".contains(far);
@@ -554,6 +569,7 @@ fn ends_inside(words: &str, behind: &str) -> bool {
     let [last, before, _] = three(words.chars().rev());
     let [near, far, _] = three(behind.chars());
     let seen = behind.chars().find(|sign| !is_hidden(*sign)).unwrap_or(' ');
+    let letter = words.chars().rev().find(stands_alone).unwrap_or(' ');
     // Kilograms, kilometres and the like are no thousands.
     let is_kilo = ["千克", "千米", "千瓦", "千卡"].iter().any(|kilo| behind.starts_with(kilo));
     let is_number = matches!(near, '%' | '％' | '‰')
@@ -562,7 +578,7 @@ fn ends_inside(words: &str, behind: &str) -> bool {
         || is_group(near, behind.strip_prefix('，').unwrap_or_default());
     // `3万` goes on in `3万5000` and in `3万亿`.
     let is_unit_of = is_unit(last) && before.is_ascii_digit();
-    is_joined(last, seen)
+    is_joined(letter, seen)
         || is_combining_mark(near)
         || last.is_ascii_digit() && is_number
         || is_unit_of && (near.is_ascii_digit() || is_unit(near))

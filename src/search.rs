@@ -28,7 +28,8 @@ use crate::text::{
 use crate::view;
 use crate::what::{self, Meant, Reach};
 use crate::words::{
-    Seen, Wanted, around, find, folded, has_several, inside, lines, parts, phrase, pieces, squeezed,
+    Seen, Wanted, around, find, folded, has_several, inside, lines, named, parts, phrase, pieces,
+    squeezed,
 };
 use crate::{Exit, each};
 
@@ -257,9 +258,9 @@ impl Asks {
         let is_whom = self.from.is_empty() || came(whom.clone());
         let control = control(story, &found.things);
         let (exit, why) = if !is_whom && whom.loosened(Loose::Version).is_some_and(came) {
-            (Exit::No, format!("only older versions came from {:?}", self.from))
+            (Exit::No, format!("only older versions came from {}", named(&self.from)))
         } else if !is_whom {
-            (Exit::CouldNot, format!("nothing here ever came from {:?}", self.from))
+            (Exit::CouldNot, format!("nothing here ever came from {}", named(&self.from)))
         } else if self.when.zip(last).is_some_and(|(when, last)| when.is_after(last)) {
             (Exit::CouldNot, "that is after the last look".to_owned())
         } else if let Some((word, cite)) = control {
@@ -267,7 +268,7 @@ impl Asks {
             let asked = asked.iter().filter(|(is_asked, _)| *is_asked).map(|(_, flag)| *flag);
             let free = asked.collect::<Vec<_>>().join(" and ");
             let free = if free.is_empty() { free } else { format!(" without {free}") };
-            (Exit::No, format!("the same search{free} does find {word:?} in {cite}"))
+            (Exit::No, format!("the same search{free} does find {} in {cite}", named(&word)))
         } else {
             let is_seen = found.missed.is_empty();
             let why = if is_seen { "nothing with words is there" } else { "nobody could read it" };
@@ -318,8 +319,8 @@ impl Asks {
 
     /// The question, as it was understood.
     fn asked(&self) -> String {
-        let mut asked: Vec<String> = self.words.iter().map(|word| format!("{word:?}")).collect();
-        asked.extend((!self.from.is_empty()).then(|| format!("from {:?}", self.from)));
+        let mut asked: Vec<String> = self.words.iter().map(|word| named(word)).collect();
+        asked.extend((!self.from.is_empty()).then(|| format!("from {}", named(&self.from))));
         asked.extend(self.when.map(|_| "that time".to_owned()));
         if asked.is_empty() { "words".to_owned() } else { asked.join(" and ") }
     }
@@ -785,8 +786,12 @@ fn control(story: &Story, things: &[&Thing]) -> Option<(String, String)> {
         let mut head = Vec::new();
         words.text.take(1 << 14).read_to_end(&mut head).ok()?;
         let text = String::from_utf8_lossy(&head);
-        let is_json = words.units == Units::Messages;
-        let text = if is_json { json::escapes(&text) } else { text.into_owned() };
+        // As the search itself reads them.
+        let text = match words.units {
+            Units::Messages => json::escapes(&text),
+            Units::Cells(b',') => cells(&text, b','),
+            Units::Lines | Units::Cells(_) | Units::Letters | Units::Paragraphs => text.into(),
+        };
         let is_word = |word: &String| {
             let asks = Asks {
                 words: vec![word.clone()],
@@ -840,6 +845,8 @@ fn told_by(line: &str, units: Units) -> Own {
         let (whom, written) = (head("from: ").to_owned(), head("date: ").to_owned());
         return Own { whom, time: Moment::of_letter(&written), written };
     }
+    // The mark that tells of the encoding stands before the first line.
+    let line = line.trim_start_matches('\u{feff}');
     let is_message = units == Units::Messages && line.starts_with('{');
     let line = if is_message { line.trim_end().trim_end_matches(',') } else { "" };
     // Such a line may have megabytes under other names: they stay where they are.

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{End, Said, World, run};
 
 fn world() -> World {
@@ -580,6 +582,61 @@ fn a_list_is_looked_at_where_it_first_lay_however_often_it_went_on() {
         world.flip_bit("tapes/a.mov", 3);
         ends(&world, "cd ../three && evid check", 1);
     }
+}
+
+/// A mistake tells of a folder only if nothing else does: the list of an old copy of the files was
+/// taken first, and then the right one, which has the same bytes.
+#[test]
+fn a_list_that_went_on_is_not_looked_at_where_it_was_taken_by_mistake() {
+    let world = world();
+    world.write("tapes/a.mov", b"one\n");
+    world.write("old/a.mov", b"older\n");
+    ends(&world, "cd ../tapes && shasum -a 256 a.mov > SUMS && cp SUMS ../old/", 0);
+    let wrong = ends(&world, "evid add ../old/SUMS --in T-1 --from me", 0).out().trim().to_owned();
+    ends(&world, &format!("evid add {wrong} --wrong 'of the old copy'"), 0);
+    let right = ends(&world, "evid add ../tapes/SUMS --in T-1 --from me", 0);
+    world.folder("next/.evid");
+    let on = format!("cd ../next && evid add ../work/{} --in T-2 --from me", right.out().trim());
+    ends(&world, &on, 0);
+    ends(&world, "cd ../next && evid check", 0);
+    world.flip_bit("tapes/a.mov", 3);
+    ends(&world, "cd ../next && evid check", 1);
+}
+
+/// To look at many lists takes about as long in a store to which they were handed on: the notes
+/// of the one before it are read once, and not for each list.
+#[test]
+fn many_lists_that_went_on_are_looked_at_as_fast_as_where_they_first_lay() {
+    let world = world();
+    for number in 0..600 {
+        world.write(&format!("tapes/{number}.mov"), format!("{number}\n").as_bytes());
+    }
+    ends(&world, "cd ../tapes && shasum -a 256 *.mov | split -l 1 -a 3 - list-", 0);
+    ends(&world, "evid add ../tapes/list-* --in lists --from me", 0);
+    let checked = |line: &str| {
+        let start = Instant::now();
+        let said = ends(&world, line, 0);
+        assert!(said.out().contains("600 files listed by hash"), "{said:?}");
+        start.elapsed()
+    };
+    let first = checked("evid check");
+    world.folder("next/.evid");
+    world.folder("last/.evid");
+    ends(&world, "cd ../next && evid add ../work/.evid/lists --in lists --from me", 0);
+    ends(&world, "cd ../last && evid add ../next/.evid/lists --in lists --from me", 0);
+    let last = checked("cd ../last && evid check");
+    assert!(last < first * 6 + Duration::from_millis(200), "{first:?}, then {last:?}");
+}
+
+/// Whether a store of another computer is here is asked once, however many paths in a text name it:
+/// a Mac takes milliseconds to say that nothing of that name is in `/home`.
+#[test]
+fn a_long_list_of_files_of_another_computer_is_read_at_once() {
+    let world = world();
+    let line = |number: u32| format!("/home/ana/trip/.evid/T-1/{number}.html\n");
+    world.write("work/list.md", (0..3_000).map(line).collect::<String>().as_bytes());
+    let said = ends(&world, "evid check list.md --json", 3);
+    assert_eq!(said.json()["things"].as_array().unwrap().len(), 3_001);
 }
 
 /// Of a list that came through a pipe nobody knows in which folder it was made.

@@ -738,6 +738,25 @@ fn in_a_log_of_which_each_line_begins_with_a_time_a_search_can_say_no() {
     assert!(said.out().contains("does find \"17\""), "{said:?}");
 }
 
+/// A no shows that word and the words asked for as a reader sees them, in any script; and of a table
+/// of numbers it is one of these.
+#[test]
+fn a_no_shows_words_of_any_script_and_of_a_table_of_numbers() {
+    let asked = "বাংলা";
+    for (name, text, word) in [("a.txt", "ভাষা\n", "ভাষা"), ("b.csv", "1200,2000\n30,40\n", "1200")]
+    {
+        let world = world();
+        keep(&world, "T-1", name, text.as_bytes());
+        for (command, all) in [("search", &[asked, word][..]), ("ls", &[asked])] {
+            let said = evid(&world, &[command, asked]);
+            assert_eq!(said.end, End::Exit(1), "{name}: {said:?}");
+            let said_all = [said.out(), said.err()].concat();
+            let is_shown = |word: &&str| said_all.contains(&format!("\"{word}\""));
+            assert!(all.iter().all(is_shown), "{name}: {said:?}");
+        }
+    }
+}
+
 /// Data may write each letter as `\u5df2`. The word that shows that a search works is one that a
 /// reader sees of it.
 #[test]
@@ -772,13 +791,13 @@ fn a_no_says_without_which_condition_something_is_found() {
 }
 
 /// Without words a search lists the lines that tell when or from whom; of the others it says how
-/// many there are.
+/// many there are. The mark of the encoding before the first line hides nothing in it.
 #[test]
 fn lines_that_tell_neither_a_time_nor_a_sender_are_counted() {
     let world = world();
     let lines =
-        b"{\"from\":\"ida\",\"text\":\"one\"}\n{\"text\":\"two\"}\n\n{\"text\":\"three\"}\n";
-    keep(&world, "chat", "a.jsonl", lines);
+        "\u{feff}{\"from\":\"ida\",\"text\":\"one\"}\n{\"text\":\"two\"}\n\n{\"text\":\"three\"}\n";
+    keep(&world, "chat", "a.jsonl", lines.as_bytes());
     keep(&world, "plain", "b.txt", b"one\ntwo\n");
     for (place, shown, is_said) in [("chat", 1, true), ("plain", 1, false)] {
         let said = evid(&world, &["search", "--in", place]);
@@ -874,8 +893,9 @@ fn e913_the_answer_says_how_many_are_shown_of_how_many_and_a_program_gets_all() 
     let (_, few) = shown(&world, &["search", "harbor", "--in", "mail"]);
     let all = list(&search(&world, "harbor"), "things");
 
+    // Not those of a day or an hour.
     let numbers = |text: &str| -> Vec<String> {
-        let words = text.split(|c: char| !c.is_ascii_digit());
+        let words = text.split(|c: char| !c.is_ascii_digit() && !":-.+".contains(c));
         words.map(str::to_owned).collect()
     };
     for number in ["92", "20"] {

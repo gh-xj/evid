@@ -281,13 +281,17 @@ fn e205_the_line_that_stores_a_cut_piece_keeps_its_bytes_and_every_original() {
 }
 
 /// Outside a store evid cuts nothing short: a file that is called like a piece of its own is
-/// somebody's, and stays.
+/// somebody's, and stays, also if the way to it leads through a store.
 #[test]
 fn a_file_of_ones_own_that_is_called_like_a_cut_piece_stays() {
     let world = world();
     world.write("work/.~evid-mine", b"mine\n");
     world.write("work/box/.~evid-0123456789abcdef", b"also mine\n");
-    for given in [".~evid-mine", "box"] {
+    world.folder("work/.evid/T-0");
+    run(world.sh("work", "ln -s ../box .evid/box"));
+    let named = ".~evid-0123456789abcdef";
+    let (up, link) = (format!(".evid/T-0/../../box/{named}"), format!(".evid/box/{named}"));
+    for given in [".~evid-mine", "box", &up, &link] {
         let said = run(world.evid("work", ["add", given, "--in", "T-1"]));
         assert_eq!(said.end, End::Exit(0), "{said:?}");
     }

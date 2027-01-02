@@ -23,7 +23,7 @@ use crate::story::{Story, Thing};
 use crate::surface::TEXT;
 use crate::tell::{Fact, Not, echo, facts, keys, only_data, opened};
 use crate::text::{Rest, some_lines, unread, written};
-use crate::words::{PARTED, Quote, quote};
+use crate::words::{PARTED, Quote, named, quote};
 use crate::{Exit, each, view, what};
 
 /// So many citations without words are named to a person; more are only counted.
@@ -78,7 +78,11 @@ impl Relied {
             worst.map_or((Exit::Yes, "none given"), |(_, held)| (held.exit, held.word));
         let not = each.iter().filter(|(_, held)| !held.why.is_empty());
         let why = |(words, held): &(String, Held)| {
-            if each.len() > 1 { format!("{words:?}: {}", held.why) } else { held.why.clone() }
+            if each.len() > 1 {
+                format!("{}: {}", named(words), held.why)
+            } else {
+                held.why.clone()
+            }
         };
         let why = not.map(why).collect::<Vec<_>>().join("; ");
         Relied { exit, word, why, each }
@@ -225,10 +229,11 @@ impl<'t> Sorted<'t> {
     }
 
     fn sort(&mut self, text: &'t Text) {
+        let mut known = BTreeMap::new();
         for one in &text.found {
             let at = format!("{}:{}", text.name, one.line);
             match &one.kind {
-                Kind::Other(path) if is_cut(text, one, path) => {
+                Kind::Other(path) if is_cut(text, one, path, &mut known) => {
                     let why = "a citation that is not whole: an original has 16 digits";
                     self.cut.push(Missed::new(format!("{at} {path}"), why));
                     self.rows.push(json!({"at": at, "cite": null, "path": path, "why": why}));
@@ -444,8 +449,15 @@ fn of_file(real: &Path, path: &Path) -> Result<Option<Text>, String> {
 
 /// Whether a path in a text that names no original was to name one: a line or words stand behind
 /// it; or no folder there is called so, and some of the digits are in it, or it ends as a file does.
-/// A file of evid's own may have a line behind it, and any ending.
-fn is_cut(text: &Text, one: &Found, path: &str) -> bool {
+/// A file of evid's own may have a line behind it, and any ending. The stores that are there are
+/// `known` once a path of the text has named them: a list of files may name one a thousand times,
+/// and to ask for what lies on another computer takes long.
+fn is_cut<'t>(
+    text: &Text,
+    one: &Found,
+    path: &'t str,
+    known: &mut BTreeMap<&'t str, Vec<Store>>,
+) -> bool {
     let is_own = cite::is_own(path);
     let has_more = !is_own && (one.words != Words::None || !one.odd.is_empty());
     let (store, place) = path.split_once(STORE).unwrap_or_default();
@@ -457,7 +469,11 @@ fn is_cut(text: &Text, one: &Found, path: &str) -> bool {
     let is_folder = |store: &Store| {
         [place, bare].iter().any(|one| store.root.join(one).is_dir() || is_away(store, one))
     };
-    let is_place = || stores(&format!("{store}{FOLDER}"), &text.folder).iter().any(is_folder);
+    let meant = || {
+        let meant = stores(&format!("{store}{FOLDER}"), &text.folder).into_iter();
+        meant.filter(|store| store.root.is_dir()).collect()
+    };
+    let mut is_place = || known.entry(store).or_insert_with(meant).iter().any(is_folder);
     let has_ending = !is_own && cite::has_ending(path);
     has_more || (cite::has_cut_digits(path) || has_ending) && !is_place()
 }
@@ -675,14 +691,15 @@ pub fn held(path: &Path, at: &Original, lines: Option<(usize, usize)>, words: &s
                 return Held::new(Exit::CouldNot, "could not look", unread);
             }
             let some = words.lines().map(str::trim).filter(|line| !line.is_empty());
-            let gone: Vec<&str> = some.clone().filter(|line| !is_there(&there, line)).collect();
+            let gone: Vec<String> =
+                some.clone().filter(|line| !is_there(&there, line)).map(named).collect();
             let all = lines.and_then(|_| text(None).ok());
             let why = if all.is_some_and(|all| is_there(&all, words)) {
                 "they stand in it, but not in that line".to_owned()
             } else if gone.is_empty() {
                 "each line of them is in it, but not one behind the other".to_owned()
             } else if some.count() > 1 {
-                format!("not in it: {gone:?}")
+                format!("not in it: {}", gone.join(", "))
             } else if near.is_some() {
                 "--text shows what is nearest".to_owned()
             } else {

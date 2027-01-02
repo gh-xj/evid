@@ -17,6 +17,7 @@ use crate::store::Store;
 use crate::story::{Story, Thing, Told};
 use crate::surface::{DRY_RUN, FROM, IN, NAME, QUOTE, WHEN, WRONG};
 use crate::what::{self, Meant, Reach, shell_path};
+use crate::words::named;
 
 /// What is to be called a mistake.
 struct Mistake {
@@ -147,7 +148,10 @@ fn mistake(story: &Story, meant: Meant, what: &str) -> Result<Mistake, Answer> {
             let is_path = what.contains('/') && what.ends_with(&thing.at.to_string());
             if same.len() > 1 && !is_path {
                 let same = same.join(" and ");
-                return Err(Answer::refused(format!("{what:?} fits {same}: write one of them")));
+                return Err(Answer::refused(format!(
+                    "{} fits {same}: write one of them",
+                    named(what)
+                )));
             }
             let path = story.lies_at(thing);
             (path.clone(), vec![thing], vec![path])

@@ -15,6 +15,7 @@ use crate::scope::Scope;
 use crate::shelf::Shelf;
 use crate::store::{FOLDER, Store};
 use crate::story::{Story, Thing};
+use crate::words::named;
 
 /// So many names are given where one leads nowhere.
 const NEAR: usize = 5;
@@ -99,7 +100,7 @@ pub fn spot(text: &str) -> Result<Spot, Answer> {
     let (path, rest) = split(text);
     if path.is_none() && ["/", "~", "../"].iter().any(|begin| rest.starts_with(begin)) {
         let how = "write --in PLACE, or --in FOLDER/.evid/PLACE for the store in a folder";
-        return Err(Answer::refused(format!("{text:?} lies in no store: {how}")));
+        return Err(Answer::refused(format!("{} lies in no store: {how}", named(text))));
     }
     let store = stores(path)?.into_iter().next();
     let store = store.ok_or_else(|| Answer::unseen("there is no store"))?;
@@ -111,7 +112,7 @@ pub fn spot(text: &str) -> Result<Spot, Answer> {
         let shelf = Shelf::read(&store, &Scope::default());
         let there = shelf.places.keys().find(|place| loose(place.as_str()) == loose(rest));
         let near = there.unwrap_or(&near);
-        Answer::refused(format!("{rest:?} is not the name of a place: write --in {near}"))
+        Answer::refused(format!("{} is not the name of a place: write --in {near}", named(rest)))
     })?;
     let there = store.as_there(&place);
     let is_same = there == place;
@@ -213,7 +214,7 @@ pub fn about(
             Ok(meant) => tell(&story, meant, cite.and_then(|cite| cite.lines)),
             Err(many) => {
                 let many = many.join(" and ");
-                Answer::refused(format!("{text:?} fits {many}: write one of them"))
+                Answer::refused(format!("{} fits {many}: write one of them", named(text)))
             }
         };
         // The run ends here: to give this memory back piece by piece takes longer than to end.
@@ -332,7 +333,8 @@ pub fn nothing(story: &Story, text: &str) -> Answer {
     let others = others(&story.shelf.store).filter(is_there);
     let others: Vec<String> = others.map(|store| store.cite(rest)).collect();
     let near = if others.is_empty() { near } else { format!("{near}; but {}", others.join(", ")) };
-    let first = format!("nothing is stored as {text:?} in {}{near}", story.shelf.store.shown);
+    let first =
+        format!("nothing is stored as {} in {}{near}", named(text), story.shelf.store.shown);
     let row = Row::unsaid(json!({"what": text, "bytes": bytes}));
     let answer = Answer::only(Exit::No, first).with([row]);
     answer.missing(story.shelf.missed_in(&Place::there(folder)), Exit::No)

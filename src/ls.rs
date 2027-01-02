@@ -15,6 +15,7 @@ use crate::note::Line;
 use crate::story::{Story, Thing};
 use crate::tell::{facts, first_words, last_look, row, siblings, size};
 use crate::what::{self, Meant, Reach, counted, shell};
+use crate::words::named;
 
 pub fn run(asked: &Asked<'_>) -> Answer {
     let words = asked.all();
@@ -149,7 +150,10 @@ fn of_thing(story: &Story, thing: &Thing, name: &str) -> Answer {
     let mut kin: Vec<&Thing> = story.things.iter().filter(is_kin).collect();
     kin.sort_by_key(|thing| Reverse(thing.order()));
     let which = version(thing);
-    let which = which.map(|at| format!(", version {} of {} of {name:?}", at + 1, versions.len()));
+    let which = which.map(|at| {
+        let all = versions.len();
+        format!(", version {} of {all} of {}", at + 1, named(name))
+    });
     let mut answer = Answer::yes(format!("{}{}", story.cite(thing), which.unwrap_or_default()));
     let mut rows = Vec::new();
     let digits = kin.iter().map(|thing| thing.at.file.digits.clone()).collect();

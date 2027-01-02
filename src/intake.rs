@@ -141,13 +141,18 @@ impl Files {
 }
 
 /// The stores in which a storing that was cut short left this file, by its own path and by its real
-/// one; none, if it is no such file. What has such a name elsewhere is somebody's own.
+/// one; none, if it is no such file. What has such a name elsewhere is somebody's own: through `..`,
+/// or a link in a store, a path leads out of the store that it names.
 fn cut_in(path: &Path) -> Vec<PathBuf> {
     if !path.file_name().is_some_and(is_temporary) {
         return Vec::new();
     }
-    let ways = [std::path::absolute(path), fs::canonicalize(path)];
-    ways.iter().flatten().filter_map(|whole| root_of(whole)).map(Path::to_owned).collect()
+    let (named, Ok(real)) = (std::path::absolute(path).ok(), fs::canonicalize(path)) else {
+        return Vec::new();
+    };
+    let holds = |store: &&Path| fs::canonicalize(store).is_ok_and(|store| real.starts_with(store));
+    let named = named.as_deref().and_then(root_of).filter(holds);
+    named.into_iter().chain(root_of(&real)).map(Path::to_owned).collect()
 }
 
 /// Opens a file that somebody named, through a link too, if its bytes are on this computer.

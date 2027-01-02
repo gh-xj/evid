@@ -15,6 +15,10 @@ CITE = re.compile(rf"'(?P<q>{QUOTED}\.evid/[^'\n]*?{END})'|(?P<b>{BARE}?\.evid/{
 PAIRS = {'"': '"', "“": "”", "「": "」"}
 # what may part one quote from the next
 BETWEEN = re.compile(r"(?=[ \t\r]*(?:[,;:/…、，；：]|\.{3}))(?:[ \t\r,;:/…、，；：]|\.{3})+")
+# no word begins there
+NO_WORD = re.compile(r"(?!\.{3})\.*(?:[\s\",;:!?)\]}>|，。、；：！？）】》」”]|$)")
+BARE_MARK = r'(?<!\\)(?:\\\\)*"'  # one that no backslash makes a part of a string
+ESCAPES = {"n": "\n", "r": " ", "t": " ", "b": " ", "f": " "}
 
 def read(*parts):
     return Path(*parts).read_bytes()
@@ -264,32 +268,24 @@ def resolve(path, folder, wanted):  # -> (path below its store, the store), or (
             break  # the nearest store that has the digits, and holds other bytes now
     return None, None
 
-def quoted(rest, own):
+def quoted(rest, own, nests=True):
     """The words whose opening mark begins `rest`, and what follows them; None if they never close."""
-    if rest.startswith('\\"'):  # in a string of JSON or YAML
-        inner = re.match(r'((?:[^"\\]|\\\\\\"|\\[^"])*?)\\"', rest[2:])
-        if not inner or re.search(r"\n\s*\n", inner[1]):
-            return None
-        after = rest[2 + inner.end():]
-        try:
-            words = json.loads('"' + re.sub(r"\s*\n\s*", " ", inner[1]) + '"')
-        except ValueError:
-            return inner[1], after
-        return words.replace('\\"', '"'), after
     first, last, out, inner = rest[0], PAIRS[rest[0]], "", 0
     lines = rest[1:].split("\n")
     for number, line in enumerate(lines):
         line = own(line) if number else line
         if number and not line.strip():
-            return None  # the paragraph ends, and they never closed
+            break  # the paragraph ends, and they never closed
         out += "\n" if number else ""
         for m in re.finditer(r'\\"|.', line, re.S):
-            sign = m[0]
-            if sign == last and not inner:
-                return out, "\n".join([line[m.end():], *lines[number + 1:]])
-            inner += (first != last) * ((sign == first) - (sign == last))
+            sign, behind = m[0], line[m.end():]
+            begins = sign == first and (first != last or nests and not NO_WORD.match(behind) and
+                                        re.search(r"(?:^|[\s(\[{<=/:–—-])$", out))
+            if sign == last and not inner and not begins:
+                return out, "\n".join([behind, *lines[number + 1:]])
+            inner += 1 if begins else -1 if sign == last else 0
             out += '"' if sign == '\\"' else sign
-    return None
+    return quoted(rest, own, False) if nests and first == last else None
 
 def leads(text, at):
     """What stands before every line there, each as a pattern: of a quotation, of a comment."""
@@ -309,48 +305,92 @@ def leads(text, at):
             out.append(re.escape(mark) + (r"(?!\S)" if blank else ""))
     return out
 
-def said(text, begin, end, is_alone):
-    """The words in quotation marks behind the citation that stands there, each quote by itself."""
-    marks = leads(text, begin)
+def is_open(line, behind):
+    """Whether a quotation mark is open at the end of a line that goes on so."""
+    out = False
+    for m in re.finditer(BARE_MARK, line):
+        before, rest = line[:m.end() - 1], line[m.end():].lstrip('"') or behind
+        last = "" if before.endswith('":') else before[-1:]  # it opens the value of a key
+        is_end = last.isnumeric() or last and NO_WORD.match(rest) and (
+            last.isalpha() or last in ",;:.!?)]}>|，。、；：！？）】》」”")
+        out = not out and not is_end  # one behind a word opens none, as in `12" pipe`
+    return out
+
+def taken_out(text, begin, end):
+    """The line of a citation as it reads outside of the string or the cell of a table in which it
+    stands, and where the citation is in it; None if it stands in neither."""
+    head, rest = text[text.rfind("\n", 0, begin) + 1:begin], text[end:]
+    opened = is_open(head, text[begin:])
+    near = "\n".join(rest.split("\n")[:2])  # its words begin there if it has any
+    alone = lambda side: [m.span() for m in re.finditer('"+', side) if len(m[0]) % 2]
+    bare = lambda side: [(m.end() - 1, m.end()) for m in re.finditer(BARE_MARK, side)]
+    run = re.search('"+', near)
+    before = near[:run.start()][-1:] if run else ""
+    is_else = before.isspace() or before == "\\" and not head.endswith('""')
+    is_else = is_else and run and NO_WORD.match(rest, run.end())  # an empty quote, or a mark and an end
+    if run and len(run[0]) % 2 == 0 and not is_else:
+        # In a cell each mark is written twice, and one by itself begins it or ends it.
+        ends, read = alone, lambda side: side.replace('""', '"')
+    else:
+        # In a string each has a backslash, and one without begins it or ends it.
+        near = near[:bare(near)[0][0]] if bare(near) else near
+        if '\\"' not in near and not (opened and "\\" in near):
+            return None
+        letter = lambda m: chr(int(m[1], 16)) if m[1] else ESCAPES.get(m[2], m[2])
+        ends, read = bare, lambda side: re.sub(r"(?s)\\(?:u([0-9a-fA-F]{4})|(.))", letter, side)
+    head = read(head[ends(head)[-1][0] + 1:] if ends(head) else head).split("\n")[-1]
+    rest = read(rest[:ends(rest)[0][1] - 1] if ends(rest) else rest)
+    return head + text[begin:end] + rest, len(head), len(head) + end - begin
+
+def said(text, begin, end, is_alone, marks=()):
+    """The words in quotation marks behind the citation that stands there, each quote by itself;
+    None if one never closes. With one of the `marks` each line there begins."""
+    head = text[text.rfind("\n", 0, begin) + 1:begin]
+    lone = [m.start() for m in re.finditer('"+', head) if len(m[0]) % 2]
+    first = head[lone[-1] + 1:] if lone else ""  # the line of a string or a cell may begin there
+    marks = [*marks, *leads(text, begin), *leads(first, len(first))]
+    inner = taken_out(text, begin, end)
+    words = said(*inner, is_alone, marks) if inner else None
+    return in_line(text, begin, end, is_alone, marks) if words is None else words
+
+def in_line(text, begin, end, is_alone, marks):
+    """The same in a text that stands in nothing else."""
+    closer = {**PAIRS, "'": "'"}.get(text[max(begin - 1, 0):begin])
+    around = closer if closer and text.startswith(closer, end) else ""
+    end += len(around)  # these marks were around the path, they do not open words
+    colon = "" if is_alone or around else ":："
+    head = text[text.rfind("\n", 0, begin) + 1:begin]
     def own(rest):
         for mark in marks:
             rest = re.sub(rf"^[ \t]*{mark}", "", rest)
         return rest
     def below(rest):  # nothing, if the next item of a list begins
         line = own(rest[1:]) if rest.startswith("\n") else rest
-        if re.match(r'\\n(?!\s*")', rest):  # the end of a line in a string of JSON
-            line = rest[2:]
         return "" if line != rest and re.match(r"[ \t]*\*[ \t]", line) else line
-    closed = " \t\r`*_)]>）】》" + ":：" * (not is_alone)
-    rest = text[end:].lstrip(closed)
+    past = lambda rest: rest.lstrip(" \t\r`*_)]>）】》" + colon)  # what may stand before words
+    rest = past(text[end:])
     gap = text[end:len(text) - len(rest)]
-    line = text[text.rfind("\n", 0, begin) + 1:begin]
-    escaped, kind = line.count('\\"'), '\\"' if rest.startswith('\\"') else '"'
-    is_open = (escaped if len(kind) > 1 else line.count('"') - escaped) % 2
-    bare = rest[2:] if len(kind) > 1 else rest.lstrip('"')
-    no_word = r'[\s,;:.!?)\]}>|，。、；：！？）】》」”]|\\n|$' + '|"' * (len(kind) > 1)
-    if rest.startswith(kind) and re.match(no_word, bare) and not bare.startswith("...") and (
-            is_open or not gap[-1:].isspace()):
-        return []  # it closes what was opened before
-    rest = below(rest).lstrip(closed)
-    mark = '\\"' if rest.startswith('\\"') else rest[:1]
-    if mark != '\\"' and mark not in PAIRS:
-        return []
-    out = []
-    while True:
-        if CITE.match(rest, len(mark)):  # marks around a path hold no words: the next citation
-            return out
+    if rest.startswith('"'):
+        bare = rest.lstrip('"')
+        opened = around != '"' and is_open(head, text[begin:])
+        is_code = opened and not bare[:1].isalnum() and not bare.startswith("...")
+        if is_code or NO_WORD.match(bare) and (opened or not gap[-1:].isspace()):
+            return []  # it closes what was opened before
+    rest = past(below(rest))
+    mark, out = rest[:1], []
+    while mark in PAIRS and not CITE.match(rest.lstrip('"“「')):  # marks around a path hold no words
         one = quoted(rest, own)
         if one is None:
-            return []  # one is open: none count
-        out.append(one[0])
+            return None  # one is open: none count
+        out += [one[0]] if one[0].strip() else []
         after = one[1]
         rest = after.lstrip(" \t\r")
         if parts := BETWEEN.match(rest):  # a line end only behind a sign
             rest = below(rest[parts.end():]).lstrip(" \t\r")
-        is_apart = rest != after or mark in ("“", "「")
-        if not rest.startswith(mark) or not is_apart and not rest[len(mark):len(mark) + 1].isalnum():
-            return out
+        is_apart = rest != after or mark != '"'
+        if not rest.startswith(mark) or not is_apart and not rest[1:2].isalnum():
+            break
+    return out
 
 def cites(name):
     file = os.path.realpath(os.path.expanduser(name))
@@ -362,19 +402,14 @@ def cites(name):
         if not before.endswith("/"):  # no part of the path, as the mark in `_.evid/...`
             path = ".evid/" + below
         wanted, end, lines = digits(path), m.end(), None
-        hashed = re.compile(r"#(\d+)(?:-(\d+))?(?![-\w]|[,.]\d)").match(text, end)
-        odd = re.compile(r"#(?:[-\w]|[,.](?=\w))+").match(text, end)
+        hashed = re.compile(r"#(\d+)(?:-(\d+))?(?![-a-zA-Z0-9]|[,.]\d)").match(text, end)
+        odd = re.compile(r"#(?:[-\w]|[,.:](?=\w))+").match(text, end)
         if hashed:
             end, lines = hashed.end(), [int(hashed[1]), int(hashed[2] or hashed[1])]
         elif odd:  # it names no line: as if it were not there
             end = odd.end()
-        closer = PAIRS.get(text[m.start() - 1:m.start()])
-        closer = '\\"' if text[:m.start()].endswith('\\"') else closer
-        is_alone = bool(m["q"] or closer and text.startswith(closer, end))
-        if closer and is_alone:
-            end += len(closer)  # the quotation marks were around the path, they do not open words
         quotes = [{"words": w, "holds": None}
-                  for w in map(plain, said(text, m.start(), end, is_alone)) if w]
+                  for w in map(plain, said(text, m.start(), end, bool(m["q"])) or []) if w]
         example = wanted == "0" * 16
         means, store = (None, None) if example else resolve(path, os.path.dirname(file), wanted)
         body = seen(store, scan(store), means) if means and quotes else None

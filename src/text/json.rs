@@ -123,7 +123,7 @@ fn written(packed: &str, shown: usize, left: Rest, out: &mut String) {
 }
 
 /// A string with its escapes read.
-fn unescaped(string: &str) -> String {
+pub fn unescaped(string: &str) -> String {
     let (mut out, mut rest) = (String::new(), string);
     while let Some((before, behind)) = rest.split_once('\\') {
         let (letter, taken) = escape(behind);

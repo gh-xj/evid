@@ -24,21 +24,58 @@ pub struct Listed {
     pub found: Result<String, Not>,
 }
 
-/// What came of each file that was looked at, by its path and its hash. Many lists may name it, as
-/// the versions of one do, and it is read once.
+/// What was looked at so far, each once: whoever comes first looks, and the others wait for that.
 #[derive(Default)]
-pub struct Looked(Mutex<BTreeMap<(OsString, String), Look>>);
+pub struct Looked {
+    /// What came of each file, by its path and its hash. Many lists may name it, as the versions
+    /// of one do.
+    files: Once<(OsString, String), Result<(), Not>>,
+    /// What one store tells of the things in another, by the folders of both.
+    stores: Once<(PathBuf, PathBuf), BTreeMap<String, Starts>>,
+}
 
-/// Whoever comes first looks, and the others wait for that.
-type Look = Arc<OnceLock<Result<(), Not>>>;
+type Once<K, V> = Mutex<BTreeMap<K, Arc<OnceLock<V>>>>;
+
+/// A folder at which the paths of a list start, and whether that is only a guess.
+type Start = (PathBuf, bool);
+
+/// Where an original came from, as the notes of a store tell: those that count, and those that
+/// were called a mistake.
+#[derive(Default)]
+struct Starts {
+    counted: Vec<Start>,
+    mistaken: Vec<Start>,
+}
+
+fn once<K: Ord, V>(all: &Once<K, V>, key: K) -> Arc<OnceLock<V>> {
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(all.entry(key).or_default())
+}
 
 impl Looked {
     fn look(&self, path: &Path, hash: &Prefix) -> Result<(), Not> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let one = Arc::clone(all.entry((path.into(), hash.to_string())).or_default());
-        drop(all);
         let look = || bytes::open_behind(path, hash).map(drop).map_err(Not::from);
-        one.get_or_init(look).clone()
+        once(&self.files, (path.into(), hash.to_string())).get_or_init(look).clone()
+    }
+
+    /// Where the things of a story came from, as the notes of a store tell. All are asked about
+    /// at once: to read these notes for each of many lists takes long.
+    fn told(&self, story: &Story, store: &Path) -> Arc<OnceLock<BTreeMap<String, Starts>>> {
+        let own = story.shelf.store.root.clone();
+        let told = once(&self.stores, (own, store.to_owned()));
+        told.get_or_init(|| {
+            let digits = story.things.iter().map(|thing| thing.at.file.digits.clone()).collect();
+            let scope = Scope { digits, ..Scope::default() };
+            let shelf = Shelf::read(&Store::new(store.to_owned()), &scope);
+            let mut told = BTreeMap::<String, Starts>::new();
+            for thing in Story::of(&shelf).things {
+                let of = told.entry(thing.at.file.digits.clone()).or_default();
+                of.counted.extend(thing.looks.iter().map(|look| starts_at(look.line)));
+                of.mistaken.extend(thing.wrong.iter().map(|(line, _)| starts_at(line)));
+            }
+            told
+        });
+        told
     }
 }
 
@@ -90,9 +127,9 @@ pub fn files(story: &Story, thing: &Thing, looked: &Looked) -> Vec<Listed> {
         return Vec::new();
     }
     // The same list may have come from several folders: it speaks of each that is there.
-    let known = starts(thing);
+    let known = starts(story, thing, looked);
     let there = known.iter().filter(|(folder, _)| folder.is_dir()).cloned();
-    let mut folders: Vec<(PathBuf, bool)> = there.collect();
+    let mut folders: Vec<Start> = there.collect();
     if folders.is_empty() {
         folders.extend(thing.last().map(starts_at));
     }
@@ -133,28 +170,31 @@ pub fn files(story: &Story, thing: &Thing, looked: &Looked) -> Vec<Listed> {
     seen.into_iter().map(listed).collect()
 }
 
-/// The folders at which the paths of a list start, and whether that is only a guess. If it was
-/// handed over from a store, the notes there tell from where it had come, and so on from store to
-/// store: also those of a copy that was called a mistake since.
-fn starts(thing: &Thing) -> BTreeSet<(PathBuf, bool)> {
-    let digits = &thing.at.file.digits;
-    let mut next: Vec<(PathBuf, bool)> =
-        thing.looks.iter().map(|look| starts_at(look.line)).collect();
+/// The folders at which the paths of a list start. If it was handed over from a store, the notes
+/// there tell from where it had come, and so on from store to store. What was called a mistake
+/// there is asked only if nothing else tells of a folder.
+fn starts(story: &Story, thing: &Thing, looked: &Looked) -> BTreeSet<Start> {
+    let mut next: Vec<Start> = thing.looks.iter().map(|look| starts_at(look.line)).collect();
     let (mut all, mut stored, mut stores) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    while let Some((folder, is_guess)) = next.pop() {
+    let mut mistaken = Vec::new();
+    loop {
+        let Some((folder, is_guess)) = next.pop() else {
+            if !all.is_empty() || mistaken.is_empty() {
+                break;
+            }
+            next = std::mem::take(&mut mistaken);
+            continue;
+        };
         let Some(store) = root_of(&folder).filter(|_| is_guess).map(Path::to_owned) else {
             all.insert((folder, is_guess));
             continue;
         };
         stored.insert((folder, is_guess));
         if stores.insert(store.clone()) {
-            let scope = Scope { digits: [digits.clone()].into(), ..Scope::default() };
-            let shelf = Shelf::read(&Store::new(store), &scope);
-            let story = Story::of(&shelf);
-            let looks = story.with_digits(digits).flat_map(|one| &one.looks);
-            let wrong = story.with_digits(digits).flat_map(|one| &one.wrong);
-            let lines = looks.map(|look| look.line).chain(wrong.map(|(line, _)| *line));
-            next.extend(lines.map(starts_at));
+            let told = looked.told(story, &store);
+            let of = told.get().and_then(|told| told.get(&thing.at.file.digits));
+            next.extend(of.into_iter().flat_map(|of| of.counted.clone()));
+            mistaken.extend(of.into_iter().flat_map(|of| of.mistaken.clone()));
         }
     }
     if all.is_empty() { stored } else { all }
@@ -163,7 +203,7 @@ fn starts(thing: &Thing) -> BTreeSet<(PathBuf, bool)> {
 /// Where the program ran that printed a list, if evid ran it. Of one that came as a file, as is
 /// said beside it, or through a pipe nobody knows that folder, and mostly it is the one where the
 /// list lay, or where evid ran.
-fn starts_at(line: &Line) -> (PathBuf, bool) {
+fn starts_at(line: &Line) -> Start {
     let folder = Path::new(line.get("path"));
     let is_file = !line.get("dated").is_empty();
     let folder = if is_file { folder.parent().unwrap_or(folder) } else { folder };
